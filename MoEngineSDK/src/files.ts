@@ -52,6 +52,10 @@ export interface FileDownloadOptions {
   readonly onProgress?: (progress: UploadProgress) => void
 }
 
+export interface CapabilityFileDownloadOptions extends FileDownloadOptions {
+  readonly accessKey: string
+}
+
 interface FileEnvelope { readonly file: MoEngineFile }
 
 export class FilesApi {
@@ -93,6 +97,21 @@ export class FilesApi {
       `${this.basePath()}/${encodeURIComponent(fileId)}/content`,
       options,
     )
+  }
+
+  downloadWithAccessKey(fileId: string, options: CapabilityFileDownloadOptions): Promise<Blob> {
+    const query = new URLSearchParams({ access_key: options.accessKey })
+    return this.http.requestBlob(
+      `${this.basePath()}/${encodeURIComponent(fileId)}/content?${query}`,
+      { ...options, authenticated: false },
+    )
+  }
+
+  downloadLegacyWithAccessKey(legacyPath: string, options: CapabilityFileDownloadOptions): Promise<Blob> {
+    const query = new URLSearchParams({ access_key: options.accessKey, legacy_path: legacyPath })
+    return this.http.requestBlob(`${this.basePath()}/content?${query}`, {
+      ...options, authenticated: false,
+    })
   }
 
   delete(fileId: string, signal?: AbortSignal): Promise<void> {

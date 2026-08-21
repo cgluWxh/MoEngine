@@ -26,6 +26,7 @@ from server.auth import (
 from server.config import EngineConfig
 from server.db import Database
 from server.files import FileError, FileNotFound, FileStore
+from server.grants import AccessGrantStore
 from server.jobs import JobError, JobNotFound, JobStore
 from server.ilink import ILinkRuntime
 from server.notifications import (
@@ -47,7 +48,8 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     auth = AuthService(database, token_ttl_days=engine_config.token_ttl_days)
     records = RecordStore(database, max_batch_size=engine_config.sync_max_batch_size)
     files = FileStore(database, engine_config.data_dir, records)
-    shares = ShareStore(database, engine_config.data_dir)
+    grants = AccessGrantStore()
+    shares = ShareStore(database, engine_config.data_dir, grants)
     channels = ChannelRegistry(engine_config.channel_config)
     notifications = NotificationService(database, channels, registry)
     notifications.ensure_quick_endpoints()
@@ -70,6 +72,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     app.extensions["record_store"] = records
     app.extensions["file_store"] = files
     app.extensions["share_store"] = shares
+    app.extensions["access_grant_store"] = grants
     app.extensions["channel_registry"] = channels
     app.extensions["notification_service"] = notifications
     app.extensions["job_store"] = jobs
@@ -79,6 +82,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         "records": records,
         "files": files,
         "shares": shares,
+        "grants": grants,
         "notifications": notifications,
         "jobs": jobs,
     }
@@ -748,6 +752,18 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         principal = _principal(auth)
         try:
             registry.get(app_id)
+            access_key = request.args.get("access_key", "")
+            if principal is None and access_key:
+                shared = shares.file(
+                    app_id=app_id, share_id=access_key, file_id=file_id
+                )
+                return send_file(
+                    shared.path,
+                    mimetype=shared.metadata["mime_type"],
+                    as_attachment=False,
+                    download_name=shared.metadata["original_name"],
+                    conditional=True,
+                )
             path, item = files.content_path(
                 app_id=app_id,
                 principal_user_id=principal.user_id if principal else None,
@@ -760,10 +776,29 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                 download_name=item["original_name"],
                 conditional=True,
             )
-        except (KeyError, FileNotFound, SpaceNotFound) as exc:
+        except (KeyError, FileNotFound, SpaceNotFound, ShareNotFound) as exc:
             return jsonify(error="file_not_found", message=str(exc)), 404
         except AccessDenied as exc:
             return jsonify(error="forbidden", message=str(exc)), 403
+
+    @app.get("/api/v1/apps/<app_id>/files/content")
+    def capability_file_by_legacy_path(app_id: str):
+        try:
+            registry.get(app_id)
+            shared = shares.file_by_legacy_path(
+                app_id=app_id,
+                share_id=request.args.get("access_key", ""),
+                legacy_path=request.args.get("legacy_path", ""),
+            )
+            return send_file(
+                shared.path,
+                mimetype=shared.metadata["mime_type"],
+                as_attachment=False,
+                download_name=shared.metadata["original_name"],
+                conditional=True,
+            )
+        except (KeyError, ShareNotFound) as exc:
+            return jsonify(error="file_not_found", message=str(exc)), 404
 
     return app
 

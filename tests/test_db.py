@@ -9,6 +9,48 @@ from server.db import Database
 
 
 class DatabaseUpgradeTests(unittest.TestCase):
+    def test_deprecated_share_tables_migrate_into_spaces_records_and_grants(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "engine.db"
+            database = Database(path)
+            database.initialize()
+            with database.transaction() as connection:
+                connection.execute(
+                    "INSERT INTO users(id,username,password_hash,created_at) VALUES (1,'alice','x',1)"
+                )
+                connection.executescript(
+                    """
+                    CREATE TABLE shares(app_id TEXT,id TEXT,owner_user_id INTEGER,root_key TEXT,
+                      metadata_json TEXT,created_at INTEGER,updated_at INTEGER,PRIMARY KEY(app_id,id));
+                    CREATE TABLE share_records(app_id TEXT,share_id TEXT,record_key TEXT,
+                      value_json TEXT,sort_order INTEGER,PRIMARY KEY(app_id,share_id,record_key));
+                    CREATE TABLE share_files(app_id TEXT,share_id TEXT,file_id TEXT,created_at INTEGER,
+                      PRIMARY KEY(app_id,share_id,file_id));
+                    INSERT INTO shares VALUES('notekit','1-root',1,'root','{"title":"Shared"}',1,2);
+                    INSERT INTO share_records VALUES('notekit','1-root','root','{"ky":"root"}',0);
+                    """
+                )
+
+            database.initialize()
+
+            with database.reading() as connection:
+                tables = {row["name"] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+                space = connection.execute(
+                    "SELECT * FROM spaces WHERE app_id='notekit' AND public_key='1-root'"
+                ).fetchone()
+                record = connection.execute(
+                    "SELECT value_json FROM records WHERE app_id='notekit' AND space_id='share:1-root'"
+                ).fetchone()
+                grant = connection.execute(
+                    "SELECT purpose FROM access_grants WHERE app_id='notekit'"
+                ).fetchone()
+            self.assertNotIn("shares", tables)
+            self.assertEqual(space["access_mode"], "public_read")
+            self.assertEqual(record["value_json"], '{"ky":"root"}')
+            self.assertEqual(grant["purpose"], "share")
+
     def test_existing_files_table_gets_deleted_at_before_deleted_index(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "engine.db"

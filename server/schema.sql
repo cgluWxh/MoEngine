@@ -112,41 +112,32 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE INDEX IF NOT EXISTS idx_files_usage
 ON files(owner_user_id, created_by_app_id, status, size_bytes);
 
-CREATE TABLE IF NOT EXISTS shares (
+CREATE TABLE IF NOT EXISTS access_grants (
+    id TEXT PRIMARY KEY,
     app_id TEXT NOT NULL,
-    id TEXT NOT NULL,
     owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    root_key TEXT NOT NULL,
-    metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json)),
+    key_hash TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    expires_at INTEGER,
+    revoked_at INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY(app_id, id)
+    UNIQUE(app_id, key_hash)
 );
 
-CREATE INDEX IF NOT EXISTS idx_shares_owner
-ON shares(owner_user_id, app_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_access_grants_owner
+ON access_grants(owner_user_id, app_id, updated_at DESC);
 
-CREATE TABLE IF NOT EXISTS share_records (
-    app_id TEXT NOT NULL,
-    share_id TEXT NOT NULL,
-    record_key TEXT NOT NULL,
-    value_json TEXT NOT NULL CHECK(json_valid(value_json)),
-    sort_order INTEGER NOT NULL,
-    PRIMARY KEY(app_id, share_id, record_key),
-    FOREIGN KEY(app_id, share_id) REFERENCES shares(app_id, id) ON DELETE CASCADE
+CREATE TABLE IF NOT EXISTS access_grant_rules (
+    grant_id TEXT NOT NULL REFERENCES access_grants(id) ON DELETE CASCADE,
+    resource_type TEXT NOT NULL,
+    resource_id TEXT NOT NULL,
+    permission TEXT NOT NULL,
+    PRIMARY KEY(grant_id, resource_type, resource_id, permission)
 );
 
-CREATE INDEX IF NOT EXISTS idx_share_records_order
-ON share_records(app_id, share_id, sort_order);
-
-CREATE TABLE IF NOT EXISTS share_files (
-    app_id TEXT NOT NULL,
-    share_id TEXT NOT NULL,
-    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY(app_id, share_id, file_id),
-    FOREIGN KEY(app_id, share_id) REFERENCES shares(app_id, id) ON DELETE CASCADE
-);
+CREATE INDEX IF NOT EXISTS idx_access_grant_rules_resource
+ON access_grant_rules(resource_type, resource_id, permission);
 
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,

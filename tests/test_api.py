@@ -331,8 +331,15 @@ class ApiTests(unittest.TestCase):
         public = self.client.get(share_url)
         self.assertEqual(public.status_code, 200)
         self.assertEqual(len(public.get_json()["share"]["records"]), 2)
+        action_public = self.client.post(
+            "/api/v1/apps/notekit/actions/share/get",
+            json={"share_id": "1-root-node"},
+        )
+        self.assertEqual(action_public.status_code, 200)
+        self.assertEqual(action_public.get_json()["share"]["space_id"], "share:1-root-node")
         shared_file = self.client.get(
-            f"{share_url}/files/{uploaded['id']}/content",
+            f"/api/v1/apps/notekit/files/{uploaded['id']}/content",
+            query_string={"access_key": "1-root-node"},
             headers={"Range": "bytes=0-5"},
         )
         self.assertEqual(shared_file.status_code, 206)
@@ -356,10 +363,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(legacy_file.data, b"shared bytes")
         legacy_file.close()
 
-        replaced = self.client.put(
-            share_url,
+        replaced = self.client.post(
+            "/api/v1/apps/notekit/actions/share/replace",
             headers=headers,
             json={
+                "share_id": "1-root-node",
                 "root_key": "root-node",
                 "records": [{"ky": "root-node", "content": "second"}],
                 "file_ids": [],
@@ -372,6 +380,16 @@ class ApiTests(unittest.TestCase):
             self.client.get(f"{share_url}/files/{uploaded['id']}/content").status_code,
             404,
         )
+        with self.app.extensions["database"].reading() as connection:
+            tables = {row["name"] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )}
+            self.assertNotIn("shares", tables)
+            self.assertNotIn("share_records", tables)
+            self.assertNotIn("share_files", tables)
+            self.assertEqual(connection.execute(
+                "SELECT count(*) FROM records WHERE app_id='notekit' AND space_id='share:1-root-node'"
+            ).fetchone()[0], 1)
 
     def test_share_id_is_bound_to_authenticated_owner_and_root(self) -> None:
         token = self.login()
