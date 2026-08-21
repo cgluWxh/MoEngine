@@ -70,15 +70,19 @@ class WebPushChannel:
                 "https://fcm.googleapis.com", self.fcm_proxy_base, 1
             )
             claims["aud"] = "https://fcm.googleapis.com"
+        payload_data = _app_notification_data(
+            str(notification["app_id"]), notification.get("data")
+        )
         try:
             response = webpush(
                 subscription_info=subscription,
                 data=json.dumps(
                     {
+                        **payload_data,
                         "notificationId": notification["id"],
+                        "appId": notification["app_id"],
                         "title": notification["title"],
                         "body": notification["body"],
-                        **dict(notification.get("data") or {}),
                     },
                     ensure_ascii=False,
                 ),
@@ -127,7 +131,7 @@ class WeComChannel:
                 "touser": user_id,
                 "msgtype": "text",
                 "agentid": self.agent_id,
-                "text": {"content": f"{notification['title']}\n\n{notification['body']}"},
+                "text": {"content": _text_message_content(notification)},
                 "enable_duplicate_check": 1,
                 "duplicate_check_interval": 1800,
             },
@@ -182,9 +186,28 @@ class ILinkChannel:
     def deliver(self, endpoint: Mapping[str, Any], notification: Mapping[str, Any]) -> DeliveryResult:
         if self._send is None:
             raise RuntimeError("iLink runtime is not running")
-        text = f"{notification['title']}\n\n{notification['body']}"
+        text = _text_message_content(notification)
         result = self._send(str(endpoint.get("bot_user_id", "")), text)
         return DeliveryResult(response=result if isinstance(result, dict) else {})
+
+
+def _text_message_content(notification: Mapping[str, Any]) -> str:
+    data = notification.get("data")
+    if isinstance(data, Mapping) and data.get("source") == "notekit" and data.get("taskID"):
+        return (
+            f"{notification['body']}\n\nNotekit Notification ID: "
+            f"{data['taskID']} ({data.get('time_str', '')})"
+        )
+    return f"{notification['title']}\n\n{notification['body']}"
+
+
+def _app_notification_data(
+    app_id: str, data: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    result = dict(data or {})
+    if app_id == "notekit":
+        result.pop("url", None)
+    return result
 
 
 class ChannelRegistry:
@@ -331,6 +354,7 @@ class NotificationService:
             raise NotificationError("body must be between 1 and 10000 characters")
         now = int(time.time())
         notification_id = f"mn_{secrets.token_urlsafe(18)}"
+        stored_data = _app_notification_data(app_id, data)
         with self.database.transaction(immediate=True) as connection:
             connection.execute(
                 """
@@ -339,7 +363,7 @@ class NotificationService:
                 """,
                 (
                     notification_id, user_id, app_id, title.strip(), body,
-                    json.dumps(dict(data or {}), ensure_ascii=False, separators=(",", ":")), now,
+                    json.dumps(stored_data, ensure_ascii=False, separators=(",", ":")), now,
                 ),
             )
             endpoints = connection.execute(
@@ -546,7 +570,9 @@ class NotificationService:
         notification = {
             "id": delivery["notification_id"], "app_id": delivery["app_id"],
             "title": delivery["title"], "body": delivery["body"],
-            "data": json.loads(delivery["data_json"]),
+            "data": _app_notification_data(
+                str(delivery["app_id"]), json.loads(delivery["data_json"])
+            ),
         }
         endpoint = json.loads(delivery["endpoint_json"])
         try:
@@ -752,9 +778,10 @@ class NotificationService:
             """,
             (row["id"],),
         ).fetchall()
+        data = _app_notification_data(str(row["app_id"]), json.loads(row["data_json"]))
         return {
             "id": row["id"], "user_id": row["user_id"], "app_id": row["app_id"],
-            "title": row["title"], "body": row["body"], "data": json.loads(row["data_json"]),
+            "title": row["title"], "body": row["body"], "data": data,
             "created_at": row["created_at"], "deliveries": [dict(item) for item in deliveries],
         }
 

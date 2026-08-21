@@ -125,9 +125,47 @@ class NoteKitTests(unittest.TestCase):
         jobs.finish(claimed, result=result)
         notification = self.app.extensions["notification_service"].list_notifications(user_id=1)[0]
         self.assertEqual(notification["body"], "Projected notification")
+        expected_time = datetime.fromtimestamp(
+            projected["next_run_at"], ZoneInfo("Asia/Shanghai")
+        ).strftime("%Y-%m-%d %H:%M")
+        self.assertEqual(notification["title"], f"Reminder 1-note-fire ({expected_time})")
+        self.assertEqual(notification["data"]["time_str"], expected_time)
+        self.assertFalse(notification["data"]["ignoreClick"])
         self.assertEqual(notification["app_id"], "notekit")
-        self.assertIn("/v2/note-fire?", notification["data"]["url"])
-        self.assertFalse(jobs.get(app_id="notekit", owner_user_id=1, job_id=claimed["id"])["enabled"])
+        self.assertNotIn("url", notification["data"])
+        self.assertEqual(jobs.list(app_id="notekit", owner_user_id=1), [])
+
+    def test_pomo_job_uses_legacy_notification_text_and_is_deleted(self) -> None:
+        run_at = int(time.time()) + 60
+        response = self.client.post(
+            "/api/v1/apps/notekit/jobs",
+            headers=self.headers,
+            json={
+                "handler_name": "pomo.fire",
+                "schedule_type": "once",
+                "schedule": {"run_at": run_at},
+                "payload": {"pomo_id": "focus-note", "duration": 25},
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        jobs = self.app.extensions["job_store"]
+        claimed = jobs.claim_due(now=run_at)
+        assert claimed is not None
+        services = {
+            "notifications": self.app.extensions["notification_service"],
+            "config": self.app.extensions["engine_config"],
+        }
+        with patch("server.apps.notekit.pomo_jobs.time.time", return_value=run_at):
+            result = jobs.execute(claimed, services)
+        jobs.finish(claimed, result=result)
+
+        notification = self.app.extensions["notification_service"].list_notifications(user_id=1)[0]
+        expected_time = datetime.fromtimestamp(run_at, ZoneInfo("Asia/Shanghai")).strftime(
+            "%Y-%m-%d %H:%M"
+        )
+        self.assertEqual(notification["title"], f"Reminder 1-focus-note-0 ({expected_time})")
+        self.assertEqual(notification["body"], "Your 25 minutes pomo is over.")
+        self.assertEqual(jobs.list(app_id="notekit", owner_user_id=1), [])
 
     def test_month_end_and_interval_months_use_calendar_dates(self) -> None:
         zone = ZoneInfo("America/Los_Angeles")

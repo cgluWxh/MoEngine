@@ -242,6 +242,12 @@ class JobStore:
             next_run = self.next_run(schedule_type, job["schedule"], now=now) if enabled else None
         outcome = {"ok": error is None, "result": public_result if error is None else None, "error": error}
         with self.database.transaction() as connection:
+            if next_run is None:
+                connection.execute(
+                    "DELETE FROM jobs WHERE id=? AND running_since=?",
+                    (job["id"], job.get("running_since")),
+                )
+                return
             connection.execute(
                 """
                 UPDATE jobs SET enabled=?, next_run_at=?, running_since=NULL, last_run_at=?,

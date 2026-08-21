@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from server.apps import build_registry
-from server.jobs import JobStore
+from server.jobs import JobNotFound, JobStore
 from server.notifications import (
     ChannelRegistry,
     DeliveryResult,
@@ -57,6 +57,7 @@ class NotificationAndJobTests(unittest.TestCase):
             body="Body",
             data={"url": "https://example.test/note"},
         )
+        self.assertNotIn("url", notification["data"])
         self.assertEqual(notification["deliveries"][0]["status"], "pending")
 
         claimed = self.notifications.claim_delivery()
@@ -69,13 +70,23 @@ class NotificationAndJobTests(unittest.TestCase):
         self.assertEqual(latest[0]["deliveries"][0]["endpoint_id"], endpoint["id"])
         self.assertEqual(len(self.fake.delivered), 1)
 
+    def test_other_apps_keep_notification_urls(self) -> None:
+        notification = self.notifications.send(
+            user_id=1,
+            app_id="moengine-console",
+            title="Title",
+            body="Body",
+            data={"url": "https://example.test/app"},
+        )
+        self.assertEqual(notification["data"]["url"], "https://example.test/app")
+
     def test_existing_users_receive_quick_endpoints(self) -> None:
         self.assertEqual(self.notifications.ensure_quick_endpoints(), 1)
         endpoint = self.notifications.get_quick_endpoint(user_id=1)
         self.assertTrue(endpoint["token"].startswith("mqp_"))
         self.assertEqual(self.notifications.ensure_quick_endpoints(), 0)
 
-    def test_once_job_can_send_a_notification_and_disables_after_run(self) -> None:
+    def test_once_job_can_send_a_notification_and_is_deleted_after_run(self) -> None:
         jobs = JobStore(self.temporary.database, self.registry)
         now = int(time.time())
         jobs.create(
@@ -91,11 +102,31 @@ class NotificationAndJobTests(unittest.TestCase):
         assert claimed is not None
         result = jobs.execute(claimed, {"notifications": self.notifications})
         jobs.finish(claimed, result=result)
-        saved = jobs.get(app_id="notekit", owner_user_id=1, job_id=claimed["id"])
-        self.assertFalse(saved["enabled"])
+        with self.assertRaises(JobNotFound):
+            jobs.get(app_id="notekit", owner_user_id=1, job_id=claimed["id"])
         self.assertEqual(
             self.notifications.list_notifications(user_id=1)[0]["title"], "Scheduled"
         )
+
+    def test_repeating_job_is_retained_with_its_next_run(self) -> None:
+        jobs = JobStore(self.temporary.database, self.registry)
+        now = int(time.time())
+        created = jobs.create(
+            app_id="notekit",
+            owner_user_id=1,
+            handler_name="notification.send",
+            schedule_type="interval",
+            schedule={"seconds": 60, "start_at": now},
+            payload={"title": "Scheduled", "body": "Hello"},
+        )
+        claimed = jobs.claim_due(now=created["next_run_at"])
+        assert claimed is not None
+        result = jobs.execute(claimed, {"notifications": self.notifications})
+        with patch("server.jobs.time.time", return_value=created["next_run_at"]):
+            jobs.finish(claimed, result=result)
+        saved = jobs.get(app_id="notekit", owner_user_id=1, job_id=claimed["id"])
+        self.assertTrue(saved["enabled"])
+        self.assertEqual(saved["next_run_at"], created["next_run_at"] + 60)
 
     def test_fcm_webpush_uses_proxy_but_keeps_google_audience(self) -> None:
         channel = WebPushChannel(
@@ -113,7 +144,7 @@ class NotificationAndJobTests(unittest.TestCase):
             webpush.return_value.status_code = 201
             channel.deliver(
                 subscription,
-                {"id": "n1", "title": "Title", "body": "Body", "data": {}},
+                {"id": "n1", "app_id": "notekit", "title": "Title", "body": "Body", "data": {}},
             )
         arguments = webpush.call_args.kwargs
         self.assertEqual(
@@ -121,6 +152,7 @@ class NotificationAndJobTests(unittest.TestCase):
             "https://proxy.example/any/fcm.googleapis.com/fcm/send/abc",
         )
         self.assertEqual(arguments["vapid_claims"]["aud"], "https://fcm.googleapis.com")
+        self.assertIn('"appId": "notekit"', arguments["data"])
         self.assertEqual(subscription["endpoint"], "https://fcm.googleapis.com/fcm/send/abc")
 
 
