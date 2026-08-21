@@ -163,6 +163,39 @@ class RecordStore:
             server_time=now,
         )
 
+    def needs_sync(
+        self,
+        *,
+        app_id: str,
+        principal_user_id: int | None,
+        space_id: str | None,
+        cursor: int,
+    ) -> bool:
+        if cursor < 0:
+            raise RecordError("cursor must be non-negative")
+        if space_id is None:
+            if principal_user_id is None:
+                raise AccessDenied("Authentication is required for the default space")
+            space_id = self.ensure_private_space(app_id, principal_user_id)
+
+        with self.database.reading() as connection:
+            space = self._get_space(connection, app_id, space_id)
+            self._authorize(
+                space=space,
+                principal_user_id=principal_user_id,
+                wants_write=False,
+            )
+            row = connection.execute(
+                """
+                SELECT 1
+                FROM records
+                WHERE app_id = ? AND space_id = ? AND server_seq > ?
+                LIMIT 1
+                """,
+                (app_id, space_id, cursor),
+            ).fetchone()
+        return row is not None
+
     def purge_expired_tombstones(self, *, ttl_days: int = 30, now: int | None = None) -> int:
         current_time = int(time.time()) if now is None else now
         cutoff = current_time - ttl_days * 86400
@@ -251,4 +284,3 @@ class RecordStore:
             "server_seq": row["server_seq"],
             "synced_at": row["synced_at"],
         }
-

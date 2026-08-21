@@ -42,6 +42,17 @@ export interface SyncPage<TValue = JsonValue> {
   readonly server_time: number
 }
 
+export interface SyncStatusRequest {
+  readonly cursor: number
+  readonly spaceId?: string
+  readonly signal?: AbortSignal
+}
+
+export interface SyncStatus {
+  readonly need_sync: boolean
+  readonly server_time: number
+}
+
 export interface PullAllRequest {
   readonly cursor: number
   readonly limit?: number
@@ -80,6 +91,22 @@ export class RecordsApi {
     return page as SyncPage<TValue>
   }
 
+  async syncStatus(request: SyncStatusRequest): Promise<SyncStatus> {
+    const status = await this.http.requestJson<unknown>(
+      `/api/v1/apps/${encodeURIComponent(this.appId)}/sync/status`,
+      {
+        method: 'POST',
+        body: {
+          cursor: request.cursor,
+          space_id: request.spaceId,
+        },
+        signal: request.signal,
+      }
+    )
+    assertSyncStatus(status, this.http.url(`/api/v1/apps/${this.appId}/sync/status`))
+    return status
+  }
+
   async pullAll<TValue = JsonValue>(request: PullAllRequest): Promise<PullResult<TValue>> {
     let cursor = request.cursor
     let serverTime = 0
@@ -108,6 +135,20 @@ export class RecordsApi {
     }
 
     return { changes, nextCursor: cursor, serverTime, pages }
+  }
+}
+
+function assertSyncStatus(value: unknown, url: string): asserts value is SyncStatus {
+  if (
+    !isObject(value) ||
+    typeof value.need_sync !== 'boolean' ||
+    typeof value.server_time !== 'number'
+  ) {
+    throw new MoEngineError('MoEngine returned an invalid sync status', {
+      kind: 'invalid_response',
+      url,
+      details: value,
+    })
   }
 }
 

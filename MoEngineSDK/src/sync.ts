@@ -111,6 +111,7 @@ export class SyncManager<TValue = JsonValue> {
   private readonly pullLimit: number
   private readonly normalize?: (item: RecordWrite<TValue>) => RecordWrite<TValue> | null
   private readonly onStateChange?: (state: SyncState, error?: unknown) => void
+  private readonly selfWritesBySequence = new Map<number, string>()
   private activeRun: Promise<SyncRunResult> | null = null
 
   get isRunning(): boolean {
@@ -121,7 +122,7 @@ export class SyncManager<TValue = JsonValue> {
     this.records = options.records
     this.adapter = options.adapter
     this.spaceId = options.spaceId
-    this.batchSize = options.batchSize ?? 300
+    this.batchSize = options.batchSize ?? 800
     this.pullLimit = options.pullLimit ?? this.batchSize
     this.normalize = options.normalize
     this.onStateChange = options.onStateChange
@@ -176,14 +177,24 @@ export class SyncManager<TValue = JsonValue> {
         batches += 1
         uploaded += page.saved.length
         this.pending.acknowledge(snapshot, page.saved)
-        downloaded += page.changes.length
-        await this.adapter.applyChanges(page.changes)
+        for (const saved of page.saved) {
+          this.selfWritesBySequence.set(saved.server_seq, recordIdentity(saved))
+        }
+        const remoteChanges = page.changes.filter(
+          (change) =>
+            this.selfWritesBySequence.get(change.server_seq) !== recordIdentity(change)
+        )
+        downloaded += remoteChanges.length
+        await this.adapter.applyChanges(remoteChanges)
         await this.adapter.acknowledgeWrites?.(
           page.saved,
           snapshot.map((entry) => entry.item)
         )
         await this.adapter.writeCursor(page.next_cursor)
         cursor = page.next_cursor
+        for (const sequence of this.selfWritesBySequence.keys()) {
+          if (sequence <= cursor) this.selfWritesBySequence.delete(sequence)
+        }
         serverTime = page.server_time
 
         if (page.has_more) continue

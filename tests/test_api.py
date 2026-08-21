@@ -75,6 +75,22 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["saved"][0]["key"], "a")
         self.assertGreater(payload["next_cursor"], 0)
 
+        needs_sync = self.client.post(
+            "/api/v1/apps/notekit/sync/status",
+            headers=headers,
+            json={"cursor": 0},
+        )
+        self.assertEqual(needs_sync.status_code, 200)
+        self.assertTrue(needs_sync.get_json()["need_sync"])
+
+        up_to_date = self.client.post(
+            "/api/v1/apps/notekit/sync/status",
+            headers=headers,
+            json={"cursor": payload["next_cursor"]},
+        )
+        self.assertEqual(up_to_date.status_code, 200)
+        self.assertFalse(up_to_date.get_json()["need_sync"])
+
         logout = self.client.post("/api/v1/auth/logout", headers=headers)
         self.assertEqual(logout.status_code, 204)
         self.assertEqual(self.client.get("/api/v1/auth/me", headers=headers).status_code, 401)
@@ -109,7 +125,7 @@ class ApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertIn("登录到统一账户", response.get_data(as_text=True))
+        self.assertIn("登录到 MoEngine SSO", response.get_data(as_text=True))
         match = re.search(r'name="csrf_token" value="([^"]+)"', response.get_data(as_text=True))
         self.assertIsNotNone(match)
         assert match is not None

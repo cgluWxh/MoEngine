@@ -58,6 +58,40 @@ class RecordStoreTests(unittest.TestCase):
         self.assertEqual(updated.changes[0]["value"]["updated"], 4)
         self.assertGreater(updated.changes[0]["server_seq"], second.next_cursor)
 
+    def test_needs_sync_compares_persisted_server_sequence_with_cursor(self) -> None:
+        self.assertFalse(
+            self.records.needs_sync(
+                app_id="notekit",
+                principal_user_id=1,
+                space_id=None,
+                cursor=0,
+            )
+        )
+        page = self.records.sync(
+            app_id="notekit",
+            principal_user_id=1,
+            space_id=None,
+            cursor=0,
+            limit=10,
+            items=(RecordWrite("db-main", "node", "a", {"ky": "a"}),),
+        )
+        self.assertTrue(
+            self.records.needs_sync(
+                app_id="notekit",
+                principal_user_id=1,
+                space_id=None,
+                cursor=0,
+            )
+        )
+        self.assertFalse(
+            self.records.needs_sync(
+                app_id="notekit",
+                principal_user_id=1,
+                space_id=None,
+                cursor=page.next_cursor,
+            )
+        )
+
     def test_only_status_minus_two_is_purged(self) -> None:
         self.records.sync(
             app_id="notekit",
@@ -115,4 +149,3 @@ class RecordStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

@@ -22,6 +22,8 @@ export type {
   SavedRecord,
   SyncPage,
   SyncRequest,
+  SyncStatus,
+  SyncStatusRequest,
 } from './records'
 export { diffLatestRecords, MemoryPendingQueue, SyncManager } from './sync'
 export type {

@@ -220,6 +220,32 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             return jsonify(error="invalid_request", message=str(exc)), 400
         return jsonify(asdict(page))
 
+    @app.route("/api/v1/apps/<app_id>/sync/status", methods=["POST", "OPTIONS"])
+    def sync_status(app_id: str):
+        if request.method == "OPTIONS":
+            return "", 204
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+
+        payload = _json_object()
+        principal = _principal(auth)
+        try:
+            need_sync = records.needs_sync(
+                app_id=app_id,
+                principal_user_id=principal.user_id if principal else None,
+                space_id=_optional_string(payload.get("space_id")),
+                cursor=int(payload.get("cursor", 0)),
+            )
+        except SpaceNotFound as exc:
+            return jsonify(error="space_not_found", message=str(exc)), 404
+        except AccessDenied as exc:
+            return jsonify(error="forbidden", message=str(exc)), 403
+        except (RecordError, TypeError, ValueError) as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+        return jsonify(need_sync=need_sync, server_time=int(time.time()))
+
     @app.post("/api/v1/apps/<app_id>/actions/<path:action_name>")
     def call_action(app_id: str, action_name: str):
         try:

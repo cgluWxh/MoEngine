@@ -48,6 +48,26 @@ test('records.sync uses fetch, bearer auth, and the versioned app route', async 
   })
 })
 
+test('records.syncStatus checks a cursor without transferring records', async () => {
+  const calls = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), init })
+      return jsonResponse({ need_sync: true, server_time: 101 })
+    },
+  })
+
+  const status = await client.records.syncStatus({ cursor: 7 })
+
+  assert.equal(status.need_sync, true)
+  assert.equal(calls[0].url, 'https://engine.example/api/v1/apps/notekit/sync/status')
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    cursor: 7,
+  })
+})
+
 test('fetch implementation is invoked without HttpClient as its receiver', async () => {
   let receiver
   const detachedFetch = function () {
@@ -231,9 +251,141 @@ test('sync manager paginates and does not drop a newer pending value', async () 
   const result = await manager.run()
 
   assert.deepEqual(uploadedValues, [1, 2])
-  assert.deepEqual(appliedValues, [1, 2])
+  assert.deepEqual(appliedValues, [])
   assert.equal(result.uploaded, 2)
+  assert.equal(result.downloaded, 0)
   assert.equal(result.pending, 0)
+  assert.equal(result.cursor, 2)
+})
+
+test('sync manager filters only exact self-write echoes', async () => {
+  const appliedKeys = []
+  let cursor = 0
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    fetch: async (_url, init) => {
+      const request = JSON.parse(init.body)
+      const own = request.items[0]
+      return jsonResponse({
+        saved: [{ ...own, value: undefined, server_seq: 7 }],
+        changes: [
+          {
+            ...own,
+            status: 0,
+            server_seq: 7,
+            synced_at: 100,
+          },
+          {
+            namespace: 'db-main',
+            collection: 'node',
+            key: 'remote',
+            value: { ky: 'remote', updated: 2 },
+            status: 0,
+            server_seq: 8,
+            synced_at: 101,
+          },
+        ],
+        next_cursor: 8,
+        has_more: false,
+        server_time: 101,
+      })
+    },
+  })
+  const manager = client.createSync({
+    readCursor: () => cursor,
+    writeCursor: (value) => {
+      cursor = value
+    },
+    applyChanges: (changes) => {
+      appliedKeys.push(...changes.map((change) => change.key))
+    },
+  })
+  manager.enqueue({
+    namespace: 'db-main',
+    collection: 'node',
+    key: 'own',
+    value: { ky: 'own', updated: 1 },
+  })
+
+  const result = await manager.run()
+
+  assert.deepEqual(appliedKeys, ['remote'])
+  assert.equal(result.uploaded, 1)
+  assert.equal(result.downloaded, 1)
+  assert.equal(result.cursor, 8)
+})
+
+test('sync manager filters a self-write echo returned on a later page', async () => {
+  const appliedKeys = []
+  let requestCount = 0
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    fetch: async (_url, init) => {
+      requestCount += 1
+      const request = JSON.parse(init.body)
+      if (requestCount === 1) {
+        const own = request.items[0]
+        return jsonResponse({
+          saved: [{ ...own, value: undefined, server_seq: 2 }],
+          changes: [
+            {
+              namespace: 'db-main',
+              collection: 'node',
+              key: 'remote',
+              value: { ky: 'remote', updated: 1 },
+              status: 0,
+              server_seq: 1,
+              synced_at: 100,
+            },
+          ],
+          next_cursor: 1,
+          has_more: true,
+          server_time: 100,
+        })
+      }
+      return jsonResponse({
+        saved: [],
+        changes: [
+          {
+            namespace: 'db-main',
+            collection: 'node',
+            key: 'own',
+            value: { ky: 'own', updated: 2 },
+            status: 0,
+            server_seq: 2,
+            synced_at: 101,
+          },
+        ],
+        next_cursor: 2,
+        has_more: false,
+        server_time: 101,
+      })
+    },
+  })
+  let cursor = 0
+  const manager = client.createSync({
+    readCursor: () => cursor,
+    writeCursor: (value) => {
+      cursor = value
+    },
+    applyChanges: (changes) => {
+      appliedKeys.push(...changes.map((change) => change.key))
+    },
+  })
+  manager.enqueue({
+    namespace: 'db-main',
+    collection: 'node',
+    key: 'own',
+    value: { ky: 'own', updated: 2 },
+  })
+
+  const result = await manager.run()
+
+  assert.deepEqual(appliedKeys, ['remote'])
+  assert.equal(result.uploaded, 1)
+  assert.equal(result.downloaded, 1)
   assert.equal(result.cursor, 2)
 })
 

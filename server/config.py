@@ -12,7 +12,7 @@ class EngineConfig:
     authorization_code_ttl_seconds: int = 120
     sso_secret_key: str | None = None
     sso_cookie_secure: bool = False
-    sync_batch_size: int = 300
+    sync_batch_size: int = 800
     sync_max_batch_size: int = 1000
     tombstone_ttl_days: int = 30
 
