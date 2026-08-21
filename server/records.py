@@ -98,7 +98,6 @@ class RecordStore:
             space_id = self.ensure_private_space(app_id, principal_user_id)
 
         now = int(time.time())
-        saved: list[dict[str, Any]] = []
         with self.database.transaction(immediate=True) as connection:
             space = self._get_space(connection, app_id, space_id)
             self._authorize(
@@ -107,64 +106,16 @@ class RecordStore:
                 wants_write=bool(writes),
             )
             self._validate_writes(writes)
-
-            first_sequence = self._allocate_sequences(connection, len(writes))
-            for offset, item in enumerate(writes):
-                sequence = first_sequence + offset
-                deleted_at = now if item.status == -2 else None
-                serialized = json.dumps(
-                    item.value,
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                )
-                connection.execute(
-                    """
-                    INSERT INTO records(
-                        app_id, space_id, namespace, collection, record_key,
-                        value_json, status, server_seq, created_at, synced_at, deleted_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(app_id, space_id, namespace, collection, record_key)
-                    DO UPDATE SET
-                        value_json = excluded.value_json,
-                        status = excluded.status,
-                        server_seq = excluded.server_seq,
-                        synced_at = excluded.synced_at,
-                        deleted_at = excluded.deleted_at
-                    """,
-                    (
-                        app_id,
-                        space_id,
-                        item.namespace,
-                        item.collection,
-                        item.key,
-                        serialized,
-                        item.status,
-                        sequence,
-                        now,
-                        now,
-                        deleted_at,
-                    ),
-                )
-                saved.append(
-                    {
-                        "namespace": item.namespace,
-                        "collection": item.collection,
-                        "key": item.key,
-                        "server_seq": sequence,
-                    }
-                )
-
-            if projector is not None and writes:
-                projection_context = RecordProjectionContext(
-                    connection=connection,
-                    app_id=app_id,
-                    space_id=space_id,
-                    owner_user_id=space["owner_user_id"],
-                    access_mode=str(space["access_mode"]),
-                    services=projection_services or {},
-                )
-                for item in writes:
-                    projector(projection_context, item)
+            saved = self._write_records(
+                connection,
+                app_id=app_id,
+                space_id=space_id,
+                space=space,
+                writes=writes,
+                now=now,
+                projector=projector,
+                projection_services=projection_services,
+            )
 
             rows = connection.execute(
                 """
@@ -189,6 +140,100 @@ class RecordStore:
             has_more=has_more,
             server_time=now,
         )
+
+    def write(
+        self,
+        *,
+        app_id: str,
+        principal_user_id: int,
+        space_id: str | None,
+        items: Iterable[RecordWrite],
+        projector: RecordProjector | None = None,
+        projection_services: Mapping[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], ...]:
+        writes = tuple(items)
+        if not writes:
+            return ()
+        if len(writes) > self.max_batch_size:
+            raise RecordError(f"items cannot exceed {self.max_batch_size}")
+        if space_id is None:
+            space_id = self.ensure_private_space(app_id, principal_user_id)
+        now = int(time.time())
+        with self.database.transaction(immediate=True) as connection:
+            space = self._get_space(connection, app_id, space_id)
+            self._authorize(
+                space=space,
+                principal_user_id=principal_user_id,
+                wants_write=True,
+            )
+            self._validate_writes(writes)
+            saved = self._write_records(
+                connection,
+                app_id=app_id,
+                space_id=space_id,
+                space=space,
+                writes=writes,
+                now=now,
+                projector=projector,
+                projection_services=projection_services,
+            )
+        return tuple(saved)
+
+    def _write_records(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        app_id: str,
+        space_id: str,
+        space: sqlite3.Row,
+        writes: tuple[RecordWrite, ...],
+        now: int,
+        projector: RecordProjector | None,
+        projection_services: Mapping[str, Any] | None,
+    ) -> list[dict[str, Any]]:
+        saved: list[dict[str, Any]] = []
+        first_sequence = self._allocate_sequences(connection, len(writes))
+        for offset, item in enumerate(writes):
+            sequence = first_sequence + offset
+            deleted_at = now if item.status == -2 else None
+            serialized = json.dumps(item.value, ensure_ascii=False, separators=(",", ":"))
+            connection.execute(
+                """
+                INSERT INTO records(
+                    app_id, space_id, namespace, collection, record_key,
+                    value_json, status, server_seq, created_at, synced_at, deleted_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(app_id, space_id, namespace, collection, record_key)
+                DO UPDATE SET
+                    value_json = excluded.value_json,
+                    status = excluded.status,
+                    server_seq = excluded.server_seq,
+                    synced_at = excluded.synced_at,
+                    deleted_at = excluded.deleted_at
+                """,
+                (
+                    app_id, space_id, item.namespace, item.collection, item.key,
+                    serialized, item.status, sequence, now, now, deleted_at,
+                ),
+            )
+            saved.append({
+                "namespace": item.namespace,
+                "collection": item.collection,
+                "key": item.key,
+                "server_seq": sequence,
+            })
+        if projector is not None:
+            context = RecordProjectionContext(
+                connection=connection,
+                app_id=app_id,
+                space_id=space_id,
+                owner_user_id=space["owner_user_id"],
+                access_mode=str(space["access_mode"]),
+                services=projection_services or {},
+            )
+            for item in writes:
+                projector(context, item)
+        return saved
 
     def needs_sync(
         self,

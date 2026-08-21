@@ -38,6 +38,7 @@ class ILinkRuntime:
                 continue
             try:
                 endpoint_id = self._ensure_endpoint(str(bot_user_id), config)
+                self.notifications.ensure_declared_inbound_routes()
             except Exception:
                 logging.exception("Could not initialize iLink bot %s", bot_user_id)
                 continue

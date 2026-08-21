@@ -231,6 +231,21 @@ class NotificationService:
         self.database = database
         self.channels = channels
         self.registry = registry
+        self.runtime_services: Mapping[str, Any] = {
+            "notifications": self,
+            "database": database,
+        }
+
+    def set_runtime_services(self, services: Mapping[str, Any]) -> None:
+        self.runtime_services = services
+
+    def ensure_declared_inbound_routes(self) -> None:
+        with self.database.reading() as connection:
+            rows = connection.execute(
+                "SELECT id FROM notification_endpoints WHERE enabled=1"
+            ).fetchall()
+        for row in rows:
+            self._ensure_declared_routes_for_endpoint(str(row["id"]))
 
     def ensure_quick_endpoints(self) -> int:
         now = int(time.time())
@@ -415,7 +430,52 @@ class NotificationService:
                     device_name.strip(), json.dumps(driver.capabilities), serialized, now, now,
                 ),
             )
+        self._ensure_declared_routes_for_endpoint(str(endpoint_id))
         return next(item for item in self.list_endpoints(user_id=user_id) if item["id"] == endpoint_id)
+
+    def _ensure_declared_routes_for_endpoint(self, endpoint_id: str) -> None:
+        now = int(time.time())
+        with self.database.transaction(immediate=True) as connection:
+            endpoint = connection.execute(
+                "SELECT capabilities_json FROM notification_endpoints WHERE id=?",
+                (endpoint_id,),
+            ).fetchone()
+            if endpoint is None or "inbound" not in json.loads(endpoint["capabilities_json"]):
+                return
+            for application in self.registry.all():
+                for declaration in application.inbound_routes:
+                    exists = connection.execute(
+                        """
+                        SELECT 1 FROM inbound_routes
+                        WHERE endpoint_id=? AND prefix=? AND target_app_id=? AND handler_name=?
+                        """,
+                        (
+                            endpoint_id,
+                            declaration.prefix,
+                            application.id,
+                            declaration.handler_name,
+                        ),
+                    ).fetchone()
+                    if exists is not None:
+                        continue
+                    connection.execute(
+                        """
+                        INSERT INTO inbound_routes(
+                            id, endpoint_id, prefix, target_app_id, handler_name,
+                            strip_prefix, is_fallback, priority, enabled, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 1, ?, ?)
+                        """,
+                        (
+                            f"mr_{secrets.token_urlsafe(18)}",
+                            endpoint_id,
+                            declaration.prefix,
+                            application.id,
+                            declaration.handler_name,
+                            int(declaration.strip_prefix),
+                            now,
+                            now,
+                        ),
+                    )
 
     def update_endpoint(
         self, *, user_id: int, endpoint_id: str, device_name: str | None, enabled: bool | None
@@ -646,7 +706,7 @@ class NotificationService:
             result = handler(
                 InboundContext(
                     app_id=app.id, user_id=int(endpoint["user_id"]), endpoint_id=endpoint_id,
-                    services={"notifications": self, "database": self.database}, reply=reply,
+                    services=self.runtime_services, reply=reply,
                 ),
                 InboundMessage(
                     text=routed_text, channel=channel, endpoint_id=endpoint_id,

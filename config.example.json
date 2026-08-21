@@ -9,6 +9,9 @@
   "wechat_token": "",
   "wechat_openId_to_user_id": {},
   "ilink_bots": {},
+  "global_api_url": "",
+  "global_api_key": "",
+  "global_api_model": "",
   "default_timezone": "UTC",
   "user_timezones": {}
 }

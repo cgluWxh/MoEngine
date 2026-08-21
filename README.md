@@ -15,7 +15,7 @@
 - Web Push、WeCom、iLink 通知渠道、持久化 delivery、重试和投递状态。
 - iLink/微信公众号 inbound 去重、prefix/fallback 二次分发。
 - `/console/` 通知中心和设置中心。
-- NoteKit `parse-task` action，以及 node reminder 到持久化 Job 的原子投影。
+- NoteKit `parse-task`、`rpost` actions，`nk ` Inbound 快速记录，以及 node reminder 到持久化 Job 的原子投影。
 
 `MoEngineSDK` 的 auth、records、sync、files、actions 与多格式构建已经实现。NoteKit 的 SSO/bootstrap、`Sync2`、文件上传进度、私有文件缓存、文件管理器和 reminder 文本解析均已接入 SDK。NoteKit 前端不承担通知注册或投递；提醒通知统一由 MoEngine 发送。
 

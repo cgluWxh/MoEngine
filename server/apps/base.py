@@ -85,12 +85,20 @@ class RegisteredAction:
     handler: ActionHandler
 
 
+@dataclass(frozen=True, slots=True)
+class InboundRouteDeclaration:
+    prefix: str
+    handler_name: str
+    strip_prefix: bool = True
+
+
 @dataclass(slots=True)
 class Application:
     config: AppConfig
     actions: dict[str, RegisteredAction] = field(default_factory=dict)
     jobs: dict[str, JobHandler] = field(default_factory=dict)
     inbound_handlers: dict[str, InboundHandler] = field(default_factory=dict)
+    inbound_routes: list[InboundRouteDeclaration] = field(default_factory=list)
     record_projectors: dict[str, list[RecordProjector]] = field(default_factory=dict)
 
     @property
@@ -115,11 +123,19 @@ class Application:
 
         return decorator
 
-    def inbound(self, name: str):
+    def inbound(self, name: str, *, prefix: str | None = None, strip_prefix: bool = True):
         def decorator(handler: InboundHandler) -> InboundHandler:
             if name in self.inbound_handlers:
                 raise ValueError(f"Inbound handler already registered: {self.id}.{name}")
             self.inbound_handlers[name] = handler
+            if prefix is not None:
+                if not prefix:
+                    raise ValueError("Inbound route prefix must not be empty")
+                self.inbound_routes.append(InboundRouteDeclaration(
+                    prefix=prefix,
+                    handler_name=name,
+                    strip_prefix=strip_prefix,
+                ))
             return handler
 
         return decorator

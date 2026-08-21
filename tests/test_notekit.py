@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import time
 import unittest
@@ -158,6 +159,101 @@ class NoteKitTests(unittest.TestCase):
         result = parse_task_input("明天上午九点", now=now)
         self.assertEqual(result["tasks"][0]["dueDate"], "2026-08-22")
         self.assertEqual(result["tasks"][0]["time"], "09:00")
+
+    def test_rpost_action_creates_a_fast_note_in_the_sync_store(self) -> None:
+        response = self.client.post(
+            "/api/v1/apps/notekit/actions/rpost",
+            headers=self.headers,
+            json={"content": "一条快速笔记"},
+        )
+        self.assertEqual(response.status_code, 200)
+        result = response.get_json()
+        self.assertEqual(result["type"], "notes")
+        self.assertEqual(result["namespace"], "db-1-v2main")
+        self.assertEqual(len(result["kys"]), 1)
+
+        with self.app.extensions["database"].reading() as connection:
+            rows = connection.execute(
+                """
+                SELECT record_key, value_json, server_seq FROM records
+                WHERE app_id='notekit' AND space_id='user:1'
+                  AND namespace='db-1-v2main' AND collection='node'
+                ORDER BY server_seq
+                """
+            ).fetchall()
+        self.assertEqual(len(rows), 3)
+        self.assertGreater(rows[-1]["server_seq"], 0)
+        node = json.loads(rows[-1]["value_json"])
+        self.assertEqual(node["ori"], "一条快速笔记")
+        self.assertTrue(node["pky"].endswith("-FastNote"))
+
+    def test_rpost_action_creates_a_reminder_job(self) -> None:
+        response = self.client.post(
+            "/api/v1/apps/notekit/actions/rpost",
+            headers=self.headers,
+            json={
+                "content": "交报告",
+                "dateInfo": "2099-08-22 09:30",
+                "notify": "true",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["type"], "reminders")
+        jobs = self.app.extensions["job_store"].list(app_id="notekit", owner_user_id=1)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["handler_name"], "reminder.fire")
+
+    def test_nk_inbound_route_creates_an_ai_reminder(self) -> None:
+        database = self.app.extensions["database"]
+        now = int(time.time())
+        with database.transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO notification_endpoints(
+                    id, user_id, app_id, channel, channel_instance_id, device_name,
+                    capabilities_json, endpoint_json, enabled, created_at, updated_at
+                ) VALUES ('inbound-1', 1, 'moengine-console', 'test', 'default', 'Test',
+                          '["outbound","inbound"]', '{}', 1, ?, ?)
+                """,
+                (now, now),
+            )
+        notifications = self.app.extensions["notification_service"]
+        notifications.ensure_declared_inbound_routes()
+        with patch(
+            "server.apps.notekit.rpost.generate_note_objects",
+            return_value={
+                "type": "reminders",
+                "items": [{
+                    "ori": "AI 创建的任务",
+                    "dueDate": "2099-08-23",
+                    "repeatPlan": "once",
+                    "dayOfWeek": ["0"],
+                    "dayOfMonth": 1,
+                    "stepUnit": "day",
+                    "step": 1,
+                    "timeSensitive": True,
+                    "time": "10:00",
+                    "timeDelta": "0",
+                }],
+                "token_used": 12,
+            },
+        ) as generate:
+            reply = notifications.dispatch_inbound(
+                endpoint_id="inbound-1",
+                channel="test",
+                external_message_id="message-1",
+                text="nk 明天提醒我处理文件",
+            )
+        self.assertIn("提醒创建成功", reply)
+        generate.assert_called_once()
+        self.assertEqual(generate.call_args.args[0], "明天提醒我处理文件")
+        jobs = self.app.extensions["job_store"].list(app_id="notekit", owner_user_id=1)
+        self.assertEqual(len(jobs), 1)
+        with database.reading() as connection:
+            route = connection.execute(
+                "SELECT prefix, target_app_id, handler_name FROM inbound_routes WHERE endpoint_id='inbound-1'"
+            ).fetchone()
+        self.assertEqual(tuple(route), ("nk ", "notekit", "rpost"))
 
 
 if __name__ == "__main__":

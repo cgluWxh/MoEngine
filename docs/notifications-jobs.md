@@ -9,6 +9,7 @@
 - `wecom_corp_id`、`wecom_corp_secret`、`wecom_agent_id`
 - `wechat_token`、`wechat_openId_to_user_id`
 - `ilink_bots`
+- `global_api_url`、`global_api_key`、`global_api_model`（NoteKit RPost AI）
 
 数据库只保存用户 endpoint、设备名、通知、delivery、任务和 inbound 路由。
 
@@ -93,3 +94,22 @@ python -m server.apps.notekit.maintenance --data-dir data
 
 iLink 长轮询和微信公众号 callback 都会先写入 `inbound_receipts` 去重，再执行二次分发。
 微信公众号入口为 `/inbound/wechat`。
+
+NoteKit 声明了固定的 `nk ` prefix。MoEngine 会为已有及之后新增的所有 Inbound endpoint
+自动补齐这条路由；消息正文去掉 prefix 后交给 NoteKit RPost AI，分类为普通笔记或提醒。
+提醒节点写入 records 后会由上述 projector 自动创建 Job。
+
+登录应用也可以直接调用同一套写入逻辑：
+
+```text
+POST /api/v1/apps/notekit/actions/rpost
+Authorization: Bearer <access-token>
+```
+
+```json
+{"content":"一条快速笔记"}
+```
+
+直接创建提醒时可传 `dateInfo` 与 `notify`；AI 分类时传 `useAI: true`。还可传 `pky`
+指定父节点、传 `dbname` 指定 NoteKit 数据库。未指定父节点时，内容会写入默认数据库当天的
+“快速笔记”节点下。服务端写入与客户端 sync 使用相同的全局序号和 reminder projector。

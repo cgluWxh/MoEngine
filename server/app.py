@@ -82,6 +82,8 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         "notifications": notifications,
         "jobs": jobs,
     }
+    notifications.set_runtime_services(runtime_services)
+    notifications.ensure_declared_inbound_routes()
     ilink = ILinkRuntime(engine_config.channel_config, database, notifications, channels.ilink())
     runtime = EngineRuntime(engine_config, jobs, notifications, runtime_services, ilink)
     app.extensions["engine_runtime"] = runtime
@@ -398,7 +400,10 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             space_id=_optional_string(request.args.get("space_id")),
             services=runtime_services,
         )
-        result = action.handler(context, _json_object())
+        try:
+            result = action.handler(context, _json_object())
+        except (TypeError, ValueError) as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
         return jsonify(result if result is not None else {})
 
     @app.route("/api/v1/apps/<app_id>/notifications", methods=["GET", "POST", "OPTIONS"])
