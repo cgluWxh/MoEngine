@@ -4,8 +4,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#efabc0">
+  <meta name="theme-color" content="#fff8fa">
   <title>MoEngine</title>
+  <link rel="manifest" href="/console/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/console/maskable-icon.png">
+  <link rel="apple-touch-icon" href="/console/maskable-icon.png">
   <style>
     :root {
       font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -231,7 +234,8 @@
     $('#logout').onclick = async () => { try { await client.auth.logout() } finally { localStorage.removeItem(KEY); location.reload() } }
     $('#copy-quick').onclick = async () => { await navigator.clipboard.writeText($('#quick-endpoint').value); $('#copy-quick').textContent = '已复制'; setTimeout(() => $('#copy-quick').textContent = '复制', 1200) }
     $('#rotate-quick').onclick = async () => { if (!confirm('重新生成后，旧的快速通知 URL 会立即失效。继续？')) return; const endpoint = await client.notifications.rotateQuickEndpoint(); $('#quick-endpoint').value = client.notifications.quickEndpointUrl(endpoint) }
-    $('#register-push').onclick = async () => { const config = await (await fetch('/api/v1/notifications/config')).json(); if (!config.vapid_public_key) { alert('服务器尚未配置 VAPID'); return } const dialog = $('#name-dialog'), input = $('#device-name'); input.value = navigator.platform + ' · ' + (navigator.userAgent.match(/(Chrome|Safari|Firefox|Edg)\/?[\d.]*/)?.[0] || 'Browser'); dialog.showModal(); dialog.addEventListener('close', async function done() { if (dialog.returnValue !== 'ok') return; const registration = await navigator.serviceWorker.register('/console/sw.js', { scope: '/console/' }), subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: config.vapid_public_key }); await client.notifications.registerWebPush(subscription.toJSON(), input.value); await endpoints() }, { once: true }) }
+    const swRegistration = navigator.serviceWorker?.register('/console/sw.js', { scope: '/console/' }).catch(() => null)
+    $('#register-push').onclick = async () => { const config = await (await fetch('/api/v1/notifications/config')).json(); if (!config.vapid_public_key) { alert('服务器尚未配置 VAPID'); return } const dialog = $('#name-dialog'), input = $('#device-name'); input.value = navigator.platform + ' · ' + (navigator.userAgent.match(/(Chrome|Safari|Firefox|Edg)\/?[\d.]*/)?.[0] || 'Browser'); dialog.showModal(); dialog.addEventListener('close', async function done() { if (dialog.returnValue !== 'ok') return; const registration = await swRegistration, subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: config.vapid_public_key }); await client.notifications.registerWebPush(subscription.toJSON(), input.value); await endpoints() }, { once: true }) }
     await Promise.all([notifications(), endpoints(), quickEndpoint()])
   </script>
 </body>

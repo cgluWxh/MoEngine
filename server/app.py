@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import hashlib
+import json
 import secrets
 import time
 from dataclasses import asdict
@@ -127,6 +128,47 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     @app.get("/console/sw.js")
     def console_service_worker():
         return app.send_static_file("console-sw.js")
+
+    @app.get("/console/manifest.webmanifest")
+    def console_manifest():
+        return app.response_class(
+            json.dumps(
+                {
+                    "dir": "ltr",
+                    "lang": "zh-CN",
+                    "name": "MoEngine",
+                    "scope": "/console/",
+                    "display": "standalone",
+                    "start_url": "/console/",
+                    "short_name": "MoEngine",
+                    "theme_color": "#fff8fa",
+                    "description": "MoEngine 通知中心与控制台。",
+                    "orientation": "any",
+                    "background_color": "#fff8fa",
+                    "fcm_sender_id": "310307198082",
+                    "icons": [
+                        {
+                            "src": "/console/maskable-icon.png",
+                            "sizes": "512x512",
+                            "type": "image/png",
+                            "purpose": "maskable",
+                        },
+                        {
+                            "src": "/console/maskable-icon.png",
+                            "sizes": "512x512",
+                            "type": "image/png",
+                            "purpose": "any",
+                        },
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            mimetype="application/manifest+json",
+        )
+
+    @app.get("/console/maskable-icon.png")
+    def console_icon():
+        return app.send_static_file("maskable-icon.png")
 
     @app.get("/console/moengine-sdk.js")
     def console_sdk():
