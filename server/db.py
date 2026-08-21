@@ -24,6 +24,15 @@ class Database:
         connection = self.connect()
         try:
             connection.executescript(schema_path.read_text(encoding="utf-8"))
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(files)")
+            }
+            if "deleted_at" not in columns:
+                connection.execute("ALTER TABLE files ADD COLUMN deleted_at INTEGER")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_files_deleted "
+                "ON files(status, deleted_at) WHERE status = -2"
+            )
             connection.commit()
         finally:
             connection.close()

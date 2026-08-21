@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS files (
     imported_at INTEGER,
     metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json)),
     status INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER,
     UNIQUE(owner_user_id, storage_backend, storage_key),
     FOREIGN KEY(created_by_app_id, space_id) REFERENCES spaces(app_id, id) ON DELETE CASCADE
 );

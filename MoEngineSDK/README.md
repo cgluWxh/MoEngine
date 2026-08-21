@@ -139,9 +139,23 @@ const result = await engine.actions.call<{ id: string }, { text: string }>(
 )
 ```
 
+## Files
+
+```ts
+const file = await engine.files.upload(browserFile, {
+  onProgress: ({ percent }) => updateProgress(percent),
+})
+
+const blob = await engine.files.downloadBlob(file.id)
+const page = await engine.files.list({ limit: 100 })
+await engine.files.delete(file.id)
+```
+
+浏览器上传使用原生 `XMLHttpRequest` 提供真实的 request-body 进度；其他请求继续使用原生 `fetch`。文件内容下载需要 Bearer token，应用应将稳定的 `file.id` 保存为引用，而不是保存存储路径或 access token URL。
+
 ## 当前边界
 
-- 已包含：HTTP、Bearer token、直接登录、SSO callback exchange、records、同步分页、pending queue、actions、统一错误。
+- 已包含：HTTP、Bearer token、直接登录、SSO callback exchange、records、同步分页、pending queue、files、actions、统一错误。
 - 不依赖：Axios、React、Slate、Dexie 或 NoteKit 的 UI/数据库模块。
-- 文件 HTTP API 尚未在 MoEngine 后端实现，因此本版不暴露一个无法实际工作的 `files` facade；后端接口确定后再加入。
+- 文件上传进度目前面向浏览器环境；Node 文件上传 transport 暂未实现。
 - SDK 不自动决定业务冲突。服务端和 SDK 传输的是 record 最新版本，NoteKit adapter 继续用 payload 的 `updated` 做选择。

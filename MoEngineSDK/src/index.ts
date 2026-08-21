@@ -11,7 +11,9 @@ export type { CreateSyncOptions, MoEngineClientOptions } from './client'
 export { MoEngineError } from './error'
 export type { MoEngineErrorKind, MoEngineErrorOptions } from './error'
 export { HttpClient } from './http'
-export type { HttpClientOptions, JsonRequestOptions } from './http'
+export type { BinaryRequestOptions, HttpClientOptions, JsonRequestOptions, UploadProgress, XhrUploadOptions } from './http'
+export { FilesApi } from './files'
+export type { FileDownloadOptions, FileListOptions, FileListResult, FileUploadOptions, MoEngineFile } from './files'
 export { RecordsApi, recordIdentity, TOMBSTONE_STATUS } from './records'
 export type {
   PullAllRequest,

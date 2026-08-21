@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import time
 import unittest
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -210,6 +211,57 @@ class ApiTests(unittest.TestCase):
             response.headers["Access-Control-Allow-Origin"],
             "http://localhost:5173",
         )
+
+
+    def test_file_upload_list_download_range_and_soft_delete(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        content = b"hello moengine file"
+        response = self.client.post(
+            "/api/v1/apps/notekit/files",
+            headers=headers,
+            data={
+                "file": (BytesIO(content), "hello.txt"),
+                "metadata": '{"source":"api-test"}',
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 201)
+        item = response.get_json()["file"]
+        self.assertEqual(item["original_name"], "hello.txt")
+        self.assertEqual(item["extension"], "txt")
+        self.assertEqual(item["size_bytes"], len(content))
+        self.assertEqual(item["metadata"]["source"], "api-test")
+
+        listed = self.client.get("/api/v1/apps/notekit/files", headers=headers)
+        self.assertEqual([value["id"] for value in listed.get_json()["files"]], [item["id"]])
+        content_url = f"/api/v1/apps/notekit/files/{item['id']}/content"
+        downloaded = self.client.get(content_url, headers=headers, buffered=True)
+        self.assertEqual(downloaded.data, content)
+        downloaded.close()
+        ranged = self.client.get(
+            content_url, headers={**headers, "Range": "bytes=0-4"}, buffered=True
+        )
+        self.assertEqual(ranged.status_code, 206)
+        self.assertEqual(ranged.data, b"hello")
+        ranged.close()
+
+        deleted = self.client.delete(
+            f"/api/v1/apps/notekit/files/{item['id']}", headers=headers
+        )
+        self.assertEqual(deleted.status_code, 204)
+        self.assertEqual(
+            self.client.get(
+                f"/api/v1/apps/notekit/files/{item['id']}", headers=headers
+            ).status_code,
+            404,
+        )
+        with self.app.extensions["database"].reading() as connection:
+            row = connection.execute(
+                "SELECT status, deleted_at FROM files WHERE id = ?", (item["id"],)
+            ).fetchone()
+        self.assertEqual(row["status"], -2)
+        self.assertIsNotNone(row["deleted_at"])
 
 
 if __name__ == "__main__":
