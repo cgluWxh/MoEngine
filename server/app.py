@@ -36,6 +36,7 @@ from server.notifications import (
 )
 from server.runtime import EngineRuntime
 from server.records import AccessDenied, RecordError, RecordStore, RecordWrite, SpaceNotFound
+from server.shares import ShareAccessDenied, ShareError, ShareNotFound, ShareStore
 
 
 def create_app(config: EngineConfig | None = None) -> Flask:
@@ -46,6 +47,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     auth = AuthService(database, token_ttl_days=engine_config.token_ttl_days)
     records = RecordStore(database, max_batch_size=engine_config.sync_max_batch_size)
     files = FileStore(database, engine_config.data_dir, records)
+    shares = ShareStore(database, engine_config.data_dir)
     channels = ChannelRegistry(engine_config.channel_config)
     notifications = NotificationService(database, channels, registry)
     notifications.ensure_quick_endpoints()
@@ -67,6 +69,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     app.extensions["auth_service"] = auth
     app.extensions["record_store"] = records
     app.extensions["file_store"] = files
+    app.extensions["share_store"] = shares
     app.extensions["channel_registry"] = channels
     app.extensions["notification_service"] = notifications
     app.extensions["job_store"] = jobs
@@ -75,6 +78,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         "database": database,
         "records": records,
         "files": files,
+        "shares": shares,
         "notifications": notifications,
         "jobs": jobs,
     }
@@ -95,7 +99,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Vary"] = "Origin"
             response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
         return response
 
     @app.get("/health")
@@ -602,6 +606,93 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             return jsonify(error="forbidden", message=str(exc)), 403
         except (FileError, TypeError, ValueError) as exc:
             return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.route(
+        "/api/v1/apps/<app_id>/shares/<share_id>",
+        methods=["GET", "PUT", "DELETE", "OPTIONS"],
+    )
+    def app_share(app_id: str, share_id: str):
+        if request.method == "OPTIONS":
+            return "", 204
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        principal = _principal(auth)
+        try:
+            if request.method == "GET":
+                return jsonify(share=shares.get(app_id=app_id, share_id=share_id))
+            if principal is None:
+                return jsonify(error="unauthorized"), 401
+            if request.method == "DELETE":
+                shares.delete(
+                    app_id=app_id,
+                    owner_user_id=principal.user_id,
+                    share_id=share_id,
+                )
+                return "", 204
+            payload = _json_object()
+            records_payload = payload.get("records")
+            file_ids = payload.get("file_ids", [])
+            metadata = payload.get("metadata", {})
+            if not isinstance(records_payload, list):
+                raise ShareError("records must be an array")
+            if not isinstance(file_ids, list) or not all(
+                isinstance(value, str) for value in file_ids
+            ):
+                raise ShareError("file_ids must be an array of strings")
+            if not isinstance(metadata, dict):
+                raise ShareError("metadata must be an object")
+            item = shares.replace(
+                app_id=app_id,
+                owner_user_id=principal.user_id,
+                share_id=share_id,
+                root_key=str(payload.get("root_key", "")),
+                records=records_payload,
+                file_ids=file_ids,
+                metadata=metadata,
+            )
+            return jsonify(share=item)
+        except ShareNotFound as exc:
+            return jsonify(error="share_not_found", message=str(exc)), 404
+        except ShareAccessDenied as exc:
+            return jsonify(error="forbidden", message=str(exc)), 403
+        except (ShareError, TypeError, ValueError) as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.get("/api/v1/apps/<app_id>/shares/<share_id>/files/<file_id>/content")
+    def shared_file_content(app_id: str, share_id: str, file_id: str):
+        try:
+            registry.get(app_id)
+            item = shares.file(app_id=app_id, share_id=share_id, file_id=file_id)
+            return send_file(
+                item.path,
+                mimetype=item.metadata["mime_type"],
+                as_attachment=False,
+                download_name=item.metadata["original_name"],
+                conditional=True,
+            )
+        except (KeyError, ShareNotFound) as exc:
+            return jsonify(error="file_not_found", message=str(exc)), 404
+
+    @app.get("/api/v1/apps/<app_id>/shares/<share_id>/files/content")
+    def shared_legacy_file_content(app_id: str, share_id: str):
+        try:
+            registry.get(app_id)
+            item = shares.file_by_legacy_path(
+                app_id=app_id,
+                share_id=share_id,
+                legacy_path=request.args.get("legacy_path", ""),
+            )
+            return send_file(
+                item.path,
+                mimetype=item.metadata["mime_type"],
+                as_attachment=False,
+                download_name=item.metadata["original_name"],
+                conditional=True,
+            )
+        except (KeyError, ShareNotFound) as exc:
+            return jsonify(error="file_not_found", message=str(exc)), 404
 
     @app.get("/api/v1/apps/<app_id>/files/resolve")
     def resolve_file(app_id: str):

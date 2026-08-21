@@ -68,6 +68,37 @@ test('records.syncStatus checks a cursor without transferring records', async ()
   })
 })
 
+test('shares read anonymously and replace the stable share id with auth', async () => {
+  const calls = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    accessToken: 'owner-token',
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), init })
+      const records = init.method === 'PUT'
+        ? JSON.parse(init.body).records
+        : [{ ky: 'root', content: 'public' }]
+      return jsonResponse({
+        share: {
+          id: '1-root', owner_user_id: 1, root_key: 'root', metadata: {},
+          created_at: 1, updated_at: 2, records, file_ids: [],
+        },
+      })
+    },
+  })
+
+  await client.shares.get('1-root')
+  await client.shares.replace('1-root', {
+    root_key: 'root', records: [{ ky: 'root', content: 'updated' }],
+  })
+
+  assert.equal(calls[0].url, 'https://engine.example/api/v1/apps/notekit/shares/1-root')
+  assert.equal(new Headers(calls[0].init.headers).has('Authorization'), false)
+  assert.equal(calls[1].init.method, 'PUT')
+  assert.equal(new Headers(calls[1].init.headers).get('Authorization'), 'Bearer owner-token')
+})
+
 test('fetch implementation is invoked without HttpClient as its receiver', async () => {
   let receiver
   const detachedFetch = function () {

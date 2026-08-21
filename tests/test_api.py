@@ -298,6 +298,90 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(row["status"], -2)
         self.assertIsNotNone(row["deleted_at"])
 
+    def test_share_replaces_text_and_grants_public_file_access(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        uploaded = self.client.post(
+            "/api/v1/apps/notekit/files",
+            headers=headers,
+            data={"file": (BytesIO(b"shared bytes"), "shared.txt")},
+            content_type="multipart/form-data",
+        ).get_json()["file"]
+        with self.app.extensions["database"].transaction() as connection:
+            connection.execute(
+                "UPDATE files SET legacy_path = ? WHERE id = ?",
+                ("data/shared.txt", uploaded["id"]),
+            )
+        share_url = "/api/v1/apps/notekit/shares/1-root-node"
+        first = self.client.put(
+            share_url,
+            headers=headers,
+            json={
+                "root_key": "root-node",
+                "records": [
+                    {"ky": "root-node", "content": "first"},
+                    {"ky": "child", "content": "child"},
+                ],
+                "file_ids": [uploaded["id"]],
+                "metadata": {"title": "Shared note"},
+            },
+        )
+        self.assertEqual(first.status_code, 200)
+
+        public = self.client.get(share_url)
+        self.assertEqual(public.status_code, 200)
+        self.assertEqual(len(public.get_json()["share"]["records"]), 2)
+        shared_file = self.client.get(
+            f"{share_url}/files/{uploaded['id']}/content",
+            headers={"Range": "bytes=0-5"},
+        )
+        self.assertEqual(shared_file.status_code, 206)
+        self.assertEqual(shared_file.data, b"shared")
+        shared_file.close()
+
+        legacy_share_url = "/api/v1/apps/notekit/shares/1-legacy"
+        legacy = self.client.put(
+            legacy_share_url,
+            headers=headers,
+            json={
+                "root_key": "legacy",
+                "records": [{"ky": "legacy", "leaves": [{"path": "data/shared.txt"}]}],
+            },
+        )
+        self.assertEqual(legacy.status_code, 200)
+        legacy_file = self.client.get(
+            f"{legacy_share_url}/files/content",
+            query_string={"legacy_path": "data/shared.txt"},
+        )
+        self.assertEqual(legacy_file.data, b"shared bytes")
+        legacy_file.close()
+
+        replaced = self.client.put(
+            share_url,
+            headers=headers,
+            json={
+                "root_key": "root-node",
+                "records": [{"ky": "root-node", "content": "second"}],
+                "file_ids": [],
+            },
+        )
+        self.assertEqual(replaced.status_code, 200)
+        latest = self.client.get(share_url).get_json()["share"]
+        self.assertEqual(latest["records"], [{"content": "second", "ky": "root-node"}])
+        self.assertEqual(
+            self.client.get(f"{share_url}/files/{uploaded['id']}/content").status_code,
+            404,
+        )
+
+    def test_share_id_is_bound_to_authenticated_owner_and_root(self) -> None:
+        token = self.login()
+        response = self.client.put(
+            "/api/v1/apps/notekit/shares/2-root",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"root_key": "root", "records": [{"ky": "root"}]},
+        )
+        self.assertEqual(response.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()
