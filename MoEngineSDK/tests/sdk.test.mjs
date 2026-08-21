@@ -48,6 +48,31 @@ test('records.sync uses fetch, bearer auth, and the versioned app route', async 
   })
 })
 
+test('fetch implementation is invoked without HttpClient as its receiver', async () => {
+  let receiver
+  const detachedFetch = function () {
+    receiver = this
+    return Promise.resolve(
+      jsonResponse({
+        saved: [],
+        changes: [],
+        next_cursor: 0,
+        has_more: false,
+        server_time: 100,
+      })
+    )
+  }
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    fetch: detachedFetch,
+  })
+
+  await client.records.sync({ cursor: 0 })
+
+  assert.equal(receiver, undefined)
+})
+
 test('auth supports direct login, SSO URL creation, and callback exchange', async () => {
   const requests = []
   const grant = {

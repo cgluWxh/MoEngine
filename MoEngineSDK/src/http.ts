@@ -114,7 +114,11 @@ export class HttpClient {
         if (token) headers.set('Authorization', `Bearer ${token}`)
       }
 
-      const response = await this.fetchImplementation(url, {
+      // Browser-native fetch must not receive HttpClient as its `this` value.
+      // Calling a stored function through `this.fetchImplementation(...)`
+      // causes "Illegal invocation" in browsers even though Node accepts it.
+      const fetchImplementation = this.fetchImplementation
+      const response = await fetchImplementation(url, {
         method: options.method ?? 'GET',
         headers,
         body,
