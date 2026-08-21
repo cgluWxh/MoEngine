@@ -9,7 +9,7 @@ from typing import Any, Mapping, Protocol
 
 import requests
 
-from server.apps.base import AppRegistry, InboundContext, InboundMessage
+from server.app_base import AppRegistry, InboundContext, InboundMessage
 from server.db import Database
 
 

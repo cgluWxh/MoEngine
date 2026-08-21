@@ -13,8 +13,8 @@ from xml.sax.saxutils import escape as xml_escape
 
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session
 
-from server.apps import build_registry
-from server.apps.base import ActionContext, Application
+from server.app_base import ActionContext, Application
+from server.app_registry import build_registry
 from server.auth import (
     AuthService,
     InvalidAuthorizationCode,

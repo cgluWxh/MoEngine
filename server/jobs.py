@@ -9,7 +9,7 @@ from typing import Any, Mapping
 
 from croniter import croniter
 
-from server.apps.base import AppRegistry, JobContext
+from server.app_base import AppRegistry, JobContext
 from server.db import Database
 
 

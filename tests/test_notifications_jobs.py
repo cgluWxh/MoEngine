@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from server.apps import build_registry
+from server.app_registry import build_registry
 from server.jobs import JobNotFound, JobStore
 from server.notifications import (
     ChannelRegistry,

@@ -7,3 +7,6 @@ node_modules/
 *.tgz
 data_test
 data_legacy_backup_*
+
+# cloned MoEngine apps (managed as standalone repos)
+server/apps/

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from server.apps.base import AppConfig, Application
+from server.app_base import AppConfig, Application
 
 
 app = Application(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from server.apps.base import AppConfig, AppRegistry, Application, CollectionConfig
+from server.app_base import AppConfig, AppRegistry, Application, CollectionConfig
 
 
 class AppRegistryTests(unittest.TestCase):
