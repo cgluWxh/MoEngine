@@ -85,7 +85,9 @@ class DatabaseUpgradeTests(unittest.TestCase):
             indexes = {row[1] for row in connection.execute("PRAGMA index_list(files)")}
             connection.close()
             self.assertIn("deleted_at", columns)
+            self.assertIn("object_id", columns)
             self.assertIn("idx_files_deleted", indexes)
+            self.assertIn("idx_files_object", indexes)
 
     def test_share_preview_metadata_is_normalized_to_title(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

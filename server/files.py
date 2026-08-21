@@ -6,6 +6,7 @@ import mimetypes
 import os
 import secrets
 import time
+import logging
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
@@ -64,17 +65,17 @@ class FileStore:
         original_name = Path(upload.filename or "file").name or "file"
         extension = Path(original_name).suffix.lower().removeprefix(".")
         file_id = f"mf_{secrets.token_urlsafe(18)}"
-        relative_key = PurePosixPath(
-            "objects", str(owner_user_id), file_id[3:5], file_id
+        reference_key = PurePosixPath(
+            "references", str(owner_user_id), file_id[3:5], file_id
         ).as_posix()
-        target = self.data_dir / relative_key
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(f".{target.name}.{secrets.token_hex(6)}.tmp")
+        temporary_root = self.object_root / str(owner_user_id) / ".incoming"
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        temporary = temporary_root / f".{file_id}.{secrets.token_hex(6)}.tmp"
+        created_object_path: Path | None = None
         try:
             size, digest = self._write_upload(upload.stream, temporary)
-            os.replace(temporary, target)
             inspected = inspect_file(
-                target,
+                temporary,
                 data_root=self.data_dir,
                 owner_user_id=int(owner_user_id),
                 legacy_info={
@@ -91,7 +92,39 @@ class FileStore:
                 separators=(",", ":"),
                 default=str,
             )
-            with self.database.transaction() as connection:
+            with self.database.transaction(immediate=True) as connection:
+                object_row = connection.execute(
+                    """
+                    SELECT id, storage_key FROM file_objects
+                    WHERE owner_user_id = ? AND storage_backend = 'local'
+                      AND hash_algorithm = 'sha256' AND content_hash = ?
+                    """,
+                    (owner_user_id, digest),
+                ).fetchone()
+                if object_row is None:
+                    object_id = f"fo_{secrets.token_urlsafe(18)}"
+                    object_key = PurePosixPath(
+                        "objects", str(owner_user_id), digest[:2], digest
+                    ).as_posix()
+                    object_path = self.data_dir / object_key
+                    object_path.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(temporary, object_path)
+                    created_object_path = object_path
+                    connection.execute(
+                        """
+                        INSERT INTO file_objects(
+                            id, owner_user_id, storage_backend, storage_key,
+                            hash_algorithm, content_hash, size_bytes, created_at
+                        ) VALUES (?, ?, 'local', ?, 'sha256', ?, ?, ?)
+                        """,
+                        (object_id, owner_user_id, object_key, digest, size, now),
+                    )
+                else:
+                    object_id = str(object_row["id"])
+                    object_path = (self.data_dir / object_row["storage_key"]).resolve()
+                    if self.data_dir not in object_path.parents or not object_path.is_file():
+                        raise FileError(f"Deduplicated file object is missing: {object_id}")
+                    temporary.unlink(missing_ok=True)
                 connection.execute(
                     """
                     INSERT INTO files(
@@ -100,16 +133,16 @@ class FileStore:
                         original_name, extension, mime_type, size_bytes,
                         hash_algorithm, content_hash, width, height,
                         created_at, modified_at, source_created_at, source_modified_at,
-                        imported_at, metadata_json, status, deleted_at
+                        imported_at, metadata_json, status, deleted_at, object_id
                     ) VALUES (?, ?, ?, ?, ?, 'local', ?, NULL, ?, ?, ?, ?,
-                              'sha256', ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, NULL)
+                              'sha256', ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, NULL, ?)
                     """,
                     (
                         file_id, app_id, owner_user_id, principal_user_id, space_id,
-                        relative_key, original_name, extension, inspected.mime_type,
+                        reference_key, original_name, extension, inspected.mime_type,
                         size, digest, inspected.width, inspected.height, now,
                         inspected.modified_at, inspected.source_created_at,
-                        inspected.source_modified_at, metadata_json,
+                        inspected.source_modified_at, metadata_json, object_id,
                     ),
                 )
             return self.get(
@@ -120,8 +153,8 @@ class FileStore:
             )
         except Exception:
             temporary.unlink(missing_ok=True)
-            if target.exists():
-                target.unlink(missing_ok=True)
+            if created_object_path is not None:
+                created_object_path.unlink(missing_ok=True)
             raise
 
     def list(
@@ -223,7 +256,16 @@ class FileStore:
             file_id=file_id,
             wants_write=False,
         )
-        path = (self.data_dir / item["storage_key"]).resolve()
+        with self.database.reading() as connection:
+            file_row = connection.execute(
+                "SELECT object_id FROM files WHERE id=?", (file_id,)
+            ).fetchone()
+            object_row = connection.execute(
+                "SELECT storage_key FROM file_objects WHERE id = ?",
+                (file_row["object_id"],),
+            ).fetchone() if file_row is not None and file_row["object_id"] else None
+        storage_key = object_row["storage_key"] if object_row is not None else item["storage_key"]
+        path = (self.data_dir / storage_key).resolve()
         if self.data_dir not in path.parents or not path.is_file():
             raise FileNotFound(f"File content is missing: {file_id}")
         return path, item
@@ -242,6 +284,58 @@ class FileStore:
                 "UPDATE files SET status = -2, deleted_at = ? WHERE id = ?",
                 (int(time.time()), file_id),
             )
+
+    def purge_expired_tombstones(
+        self, *, ttl_days: int = 30, now: int | None = None
+    ) -> int:
+        current_time = int(time.time()) if now is None else now
+        cutoff = current_time - ttl_days * 86400
+        purged = 0
+        with self.database.reading() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, object_id, storage_key FROM files
+                WHERE status = -2 AND deleted_at < ? ORDER BY deleted_at, id
+                """,
+                (cutoff,),
+            ).fetchall()
+        for row in rows:
+            try:
+                if row["object_id"] is None:
+                    path = (self.data_dir / row["storage_key"]).resolve()
+                    if self.data_dir not in path.parents:
+                        raise FileError(f"File path escapes data directory: {row['id']}")
+                    path.unlink(missing_ok=True)
+                with self.database.transaction(immediate=True) as connection:
+                    current = connection.execute(
+                        "SELECT object_id FROM files WHERE id=? AND status=-2 AND deleted_at < ?",
+                        (row["id"], cutoff),
+                    ).fetchone()
+                    if current is None:
+                        continue
+                    object_id = current["object_id"]
+                    if object_id is not None:
+                        references = connection.execute(
+                            "SELECT count(*) AS count FROM files WHERE object_id=? AND id!=?",
+                            (object_id, row["id"]),
+                        ).fetchone()["count"]
+                        if references == 0:
+                            object_row = connection.execute(
+                                "SELECT storage_key FROM file_objects WHERE id=?",
+                                (object_id,),
+                            ).fetchone()
+                            if object_row is not None:
+                                object_path = (self.data_dir / object_row["storage_key"]).resolve()
+                                if self.data_dir not in object_path.parents:
+                                    raise FileError(f"File object path escapes data directory: {object_id}")
+                                object_path.unlink(missing_ok=True)
+                    connection.execute("DELETE FROM files WHERE id=?", (row["id"],))
+                    if object_id is not None and references == 0:
+                        connection.execute("DELETE FROM file_objects WHERE id=?", (object_id,))
+                    purged += 1
+            except (OSError, FileError):
+                logging.exception("Failed to purge file tombstone %s", row["id"])
+        return purged
 
     @staticmethod
     def _write_upload(source: BinaryIO, target: Path) -> tuple[int, str]:

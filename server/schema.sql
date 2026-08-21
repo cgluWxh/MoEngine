@@ -80,6 +80,19 @@ ON records(app_id, space_id, server_seq);
 CREATE INDEX IF NOT EXISTS idx_records_tombstones
 ON records(status, deleted_at) WHERE status = -2;
 
+CREATE TABLE IF NOT EXISTS file_objects (
+    id TEXT PRIMARY KEY,
+    owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    storage_backend TEXT NOT NULL,
+    storage_key TEXT NOT NULL,
+    hash_algorithm TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
+    created_at INTEGER NOT NULL,
+    UNIQUE(owner_user_id, storage_backend, hash_algorithm, content_hash),
+    UNIQUE(owner_user_id, storage_backend, storage_key)
+);
+
 CREATE TABLE IF NOT EXISTS files (
     id TEXT PRIMARY KEY,
     created_by_app_id TEXT NOT NULL,
@@ -105,6 +118,7 @@ CREATE TABLE IF NOT EXISTS files (
     metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json)),
     status INTEGER NOT NULL DEFAULT 0,
     deleted_at INTEGER,
+    object_id TEXT REFERENCES file_objects(id),
     UNIQUE(owner_user_id, storage_backend, storage_key),
     FOREIGN KEY(created_by_app_id, space_id) REFERENCES spaces(app_id, id) ON DELETE CASCADE
 );

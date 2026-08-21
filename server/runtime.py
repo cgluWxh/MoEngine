@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import Any, Mapping
 
 from server.config import EngineConfig
@@ -26,6 +27,7 @@ class EngineRuntime:
         self.ilink = ilink
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._next_file_cleanup_at = 0.0
 
     def start(self) -> None:
         if self._threads:
@@ -53,6 +55,7 @@ class EngineRuntime:
 
     def _scheduler_loop(self) -> None:
         while not self._stop.is_set():
+            self._run_file_cleanup_if_due()
             job = self.jobs.claim_due()
             if job is None:
                 self._stop.wait(self.config.scheduler_poll_seconds)
@@ -63,6 +66,18 @@ class EngineRuntime:
             except Exception as exc:
                 logging.exception("MoEngine job failed: %s", job["id"])
                 self.jobs.finish(job, error=str(exc))
+
+    def _run_file_cleanup_if_due(self) -> None:
+        now = time.monotonic()
+        if now < self._next_file_cleanup_at:
+            return
+        self._next_file_cleanup_at = now + 86400
+        try:
+            self.services["files"].purge_expired_tombstones(
+                ttl_days=self.config.tombstone_ttl_days
+            )
+        except Exception:
+            logging.exception("MoEngine file tombstone cleanup failed")
 
     def _delivery_loop(self) -> None:
         while not self._stop.is_set():

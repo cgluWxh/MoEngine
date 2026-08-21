@@ -32,10 +32,17 @@ class Database:
             }
             if "deleted_at" not in columns:
                 connection.execute("ALTER TABLE files ADD COLUMN deleted_at INTEGER")
+            if "object_id" not in columns:
+                connection.execute(
+                    "ALTER TABLE files ADD COLUMN object_id TEXT REFERENCES file_objects(id)"
+                )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_files_deleted "
                 "ON files(status, deleted_at) WHERE status = -2"
                 )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_files_object ON files(object_id)"
+            )
             job_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(jobs)")
             }

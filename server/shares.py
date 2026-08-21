@@ -174,7 +174,16 @@ class ShareStore:
         return found
 
     def _shared_file(self, row: Any) -> SharedFile:
-        path = (self.data_dir / row["storage_key"]).resolve()
+        storage_key = row["storage_key"]
+        if row["object_id"] is not None:
+            with self.database.reading() as connection:
+                object_row = connection.execute(
+                    "SELECT storage_key FROM file_objects WHERE id=?", (row["object_id"],)
+                ).fetchone()
+            if object_row is None:
+                raise ShareNotFound(f"Shared file content is missing: {row['id']}")
+            storage_key = object_row["storage_key"]
+        path = (self.data_dir / storage_key).resolve()
         if self.data_dir not in path.parents or not path.is_file():
             raise ShareNotFound(f"Shared file content is missing: {row['id']}")
         return SharedFile(path, {"id": row["id"], "original_name": row["original_name"],

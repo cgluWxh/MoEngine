@@ -137,6 +137,56 @@ class NoteKitTests(unittest.TestCase):
         self.assertNotIn("url", notification["data"])
         self.assertEqual(jobs.list(app_id="notekit", owner_user_id=1), [])
 
+    def test_reminder_truncates_notification_title_and_body(self) -> None:
+        node = {
+            "ky": "long-reminder",
+            "leaves": [{"text": "b" * 10_050}],
+            "reminder": {"plans": [{
+                "dueDate": "2099-08-21", "repeatPlan": "once",
+                "timeSensitive": True, "time": "09:00", "timeDelta": "0",
+                "title": "t" * 400,
+            }]},
+        }
+        response = self.client.post(
+            "/api/v1/apps/notekit/sync",
+            headers=self.headers,
+            json={"cursor": 0, "items": [{
+                "namespace": "db-main", "collection": "node",
+                "key": "long-reminder", "value": node,
+            }]},
+        )
+        self.assertEqual(response.status_code, 200)
+        jobs = self.app.extensions["job_store"]
+        projected = jobs.list(app_id="notekit", owner_user_id=1)[0]
+        claimed = jobs.claim_due(now=projected["next_run_at"])
+        assert claimed is not None
+        services = {
+            "database": self.app.extensions["database"],
+            "notifications": self.app.extensions["notification_service"],
+            "config": self.app.extensions["engine_config"],
+        }
+        with patch("server.apps.notekit.reminder_jobs.time.time", return_value=projected["next_run_at"]):
+            result = jobs.execute(claimed, services)
+        jobs.finish(claimed, result=result)
+
+        notification = self.app.extensions["notification_service"].list_notifications(user_id=1)[0]
+        self.assertEqual(len(notification["title"]), 300)
+        self.assertTrue(notification["title"].endswith("…"))
+        self.assertEqual(len(notification["body"]), 10_000)
+        self.assertTrue(notification["body"].endswith("…"))
+        self.assertEqual(jobs.list(app_id="notekit", owner_user_id=1), [])
+
+    def test_delay_replaces_due_date_even_when_it_is_earlier(self) -> None:
+        plan = ReminderPlan.from_node({
+            "reminder": {"plans": [{
+                "dueDate": "2026-08-22", "delay": "2026-08-20",
+                "repeatPlan": "once", "timeSensitive": True,
+                "time": "09:00", "timeDelta": "0",
+            }]},
+        })
+        assert plan is not None
+        self.assertEqual(plan.start_date.isoformat(), "2026-08-20")
+
     def test_pomo_job_uses_legacy_notification_text_and_is_deleted(self) -> None:
         run_at = int(time.time()) + 60
         response = self.client.post(
