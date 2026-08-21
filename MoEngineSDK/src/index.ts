@@ -31,6 +31,8 @@ export type {
   SyncStatus,
   SyncStatusRequest,
 } from './records'
+export { SpacesApi } from './spaces'
+export type { MoEngineSpace, SpaceAccessMode, SpaceListOptions, SpaceListResult } from './spaces'
 export { diffLatestRecords, MemoryPendingQueue, SyncManager } from './sync'
 export type {
   LatestRecordDiff,

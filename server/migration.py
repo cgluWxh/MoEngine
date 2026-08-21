@@ -278,8 +278,9 @@ class LegacyImporter:
                 space_id = f"share:{share_id}"
                 space_metadata = json.dumps(
                     {
+                        "_moengine_kind": "share",
                         "root_record_key": metadata["root_node_ky"],
-                        "preview": metadata["root_node_content"],
+                        "title": metadata["root_node_content"],
                     },
                     ensure_ascii=False,
                     separators=(",", ":"),

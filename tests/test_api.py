@@ -114,18 +114,77 @@ class ApiTests(unittest.TestCase):
         sent = self.client.post(path, json={"title": "Quick", "msg": "Hello"})
         self.assertEqual(sent.status_code, 200)
         self.assertEqual(sent.get_json()["notification"]["app_id"], "default")
+        self.assertEqual(sent.get_json()["notification"]["title"], "Quick")
 
         custom = self.client.get(
             path,
             query_string={"title": "Custom", "body": "Body", "app_id": "shortcut"},
         )
         self.assertEqual(custom.get_json()["notification"]["app_id"], "shortcut")
+        self.assertEqual(custom.get_json()["notification"]["title"], "shortcut: Custom")
 
         rotated = self.client.post(
             "/api/v1/notification-quick-endpoint", headers=headers
         )
         self.assertNotEqual(rotated.get_json()["endpoint"]["path"], path)
         self.assertEqual(self.client.post(path, json={"msg": "old"}).status_code, 404)
+
+    def test_owned_spaces_list_and_delete_manage_share_lifecycle(self) -> None:
+        share_store = self.app.extensions["share_store"]
+        share_store.replace(
+            app_id="notekit",
+            owner_user_id=1,
+            share_id="1-root",
+            root_key="root",
+            records=({"ky": "root", "ori": "Shared note"},),
+            file_ids=(),
+            metadata={"title": "Shared note"},
+        )
+        headers = {"Authorization": f"Bearer {self.login()}"}
+
+        response = self.client.get(
+            "/api/v1/apps/notekit/spaces",
+            headers=headers,
+            query_string={"access_mode": "public_read", "kind": "share"},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertFalse(payload["has_more"])
+        self.assertEqual(len(payload["spaces"]), 1)
+        space = payload["spaces"][0]
+        self.assertEqual(space["id"], "share:1-root")
+        self.assertEqual(space["public_key"], "1-root")
+        self.assertEqual(space["metadata"]["title"], "Shared note")
+        self.assertEqual(space["metadata"]["_moengine_kind"], "share")
+        self.assertEqual(space["record_count"], 1)
+
+        matched = self.client.get(
+            "/api/v1/apps/notekit/spaces",
+            headers=headers,
+            query_string={"kind": "share", "query": "Shared"},
+        )
+        self.assertEqual(len(matched.get_json()["spaces"]), 1)
+        unmatched = self.client.get(
+            "/api/v1/apps/notekit/spaces",
+            headers=headers,
+            query_string={"kind": "share", "query": "Missing title"},
+        )
+        self.assertEqual(unmatched.get_json()["spaces"], [])
+
+        deleted = self.client.delete(
+            "/api/v1/apps/notekit/spaces/share:1-root", headers=headers
+        )
+        self.assertEqual(deleted.status_code, 204)
+        missing = self.client.get("/api/v1/apps/notekit/shares/1-root")
+        self.assertEqual(missing.status_code, 404)
+        database = self.app.extensions["database"]
+        with database.reading() as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) AS count FROM access_grants WHERE app_id='notekit'"
+                ).fetchone()["count"],
+                0,
+            )
 
     def test_direct_login_returns_complete_bootstrap(self) -> None:
         response = self.client.post(
@@ -144,6 +203,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["bootstrap"]["user"], {"id": 1, "username": "alice"})
         self.assertEqual(payload["bootstrap"]["engine"]["api_base_url"], "http://localhost")
         self.assertEqual(payload["bootstrap"]["app"]["id"], "notekit")
+        self.assertEqual(payload["bootstrap"]["app"]["display_name"], "Notekit")
         self.assertEqual(
             payload["bootstrap"]["app"]["client_config"]["notification_base_url"],
             "https://n.831.moe/v2/",
@@ -162,6 +222,7 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertIn("登录到 MoEngine SSO", response.get_data(as_text=True))
+        self.assertIn("返回 Notekit", response.get_data(as_text=True))
         match = re.search(r'name="csrf_token" value="([^"]+)"', response.get_data(as_text=True))
         self.assertIsNotNone(match)
         assert match is not None

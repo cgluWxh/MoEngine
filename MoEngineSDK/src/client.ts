@@ -5,6 +5,7 @@ import { FilesApi } from './files'
 import { JobsApi } from './jobs'
 import { NotificationsApi } from './notifications'
 import { RecordsApi } from './records'
+import { SpacesApi } from './spaces'
 import { SyncManager } from './sync'
 import type { SyncAdapter, SyncManagerOptions } from './sync'
 import type { AccessTokenSource, FetchImplementation, JsonValue } from './types'
@@ -29,6 +30,7 @@ export class MoEngineClient {
   readonly baseUrl: string
   readonly auth: AuthApi
   readonly records: RecordsApi
+  readonly spaces: SpacesApi
   readonly actions: ActionsApi
   readonly files: FilesApi
   readonly notifications: NotificationsApi
@@ -42,6 +44,7 @@ export class MoEngineClient {
     this.baseUrl = this.http.baseUrl
     this.auth = new AuthApi(this.http, this.appId)
     this.records = new RecordsApi(this.http, this.appId)
+    this.spaces = new SpacesApi(this.http, this.appId)
     this.actions = new ActionsApi(this.http, this.appId)
     this.files = new FilesApi(this.http, this.appId)
     this.notifications = new NotificationsApi(this.http, this.appId)

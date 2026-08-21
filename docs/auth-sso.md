@@ -9,11 +9,14 @@ SSO callback 和 CORS origin 都在应用 Python 文件中注册：
 ```python
 app = Application(AppConfig(
     id="notekit",
+    display_name="Notekit",
     origins=("http://localhost:3000",),
     callback_urls=("http://localhost:3000/v2/bootstrap.html",),
     client_config={"vapid_public_key": "..."},
 ))
 ```
+
+`id` 是 API、token 和数据空间使用的稳定标识；`display_name` 是登录页和通知标题使用的可读名称。
 
 callback 必须精确匹配 allowlist，而且它的 origin 也必须存在于 `origins`。Engine 不接受客户端临时指定任意跳转地址。
 

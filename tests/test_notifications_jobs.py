@@ -58,6 +58,7 @@ class NotificationAndJobTests(unittest.TestCase):
             data={"url": "https://example.test/note"},
         )
         self.assertNotIn("url", notification["data"])
+        self.assertEqual(notification["title"], "Notekit: Title")
         self.assertEqual(notification["deliveries"][0]["status"], "pending")
 
         claimed = self.notifications.claim_delivery()
@@ -79,6 +80,17 @@ class NotificationAndJobTests(unittest.TestCase):
             data={"url": "https://example.test/app"},
         )
         self.assertEqual(notification["data"]["url"], "https://example.test/app")
+        self.assertEqual(notification["title"], "MoEngine: Title")
+
+    def test_default_and_unknown_quick_apps_format_titles(self) -> None:
+        default = self.notifications.send(
+            user_id=1, app_id="default", title="Title", body="Body"
+        )
+        unknown = self.notifications.send(
+            user_id=1, app_id="My Shortcut", title="Title", body="Body"
+        )
+        self.assertEqual(default["title"], "Title")
+        self.assertEqual(unknown["title"], "My Shortcut: Title")
 
     def test_existing_users_receive_quick_endpoints(self) -> None:
         self.assertEqual(self.notifications.ensure_quick_endpoints(), 1)
@@ -105,7 +117,7 @@ class NotificationAndJobTests(unittest.TestCase):
         with self.assertRaises(JobNotFound):
             jobs.get(app_id="notekit", owner_user_id=1, job_id=claimed["id"])
         self.assertEqual(
-            self.notifications.list_notifications(user_id=1)[0]["title"], "Scheduled"
+            self.notifications.list_notifications(user_id=1)[0]["title"], "Notekit: Scheduled"
         )
 
     def test_repeating_job_is_retained_with_its_next_run(self) -> None:

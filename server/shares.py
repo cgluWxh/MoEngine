@@ -63,7 +63,11 @@ class ShareStore:
 
         now = int(time.time())
         space_id = self.space_id(share_id)
-        space_metadata = {**dict(metadata or {}), "root_record_key": root_key}
+        space_metadata = {
+            **dict(metadata or {}),
+            "_moengine_kind": "share",
+            "root_record_key": root_key,
+        }
         with self.database.transaction(immediate=True) as connection:
             allowed_files = self._resolve_files(connection, app_id, owner_user_id, referenced_ids, paths)
             existing = connection.execute(

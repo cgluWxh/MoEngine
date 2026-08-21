@@ -25,6 +25,7 @@ class CollectionConfig:
 @dataclass(frozen=True, slots=True)
 class AppConfig:
     id: str
+    display_name: str
     origins: tuple[str, ...] = ()
     callback_urls: tuple[str, ...] = ()
     client_config: Mapping[str, Any] = field(default_factory=dict)
@@ -33,6 +34,8 @@ class AppConfig:
     def __post_init__(self) -> None:
         if not self.id or not self.id.replace("-", "").replace("_", "").isalnum():
             raise ValueError(f"Invalid app id: {self.id!r}")
+        if not self.display_name.strip() or len(self.display_name.strip()) > 120:
+            raise ValueError("App display name must be between 1 and 120 characters")
         for callback_url in self.callback_urls:
             parsed = urlsplit(callback_url)
             if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.fragment:
@@ -42,6 +45,10 @@ class AppConfig:
                 raise ValueError(
                     f"Callback origin must also be registered in origins: {callback_url!r}"
                 )
+
+    @property
+    def effective_display_name(self) -> str:
+        return self.display_name.strip()
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +111,10 @@ class Application:
     @property
     def id(self) -> str:
         return self.config.id
+
+    @property
+    def display_name(self) -> str:
+        return self.config.effective_display_name
 
     def action(self, name: str, *, auth: AuthMode = "user"):
         def decorator(handler: ActionHandler) -> ActionHandler:

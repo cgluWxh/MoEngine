@@ -38,6 +38,7 @@ from server.notifications import (
 from server.runtime import EngineRuntime
 from server.records import AccessDenied, RecordError, RecordStore, RecordWrite, SpaceNotFound
 from server.shares import ShareAccessDenied, ShareError, ShareNotFound, ShareStore
+from server.spaces import OwnedSpaceNotFound, SpaceError, SpaceStore
 
 
 def create_app(config: EngineConfig | None = None) -> Flask:
@@ -50,6 +51,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     files = FileStore(database, engine_config.data_dir, records)
     grants = AccessGrantStore()
     shares = ShareStore(database, engine_config.data_dir, grants)
+    spaces = SpaceStore(database, grants)
     channels = ChannelRegistry(engine_config.channel_config)
     notifications = NotificationService(database, channels, registry)
     notifications.ensure_quick_endpoints()
@@ -72,6 +74,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     app.extensions["record_store"] = records
     app.extensions["file_store"] = files
     app.extensions["share_store"] = shares
+    app.extensions["space_store"] = spaces
     app.extensions["access_grant_store"] = grants
     app.extensions["channel_registry"] = channels
     app.extensions["notification_service"] = notifications
@@ -82,6 +85,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         "records": records,
         "files": files,
         "shares": shares,
+        "spaces": spaces,
         "grants": grants,
         "notifications": notifications,
         "jobs": jobs,
@@ -178,6 +182,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             return render_template(
                 "sso_login.html",
                 app_id=app_id,
+                app_display_name=application.display_name,
                 callback_url=callback_url,
                 state=state,
                 csrf_token=csrf_token,
@@ -197,6 +202,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                 render_template(
                     "sso_login.html",
                     app_id=app_id,
+                    app_display_name=application.display_name,
                     callback_url=callback_url,
                     state=state,
                     csrf_token=csrf_token,
@@ -617,6 +623,57 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             return jsonify(error="invalid_request", message=str(exc)), 400
 
     @app.route(
+        "/api/v1/apps/<app_id>/spaces", methods=["GET", "OPTIONS"]
+    )
+    def app_spaces(app_id: str):
+        if request.method == "OPTIONS":
+            return "", 204
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        principal = _principal(auth)
+        if principal is None:
+            return jsonify(error="unauthorized"), 401
+        try:
+            page = spaces.list_owned(
+                app_id=app_id,
+                owner_user_id=principal.user_id,
+                access_mode=_optional_string(request.args.get("access_mode")),
+                kind=_optional_string(request.args.get("kind")),
+                query=_optional_string(request.args.get("query")),
+                limit=int(request.args.get("limit", 20)),
+                cursor=_optional_string(request.args.get("cursor")),
+            )
+            return jsonify(asdict(page))
+        except (SpaceError, TypeError, ValueError) as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.route(
+        "/api/v1/apps/<app_id>/spaces/<path:space_id>",
+        methods=["DELETE", "OPTIONS"],
+    )
+    def app_space(app_id: str, space_id: str):
+        if request.method == "OPTIONS":
+            return "", 204
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        principal = _principal(auth)
+        if principal is None:
+            return jsonify(error="unauthorized"), 401
+        try:
+            spaces.delete_owned(
+                app_id=app_id,
+                owner_user_id=principal.user_id,
+                space_id=space_id,
+            )
+            return "", 204
+        except OwnedSpaceNotFound as exc:
+            return jsonify(error="space_not_found", message=str(exc)), 404
+
+    @app.route(
         "/api/v1/apps/<app_id>/shares/<share_id>",
         methods=["GET", "PUT", "DELETE", "OPTIONS"],
     )
@@ -863,6 +920,7 @@ def _grant_payload(
             "user": {"id": user.user_id, "username": user.username},
             "app": {
                 "id": application.id,
+                "display_name": application.display_name,
                 "client_config": dict(application.config.client_config),
             },
         },

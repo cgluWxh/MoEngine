@@ -95,6 +95,7 @@ Python 模块可以先保持小文件；只有实际变大时再拆 package。
 ```python
 app = Application(AppConfig(
     id="bookmarks",
+    display_name="Bookmarks",
     origins=("https://example.github.io",),
     collections=(
         CollectionConfig(name="items", tombstone_ttl_days=30),

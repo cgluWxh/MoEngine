@@ -89,7 +89,7 @@
   <main>
     <div class="mark" aria-hidden="true">N</div>
     <h1>登录到 MoEngine SSO</h1>
-    <p class="intro">验证后将安全地返回 {{ app_id }}</p>
+    <p class="intro">验证后将安全地返回 {{ app_display_name }}</p>
     {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
     <form method="post" action="/auth/sso">
       <input type="hidden" name="app_id" value="{{ app_id }}">

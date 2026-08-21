@@ -10,6 +10,7 @@ class AppRegistryTests(unittest.TestCase):
         application = Application(
             AppConfig(
                 id="bookmarks",
+                display_name="Bookmarks",
                 origins=("https://example.github.io",),
                 collections=(CollectionConfig(name="items"),),
             )
@@ -20,9 +21,10 @@ class AppRegistryTests(unittest.TestCase):
         self.assertIs(registry.get("bookmarks"), application)
         self.assertEqual(application.actions, {})
         self.assertEqual(application.jobs, {})
+        self.assertEqual(application.display_name, "Bookmarks")
 
     def test_actions_and_jobs_are_explicitly_registered(self) -> None:
-        application = Application(AppConfig(id="notekit"))
+        application = Application(AppConfig(id="notekit", display_name="Notekit"))
 
         @application.action("note.rpost")
         def action(context, payload):
@@ -39,6 +41,7 @@ class AppRegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             AppConfig(
                 id="bookmarks",
+                display_name="Bookmarks",
                 origins=("https://app.example",),
                 callback_urls=("https://attacker.example/callback",),
             )

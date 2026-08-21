@@ -64,6 +64,7 @@ class Database:
                         f"ALTER TABLE notification_endpoints ADD COLUMN {name} {definition}"
                     )
             self._migrate_share_storage(connection)
+            self._normalize_share_metadata(connection)
             connection.commit()
         finally:
             connection.close()
@@ -79,6 +80,7 @@ class Database:
                 share_id = str(share["id"])
                 space_id = f"share:{share_id}"
                 metadata = json.loads(share["metadata_json"])
+                metadata["_moengine_kind"] = "share"
                 metadata["root_record_key"] = str(share["root_key"])
                 connection.execute(
                     """INSERT INTO spaces(app_id,id,owner_user_id,access_mode,public_key,
@@ -162,6 +164,31 @@ class Database:
         for table in ("share_files", "share_records", "shares"):
             if table in tables:
                 connection.execute(f"DROP TABLE {table}")
+
+    @staticmethod
+    def _normalize_share_metadata(connection: sqlite3.Connection) -> None:
+        rows = connection.execute(
+            """
+            SELECT app_id, id, metadata_json FROM spaces
+            WHERE access_mode='public_read'
+              AND json_extract(metadata_json, '$.root_record_key') IS NOT NULL
+              AND json_type(metadata_json, '$.preview') IS NOT NULL
+            """
+        ).fetchall()
+        for row in rows:
+            metadata = json.loads(row["metadata_json"])
+            preview = metadata.pop("preview", None)
+            if "title" not in metadata and isinstance(preview, str):
+                metadata["title"] = preview
+            metadata["_moengine_kind"] = "share"
+            connection.execute(
+                "UPDATE spaces SET metadata_json=? WHERE app_id=? AND id=?",
+                (
+                    json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
+                    row["app_id"],
+                    row["id"],
+                ),
+            )
 
     @contextmanager
     def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:

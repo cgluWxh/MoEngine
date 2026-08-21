@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -85,6 +86,37 @@ class DatabaseUpgradeTests(unittest.TestCase):
             connection.close()
             self.assertIn("deleted_at", columns)
             self.assertIn("idx_files_deleted", indexes)
+
+    def test_share_preview_metadata_is_normalized_to_title(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "engine.db"
+            database = Database(path)
+            database.initialize()
+            with database.transaction() as connection:
+                connection.execute(
+                    "INSERT INTO users(id,username,password_hash,created_at) "
+                    "VALUES (1,'alice','x',1)"
+                )
+                connection.execute(
+                    """
+                    INSERT INTO spaces(
+                        app_id,id,owner_user_id,access_mode,public_key,
+                        metadata_json,created_at,updated_at
+                    ) VALUES ('notekit','share:1-root',1,'public_read','1-root',
+                        '{"root_record_key":"root","preview":"Shared title"}',1,1)
+                    """
+                )
+
+            database.initialize()
+
+            with database.reading() as connection:
+                metadata = connection.execute(
+                    "SELECT metadata_json FROM spaces WHERE id='share:1-root'"
+                ).fetchone()["metadata_json"]
+            parsed = json.loads(metadata)
+            self.assertEqual(parsed["title"], "Shared title")
+            self.assertEqual(parsed["_moengine_kind"], "share")
+            self.assertNotIn("preview", parsed)
 
     def test_existing_jobs_table_gets_source_columns_before_source_index(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

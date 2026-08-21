@@ -348,7 +348,14 @@ class NotificationService:
         body: str,
         data: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        if not title.strip() or len(title) > 300:
+        title = title.strip()
+        if app_id != "default":
+            try:
+                display_name = self.registry.get(app_id).display_name
+            except KeyError:
+                display_name = app_id
+            title = f"{display_name}: {title}"
+        if not title or len(title) > 300:
             raise NotificationError("title must be between 1 and 300 characters")
         if not body.strip() or len(body) > 10000:
             raise NotificationError("body must be between 1 and 10000 characters")
@@ -362,7 +369,7 @@ class NotificationService:
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    notification_id, user_id, app_id, title.strip(), body,
+                    notification_id, user_id, app_id, title, body,
                     json.dumps(stored_data, ensure_ascii=False, separators=(",", ":")), now,
                 ),
             )

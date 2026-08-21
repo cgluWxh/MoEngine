@@ -128,7 +128,9 @@ class NoteKitTests(unittest.TestCase):
         expected_time = datetime.fromtimestamp(
             projected["next_run_at"], ZoneInfo("Asia/Shanghai")
         ).strftime("%Y-%m-%d %H:%M")
-        self.assertEqual(notification["title"], f"Reminder 1-note-fire ({expected_time})")
+        self.assertEqual(
+            notification["title"], f"Notekit: Reminder 1-note-fire ({expected_time})"
+        )
         self.assertEqual(notification["data"]["time_str"], expected_time)
         self.assertFalse(notification["data"]["ignoreClick"])
         self.assertEqual(notification["app_id"], "notekit")
@@ -163,7 +165,10 @@ class NoteKitTests(unittest.TestCase):
         expected_time = datetime.fromtimestamp(run_at, ZoneInfo("Asia/Shanghai")).strftime(
             "%Y-%m-%d %H:%M"
         )
-        self.assertEqual(notification["title"], f"Reminder 1-focus-note-0 ({expected_time})")
+        self.assertEqual(
+            notification["title"],
+            f"Notekit: Reminder 1-focus-note-0 ({expected_time})",
+        )
         self.assertEqual(notification["body"], "Your 25 minutes pomo is over.")
         self.assertEqual(jobs.list(app_id="notekit", owner_user_id=1), [])
 

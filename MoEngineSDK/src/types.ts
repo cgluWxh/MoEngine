@@ -26,6 +26,7 @@ export interface EngineBootstrap {
 
 export interface AppBootstrap<TConfig = Readonly<Record<string, unknown>>> {
   readonly id: string
+  readonly display_name: string
   readonly client_config: TConfig
 }
 

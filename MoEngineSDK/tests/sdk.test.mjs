@@ -89,6 +89,31 @@ test('files can use a share id as an anonymous capability', async () => {
   assert.equal(new Headers(calls[0].init.headers).has('Authorization'), false)
 })
 
+test('spaces list and delete use authenticated app-scoped routes', async () => {
+  const calls = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    accessToken: 'token',
+    fetch: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      if (init.method === 'DELETE') return new Response(null, { status: 204 })
+      return jsonResponse({ spaces: [], next_cursor: null, has_more: false })
+    },
+  })
+
+  await client.spaces.list({ accessMode: 'public_read', kind: 'share', query: 'daily note', limit: 20 })
+  await client.spaces.delete('share:1-root')
+
+  assert.equal(
+    calls[0].url,
+    'https://engine.example/api/v1/apps/notekit/spaces?access_mode=public_read&kind=share&query=daily+note&limit=20',
+  )
+  assert.equal(calls[1].url, 'https://engine.example/api/v1/apps/notekit/spaces/share%3A1-root')
+  assert.equal(calls[1].init.method, 'DELETE')
+  assert.equal(new Headers(calls[1].init.headers).get('Authorization'), 'Bearer token')
+})
+
 test('fetch implementation is invoked without HttpClient as its receiver', async () => {
   let receiver
   const detachedFetch = function () {
