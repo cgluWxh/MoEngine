@@ -8,5 +8,8 @@ node_modules/
 data_test
 data_legacy_backup_*
 
+# local config with secrets
+config.json
+
 # cloned MoEngine apps (managed as standalone repos)
 server/apps/
