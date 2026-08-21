@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Literal, Mapping
+from urllib.parse import urlsplit
+
+
+AuthMode = Literal["user", "user_or_public", "public", "system"]
+ActionHandler = Callable[["ActionContext", dict[str, Any]], Any]
+JobHandler = Callable[["JobContext", dict[str, Any]], Any]
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionConfig:
+    name: str
+    tombstone_ttl_days: int = 30
+
+
+@dataclass(frozen=True, slots=True)
+class AppConfig:
+    id: str
+    origins: tuple[str, ...] = ()
+    callback_urls: tuple[str, ...] = ()
+    client_config: Mapping[str, Any] = field(default_factory=dict)
+    collections: tuple[CollectionConfig, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.id or not self.id.replace("-", "").replace("_", "").isalnum():
+            raise ValueError(f"Invalid app id: {self.id!r}")
+        for callback_url in self.callback_urls:
+            parsed = urlsplit(callback_url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.fragment:
+                raise ValueError(f"Invalid callback URL: {callback_url!r}")
+            origin = f"{parsed.scheme}://{parsed.netloc}"
+            if origin not in self.origins:
+                raise ValueError(
+                    f"Callback origin must also be registered in origins: {callback_url!r}"
+                )
+
+
+@dataclass(frozen=True, slots=True)
+class ActionContext:
+    app_id: str
+    user_id: int | None
+    space_id: str | None
+    services: Any
+
+
+@dataclass(frozen=True, slots=True)
+class JobContext:
+    app_id: str
+    user_id: int | None
+    services: Any
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredAction:
+    name: str
+    auth: AuthMode
+    handler: ActionHandler
+
+
+@dataclass(slots=True)
+class Application:
+    config: AppConfig
+    actions: dict[str, RegisteredAction] = field(default_factory=dict)
+    jobs: dict[str, JobHandler] = field(default_factory=dict)
+
+    @property
+    def id(self) -> str:
+        return self.config.id
+
+    def action(self, name: str, *, auth: AuthMode = "user"):
+        def decorator(handler: ActionHandler) -> ActionHandler:
+            if name in self.actions:
+                raise ValueError(f"Action already registered: {self.id}.{name}")
+            self.actions[name] = RegisteredAction(name=name, auth=auth, handler=handler)
+            return handler
+
+        return decorator
+
+    def job(self, name: str):
+        def decorator(handler: JobHandler) -> JobHandler:
+            if name in self.jobs:
+                raise ValueError(f"Job already registered: {self.id}.{name}")
+            self.jobs[name] = handler
+            return handler
+
+        return decorator
+
+
+class AppRegistry:
+    def __init__(self) -> None:
+        self._apps: dict[str, Application] = {}
+
+    def register(self, application: Application) -> None:
+        if application.id in self._apps:
+            raise ValueError(f"Application already registered: {application.id}")
+        self._apps[application.id] = application
+
+    def get(self, app_id: str) -> Application:
+        try:
+            return self._apps[app_id]
+        except KeyError as exc:
+            raise KeyError(f"Unknown application: {app_id}") from exc
+
+    def all(self) -> tuple[Application, ...]:
+        return tuple(self._apps.values())

@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import unittest
+
+from server.auth import AuthService, InvalidAuthorizationCode, InvalidCredentials
+from tests.helpers import TemporaryDatabase
+
+
+class AuthServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = TemporaryDatabase()
+        self.temporary.add_user()
+        self.auth = AuthService(self.temporary.database)
+
+    def tearDown(self) -> None:
+        self.temporary.close()
+
+    def test_login_authenticate_and_revoke(self) -> None:
+        token = self.auth.login("alice", "secret", device_name="test")
+        principal = self.auth.authenticate(token)
+
+        self.assertIsNotNone(principal)
+        assert principal is not None
+        self.assertEqual(principal.user_id, 1)
+        self.assertTrue(self.auth.revoke(principal.token_id, principal.user_id))
+        self.assertIsNone(self.auth.authenticate(token))
+
+    def test_invalid_password_is_rejected(self) -> None:
+        with self.assertRaises(InvalidCredentials):
+            self.auth.login("alice", "wrong")
+
+    def test_authorization_code_is_bound_and_expires(self) -> None:
+        code = self.auth.issue_authorization_code(
+            user_id=1,
+            app_id="notekit",
+            callback_url="http://localhost:3000/auth/callback",
+            ttl_seconds=120,
+        )
+        with self.assertRaises(InvalidAuthorizationCode):
+            self.auth.exchange_authorization_code(
+                code,
+                app_id="another-app",
+                callback_url="http://localhost:3000/auth/callback",
+            )
+
+        expired = self.auth.issue_authorization_code(
+            user_id=1,
+            app_id="notekit",
+            callback_url="http://localhost:3000/auth/callback",
+            ttl_seconds=-1,
+        )
+        with self.assertRaises(InvalidAuthorizationCode):
+            self.auth.exchange_authorization_code(
+                expired,
+                app_id="notekit",
+                callback_url="http://localhost:3000/auth/callback",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

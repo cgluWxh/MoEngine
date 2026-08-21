@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import re
+
+from server.app import create_app
+from server.auth import import_user, legacy_password_hash
+from server.config import EngineConfig
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        config = EngineConfig.for_data_dir(Path(self.temporary_directory.name))
+        self.app = create_app(config)
+        self.app.testing = True
+        database = self.app.extensions["database"]
+        with database.transaction() as connection:
+            import_user(
+                connection,
+                user_id=1,
+                username="alice",
+                password_hash=legacy_password_hash("secret"),
+                created_at=int(time.time()),
+            )
+        self.client = self.app.test_client()
+
+    def tearDown(self) -> None:
+        self.temporary_directory.cleanup()
+
+    def login(self) -> str:
+        response = self.client.post(
+            "/api/v1/auth/login",
+            json={
+                "app_id": "notekit",
+                "username": "alice",
+                "password": "secret",
+                "device_name": "tests",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.get_json()["access_token"]
+
+    def test_health_login_me_and_sync(self) -> None:
+        self.assertEqual(self.client.get("/health").get_json(), {"status": "ok"})
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+
+        me = self.client.get("/api/v1/auth/me", headers=headers)
+        self.assertEqual(me.get_json()["user"], {"id": 1, "username": "alice"})
+
+        response = self.client.post(
+            "/api/v1/apps/notekit/sync",
+            headers=headers,
+            json={
+                "cursor": 0,
+                "items": [
+                    {
+                        "namespace": "db-main",
+                        "collection": "node",
+                        "key": "a",
+                        "value": {"ky": "a", "updated": 1},
+                    }
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["changes"][0]["key"], "a")
+        self.assertEqual(payload["saved"][0]["key"], "a")
+        self.assertGreater(payload["next_cursor"], 0)
+
+        logout = self.client.post("/api/v1/auth/logout", headers=headers)
+        self.assertEqual(logout.status_code, 204)
+        self.assertEqual(self.client.get("/api/v1/auth/me", headers=headers).status_code, 401)
+
+    def test_direct_login_returns_complete_bootstrap(self) -> None:
+        response = self.client.post(
+            "/api/v1/auth/login",
+            json={
+                "app_id": "notekit",
+                "username": "alice",
+                "password": "secret",
+                "device_name": "vite",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertTrue(payload["access_token"].startswith("ne_"))
+        self.assertGreater(payload["expires_at"], int(time.time()))
+        self.assertEqual(payload["bootstrap"]["user"], {"id": 1, "username": "alice"})
+        self.assertEqual(payload["bootstrap"]["engine"]["api_base_url"], "http://localhost")
+        self.assertEqual(payload["bootstrap"]["app"]["id"], "notekit")
+        self.assertTrue(payload["bootstrap"]["app"]["client_config"]["vapid_public_key"])
+
+    def test_sso_login_callback_exchange_and_session_reuse(self) -> None:
+        callback_url = "http://localhost:3000/auth/callback"
+        response = self.client.get(
+            "/auth/sso",
+            query_string={
+                "app_id": "notekit",
+                "callback_url": callback_url,
+                "state": "first-state",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("登录到统一账户", response.get_data(as_text=True))
+        match = re.search(r'name="csrf_token" value="([^"]+)"', response.get_data(as_text=True))
+        self.assertIsNotNone(match)
+        assert match is not None
+
+        response = self.client.post(
+            "/auth/sso",
+            data={
+                "app_id": "notekit",
+                "callback_url": callback_url,
+                "state": "first-state",
+                "csrf_token": match.group(1),
+                "username": "alice",
+                "password": "secret",
+            },
+        )
+        self.assertEqual(response.status_code, 303)
+        callback = urlsplit(response.headers["Location"])
+        query = parse_qs(callback.query)
+        self.assertEqual(f"{callback.scheme}://{callback.netloc}{callback.path}", callback_url)
+        self.assertEqual(query["state"], ["first-state"])
+        self.assertNotIn("access_token", query)
+        code = query["code"][0]
+
+        exchange = self.client.post(
+            "/api/v1/auth/exchange",
+            json={
+                "app_id": "notekit",
+                "callback_url": callback_url,
+                "code": code,
+                "device_name": "notekit-vite",
+            },
+        )
+        self.assertEqual(exchange.status_code, 200)
+        payload = exchange.get_json()
+        self.assertEqual(payload["bootstrap"]["user"]["username"], "alice")
+        self.assertTrue(payload["bootstrap"]["app"]["client_config"]["vapid_public_key"])
+
+        reused = self.client.post(
+            "/api/v1/auth/exchange",
+            json={"app_id": "notekit", "callback_url": callback_url, "code": code},
+        )
+        self.assertEqual(reused.status_code, 400)
+        self.assertEqual(reused.get_json()["error"], "invalid_code")
+
+        second = self.client.get(
+            "/auth/sso",
+            query_string={
+                "app_id": "notekit",
+                "callback_url": callback_url,
+                "state": "second-state",
+            },
+        )
+        self.assertEqual(second.status_code, 303)
+        self.assertEqual(parse_qs(urlsplit(second.headers["Location"]).query)["state"], ["second-state"])
+
+    def test_sso_rejects_unregistered_callback(self) -> None:
+        response = self.client.get(
+            "/auth/sso",
+            query_string={
+                "app_id": "notekit",
+                "callback_url": "https://attacker.example/callback",
+                "state": "state",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("Location", response.headers)
+
+    def test_sync_requires_auth_for_default_private_space(self) -> None:
+        response = self.client.post(
+            "/api/v1/apps/notekit/sync",
+            json={"cursor": 0, "items": []},
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_registered_origin_receives_cors_headers(self) -> None:
+        response = self.client.options(
+            "/api/v1/apps/notekit/sync",
+            headers={"Origin": "http://localhost:5173"},
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(
+            response.headers["Access-Control-Allow-Origin"],
+            "http://localhost:5173",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
