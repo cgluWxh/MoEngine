@@ -1,0 +1,60 @@
+import { ActionsApi } from './actions'
+import { AuthApi } from './auth'
+import { HttpClient } from './http'
+import { RecordsApi } from './records'
+import { SyncManager } from './sync'
+import type { SyncAdapter, SyncManagerOptions } from './sync'
+import type { AccessTokenSource, FetchImplementation, JsonValue } from './types'
+
+export interface MoEngineClientOptions {
+  readonly baseUrl: string
+  readonly appId: string
+  readonly accessToken?: AccessTokenSource
+  readonly fetch?: FetchImplementation
+  readonly timeoutMs?: number
+  readonly retries?: number
+  readonly headers?: Readonly<Record<string, string>>
+}
+
+export type CreateSyncOptions<TValue = JsonValue> = Omit<
+  SyncManagerOptions<TValue>,
+  'records' | 'adapter'
+>
+
+export class MoEngineClient {
+  readonly appId: string
+  readonly baseUrl: string
+  readonly auth: AuthApi
+  readonly records: RecordsApi
+  readonly actions: ActionsApi
+  private readonly http: HttpClient
+
+  constructor(options: MoEngineClientOptions) {
+    if (!options.appId.trim()) throw new TypeError('appId must not be empty')
+    this.appId = options.appId
+    this.http = new HttpClient(options)
+    this.baseUrl = this.http.baseUrl
+    this.auth = new AuthApi(this.http, this.appId)
+    this.records = new RecordsApi(this.http, this.appId)
+    this.actions = new ActionsApi(this.http, this.appId)
+  }
+
+  setAccessToken(accessToken: AccessTokenSource): void {
+    this.http.setAccessToken(accessToken)
+  }
+
+  createSync<TValue = JsonValue>(
+    adapter: SyncAdapter<TValue>,
+    options: CreateSyncOptions<TValue> = {}
+  ): SyncManager<TValue> {
+    return new SyncManager<TValue>({
+      ...options,
+      records: this.records,
+      adapter,
+    })
+  }
+}
+
+export function createMoEngineClient(options: MoEngineClientOptions): MoEngineClient {
+  return new MoEngineClient(options)
+}

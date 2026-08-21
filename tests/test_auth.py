@@ -33,27 +33,27 @@ class AuthServiceTests(unittest.TestCase):
         code = self.auth.issue_authorization_code(
             user_id=1,
             app_id="notekit",
-            callback_url="http://localhost:3000/auth/callback",
+            callback_url="http://localhost:3000/v2/bootstrap.html",
             ttl_seconds=120,
         )
         with self.assertRaises(InvalidAuthorizationCode):
             self.auth.exchange_authorization_code(
                 code,
                 app_id="another-app",
-                callback_url="http://localhost:3000/auth/callback",
+                callback_url="http://localhost:3000/v2/bootstrap.html",
             )
 
         expired = self.auth.issue_authorization_code(
             user_id=1,
             app_id="notekit",
-            callback_url="http://localhost:3000/auth/callback",
+            callback_url="http://localhost:3000/v2/bootstrap.html",
             ttl_seconds=-1,
         )
         with self.assertRaises(InvalidAuthorizationCode):
             self.auth.exchange_authorization_code(
                 expired,
                 app_id="notekit",
-                callback_url="http://localhost:3000/auth/callback",
+                callback_url="http://localhost:3000/v2/bootstrap.html",
             )
 
 

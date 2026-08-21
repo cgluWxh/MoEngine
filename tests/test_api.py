@@ -99,7 +99,7 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(payload["bootstrap"]["app"]["client_config"]["vapid_public_key"])
 
     def test_sso_login_callback_exchange_and_session_reuse(self) -> None:
-        callback_url = "http://localhost:3000/auth/callback"
+        callback_url = "http://localhost:3000/v2/bootstrap.html"
         response = self.client.get(
             "/auth/sso",
             query_string={

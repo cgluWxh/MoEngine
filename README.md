@@ -1,6 +1,6 @@
-# New Engine
+# MoEngine
 
-个人第一方应用使用的 Python/Flask 后端与 Cloud SDK 项目。
+个人第一方应用使用的 Python/Flask 后端与轻量 TypeScript SDK 项目。
 
 当前已经实现第一段后端基础：
 
@@ -12,7 +12,9 @@
 - 旧数据 dry-run、正式 importer 和迁移验证器。
 - 文件 metadata enrichment 和存储空间统计字段。
 
-Cloud SDK、文件 HTTP API、worker 和 NoteKit 前端接入仍待实现。
+`MoEngineSDK` 的 auth、records、sync、actions 与多格式构建已经实现，NoteKit 的 SSO/bootstrap 和 `Sync2` 已接入 SDK。文件 HTTP API、worker 和文件访问接入仍待实现。
+
+SDK 位于 [`MoEngineSDK/`](MoEngineSDK/)，包名为 `@moengine/sdk`，没有第三方运行时依赖。
 
 ## 本地环境
 

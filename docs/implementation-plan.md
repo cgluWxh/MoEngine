@@ -1,14 +1,14 @@
-# New Engine 实施计划
+# MoEngine 实施计划
 
-状态：实施中（records、首轮数据迁移与 Engine Auth/SSO 已完成）  
+状态：实施中（records、首轮数据迁移、Auth/SSO 与 MoEngineSDK 同步核心已完成）
 范围：新后端、Cloud JavaScript SDK、NoteKit 接入、现有数据迁移  
 原则：保持简单、单机优先、第一方应用、允许停机迁移
 
 ## 1. 已确定的方向
 
-1. 新后端放在 `new-engine/`，继续使用 Python、Flask 和 SQLite。
-2. 不兼容 NoteKit 旧 API；NoteKit 前端改为使用新的 Cloud SDK。
-3. Cloud SDK 统一处理 API 地址、Bearer token、同步传输、文件上传下载、actions、任务和通知调用。
+1. 新后端命名为 MoEngine，放在 `MoEngine/`，继续使用 Python、Flask 和 SQLite。
+2. 不兼容 NoteKit 旧 API；NoteKit 前端改为使用新的 MoEngineSDK。
+3. MoEngineSDK 统一处理 API 地址、Bearer token、同步传输、文件上传下载、actions、任务和通知调用。
 4. NoteKit 现有的对象合并策略保留，但从 `Sync2` 中拆出网络传输和通用同步队列。
 5. 不记录 mutation 历史，不创建 changes/event log；服务端只保存每条 record 的最新状态。
 6. 使用全局递增的 `server_seq` 作为新同步协议的游标。
@@ -52,7 +52,7 @@ NoteKit 应能：
 ## 4. 建议目录结构
 
 ```text
-new-engine/
+MoEngine/
   server/
     app.py
     config.py
@@ -67,7 +67,7 @@ new-engine/
     actions.py
     apps/
       notekit.py
-  sdk/
+  MoEngineSDK/
     package.json
     src/
       client.ts
@@ -405,9 +405,9 @@ DELETE /api/v1/files/{file_id}
 
 metadata 扫描必须是 best-effort：单个损坏文件不能阻止整个迁移。
 
-## 10. Cloud JavaScript SDK
+## 10. MoEngineSDK
 
-暂定包名：`@notekit/cloud`。
+包名：`@moengine/sdk`。
 
 入口：
 
@@ -475,7 +475,7 @@ pending queue 第一版可以保持与现在类似的内存合并方式；是否
 - 一次性 code 和短过期时间。
 - token revoke。
 
-Engine 端已经实现上述流程。NoteKit 本地开发注册为 `http://localhost:3000`，callback 为 `http://localhost:3000/auth/callback`；exchange 会一次返回 token、用户信息、Engine URL 和包含 VAPID public key 的应用 client config。
+Engine 端已经实现上述流程。NoteKit 本地开发注册为 `http://localhost:3000`，callback 为 `http://localhost:3000/v2/bootstrap.html`；exchange 会一次返回 token、用户信息、Engine URL 和包含 VAPID public key 的应用 client config。
 
 ## 12. NoteKit 拆分
 
@@ -510,7 +510,7 @@ Engine 端已经实现上述流程。NoteKit 本地开发注册为 `http://local
 
 ## 13. 数据迁移
 
-现有数据源位于 `new-engine/data/`，迁移期间视为只读。
+现有数据源位于 `MoEngine/data/`，迁移期间视为只读。
 
 当前只读盘点：
 
@@ -656,7 +656,7 @@ updated                      -> synced_at
 
 完成标准：现有 610 个文件全部可解析和下载，新文件可上传并计入用户空间。
 
-### 阶段 E：Cloud SDK
+### 阶段 E：MoEngineSDK（传输与同步核心已完成）
 
 - 建立 TypeScript package。
 - 实现 auth、records、sync、files、actions。
@@ -665,11 +665,11 @@ updated                      -> synced_at
 
 完成标准：独立测试页面可以登录、同步 KV、上传文件并重新下载。
 
-### 阶段 F：NoteKit 接入
+### 阶段 F：NoteKit 接入（Auth 与 records sync 已完成）
 
-- 从 `Sync2` 拆出 transport/pending/pagination。
-- 实现 `NoteKitSyncAdapter`。
-- 改用 SDK token 和 API base URL。
+- 从 `Sync2` 拆出 transport/pending/pagination。（已完成）
+- 实现 NoteKit 与 MoEngineSDK 的 adapter。（records 已完成）
+- 改用 SDK token 和 API base URL。（已完成）
 - 集中处理文件 URL。
 - 接入 NoteKit actions。
 
@@ -703,7 +703,7 @@ updated                      -> synced_at
 3. dry-run migration 与 records 迁移。
 4. auth/token。
 5. files schema、metadata enrichment 和文件 API。
-6. Cloud SDK 的 client/records/sync/files。
+6. MoEngineSDK 的 client/records/sync/files。
 7. NoteKit Sync2 接入。
 8. actions。
 9. jobs/notifications/messages。

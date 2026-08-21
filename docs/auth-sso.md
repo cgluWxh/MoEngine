@@ -10,7 +10,7 @@ SSO callback 和 CORS origin 都在应用 Python 文件中注册：
 app = Application(AppConfig(
     id="notekit",
     origins=("http://localhost:3000",),
-    callback_urls=("http://localhost:3000/auth/callback",),
+    callback_urls=("http://localhost:3000/v2/bootstrap.html",),
     client_config={"vapid_public_key": "..."},
 ))
 ```
@@ -37,7 +37,7 @@ Content-Type: application/json
 2. 跳转到：
 
    ```text
-   http://localhost:4532/auth/sso?app_id=notekit&callback_url=http%3A%2F%2Flocalhost%3A3000%2Fauth%2Fcallback&state=<state>
+   http://localhost:4532/auth/sso?app_id=notekit&callback_url=http%3A%2F%2Flocalhost%3A3000%2Fv2%2Fbootstrap.html&state=<state>
    ```
 
 3. Engine 展示统一登录页。已有有效 SSO session 时直接跳过表单。
@@ -50,13 +50,13 @@ Content-Type: application/json
 
    {
      "app_id": "notekit",
-     "callback_url": "http://localhost:3000/auth/callback",
+     "callback_url": "http://localhost:3000/v2/bootstrap.html",
      "code": "nec_...",
      "device_name": "notekit-vite"
    }
    ```
 
-6. exchange 成功后立即用 `history.replaceState` 清除 URL 中的 code，把完整返回值写入 localStorage，再进入 NoteKit。
+6. exchange 成功后把完整返回值写入 localStorage，并用 `location.replace('/v2/')` 进入 NoteKit，callback URL 不进入浏览历史。
 
 直接登录与 exchange 的响应结构一致：
 

@@ -38,7 +38,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         engine_config.data_dir
     )
     app.config.update(
-        SESSION_COOKIE_NAME="new_engine_sso",
+        SESSION_COOKIE_NAME="moengine_sso",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=engine_config.sso_cookie_secure,

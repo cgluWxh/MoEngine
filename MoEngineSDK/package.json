@@ -1,0 +1,38 @@
+{
+  "name": "@moengine/sdk",
+  "version": "0.1.0",
+  "description": "Lightweight TypeScript SDK for MoEngine",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "browser": "./dist/moengine.min.js",
+  "unpkg": "./dist/moengine.min.js",
+  "jsdelivr": "./dist/moengine.min.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "npm run build:types && npm run build:js",
+    "build:types": "tsc -p tsconfig.json",
+    "build:js": "esbuild src/index.ts --bundle --format=esm --target=es2020 --outfile=dist/index.js && esbuild src/index.ts --bundle --format=cjs --platform=node --target=node18 --outfile=dist/index.cjs && esbuild src/index.ts --bundle --format=iife --global-name=MoEngine --target=es2020 --minify --outfile=dist/moengine.min.js",
+    "test": "node --test tests/*.test.mjs",
+    "check": "npm run build && npm test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  },
+  "license": "UNLICENSED"
+}

@@ -1,0 +1,137 @@
+import { MoEngineError } from './error'
+import { HttpClient } from './http'
+import type { JsonValue } from './types'
+
+export const TOMBSTONE_STATUS = -2 as const
+
+export interface RecordIdentity {
+  readonly namespace: string
+  readonly collection: string
+  readonly key: string
+}
+
+export interface RecordWrite<TValue = JsonValue> extends RecordIdentity {
+  readonly value: TValue
+  readonly status?: number
+}
+
+export interface SavedRecord extends RecordIdentity {
+  readonly server_seq: number
+}
+
+export interface RecordChange<TValue = JsonValue> extends RecordIdentity {
+  readonly value: TValue
+  readonly status: number
+  readonly server_seq: number
+  readonly synced_at: number
+}
+
+export interface SyncRequest<TValue = JsonValue> {
+  readonly cursor: number
+  readonly items?: readonly RecordWrite<TValue>[]
+  readonly limit?: number
+  readonly spaceId?: string
+  readonly signal?: AbortSignal
+}
+
+export interface SyncPage<TValue = JsonValue> {
+  readonly saved: readonly SavedRecord[]
+  readonly changes: readonly RecordChange<TValue>[]
+  readonly next_cursor: number
+  readonly has_more: boolean
+  readonly server_time: number
+}
+
+export interface PullAllRequest {
+  readonly cursor: number
+  readonly limit?: number
+  readonly spaceId?: string
+  readonly signal?: AbortSignal
+}
+
+export interface PullResult<TValue = JsonValue> {
+  readonly changes: readonly RecordChange<TValue>[]
+  readonly nextCursor: number
+  readonly serverTime: number
+  readonly pages: number
+}
+
+export class RecordsApi {
+  constructor(
+    private readonly http: HttpClient,
+    private readonly appId: string
+  ) {}
+
+  async sync<TValue = JsonValue>(request: SyncRequest<TValue>): Promise<SyncPage<TValue>> {
+    const page = await this.http.requestJson<unknown>(
+      `/api/v1/apps/${encodeURIComponent(this.appId)}/sync`,
+      {
+        method: 'POST',
+        body: {
+          cursor: request.cursor,
+          limit: request.limit,
+          space_id: request.spaceId,
+          items: request.items ?? [],
+        },
+        signal: request.signal,
+      }
+    )
+    assertSyncPage(page, this.http.url(`/api/v1/apps/${this.appId}/sync`))
+    return page as SyncPage<TValue>
+  }
+
+  async pullAll<TValue = JsonValue>(request: PullAllRequest): Promise<PullResult<TValue>> {
+    let cursor = request.cursor
+    let serverTime = 0
+    let pages = 0
+    const changes: RecordChange<TValue>[] = []
+
+    for (;;) {
+      const page = await this.sync<TValue>({
+        cursor,
+        limit: request.limit,
+        spaceId: request.spaceId,
+        signal: request.signal,
+      })
+      pages += 1
+      changes.push(...page.changes)
+      serverTime = page.server_time
+      if (page.next_cursor < cursor || (page.has_more && page.next_cursor === cursor)) {
+        throw new MoEngineError('Sync cursor did not advance', {
+          kind: 'invalid_response',
+          url: this.http.url(`/api/v1/apps/${this.appId}/sync`),
+          details: page,
+        })
+      }
+      cursor = page.next_cursor
+      if (!page.has_more) break
+    }
+
+    return { changes, nextCursor: cursor, serverTime, pages }
+  }
+}
+
+export function recordIdentity(record: RecordIdentity): string {
+  return `${record.namespace}\u001f${record.collection}\u001f${record.key}`
+}
+
+function assertSyncPage(value: unknown, url: string): asserts value is SyncPage<unknown> {
+  if (
+    !isObject(value) ||
+    !Array.isArray(value.saved) ||
+    !Array.isArray(value.changes) ||
+    typeof value.next_cursor !== 'number' ||
+    typeof value.has_more !== 'boolean' ||
+    typeof value.server_time !== 'number'
+  ) {
+    throw new MoEngineError('MoEngine returned an invalid sync page', {
+      kind: 'invalid_response',
+      url,
+      details: value,
+    })
+  }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}

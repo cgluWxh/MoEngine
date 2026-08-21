@@ -1,2 +1,1 @@
-"""New Engine backend package."""
-
+"""MoEngine backend package."""

@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import test from 'node:test'
+import vm from 'node:vm'
+
+import {
+  MoEngineError,
+  createMoEngineClient,
+  diffLatestRecords,
+  isAuthGrant,
+} from '../dist/index.js'
+
+const jsonResponse = (value, status = 200) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+test('records.sync uses fetch, bearer auth, and the versioned app route', async () => {
+  const calls = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example/',
+    appId: 'notes app',
+    accessToken: async () => 'token-1',
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), init })
+      return jsonResponse({
+        saved: [],
+        changes: [],
+        next_cursor: 7,
+        has_more: false,
+        server_time: 100,
+      })
+    },
+  })
+
+  const page = await client.records.sync({ cursor: 7, spaceId: 'public:demo' })
+
+  assert.equal(page.next_cursor, 7)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, 'https://engine.example/api/v1/apps/notes%20app/sync')
+  assert.equal(new Headers(calls[0].init.headers).get('Authorization'), 'Bearer token-1')
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    cursor: 7,
+    space_id: 'public:demo',
+    items: [],
+  })
+})
+
+test('auth supports direct login, SSO URL creation, and callback exchange', async () => {
+  const requests = []
+  const grant = {
+    access_token: 'ne_token',
+    token_type: 'Bearer',
+    expires_at: 999,
+    bootstrap: {
+      version: 1,
+      generated_at: 10,
+      engine: {
+        api_base_url: 'https://engine.example',
+        sso_login_url: 'https://engine.example/auth/sso',
+      },
+      user: { id: 42, username: 'alice' },
+      app: { id: 'notekit', client_config: { vapid_public_key: 'key' } },
+    },
+  }
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    fetch: async (url, init) => {
+      requests.push({ url: String(url), body: JSON.parse(init.body) })
+      return jsonResponse(grant)
+    },
+  })
+
+  const loginUrl = new URL(
+    client.auth.buildSsoLoginUrl('https://notes.example/bootstrap.html', 'state value')
+  )
+  assert.equal(loginUrl.pathname, '/auth/sso')
+  assert.equal(loginUrl.searchParams.get('app_id'), 'notekit')
+  assert.equal(loginUrl.searchParams.get('state'), 'state value')
+
+  const result = await client.auth.exchangeCode({
+    code: 'one-time-code',
+    callbackUrl: 'https://notes.example/bootstrap.html',
+  })
+  assert.equal(result.bootstrap.user.id, 42)
+  assert.equal(requests[0].url, 'https://engine.example/api/v1/auth/exchange')
+  assert.equal(requests[0].body.app_id, 'notekit')
+  assert.equal(isAuthGrant(result, { appId: 'notekit', now: 100 }), true)
+  assert.equal(isAuthGrant(result, { appId: 'another-app', now: 100 }), false)
+  assert.equal(
+    isAuthGrant(result, { appId: 'notekit', bootstrapVersion: 2, now: 100 }),
+    false
+  )
+})
+
+test('HTTP failures use one consistent typed error', async () => {
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    fetch: async () => jsonResponse({ error: 'forbidden', message: 'No access' }, 403),
+  })
+
+  await assert.rejects(
+    client.records.sync({ cursor: 0 }),
+    (error) =>
+      error instanceof MoEngineError &&
+      error.kind === 'http' &&
+      error.status === 403 &&
+      error.code === 'forbidden'
+  )
+})
+
+test('records.pullAll follows has_more with each page cursor', async () => {
+  const requestedCursors = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    fetch: async (_url, init) => {
+      const { cursor } = JSON.parse(init.body)
+      requestedCursors.push(cursor)
+      const next = cursor + 1
+      return jsonResponse({
+        saved: [],
+        changes: [
+          {
+            namespace: 'db-main',
+            collection: 'node',
+            key: `item-${next}`,
+            value: { updated: next },
+            status: 0,
+            server_seq: next,
+            synced_at: 100,
+          },
+        ],
+        next_cursor: next,
+        has_more: next < 2,
+        server_time: 100,
+      })
+    },
+  })
+
+  const result = await client.records.pullAll({ cursor: 0 })
+
+  assert.deepEqual(requestedCursors, [0, 1])
+  assert.deepEqual(result.changes.map((change) => change.key), ['item-1', 'item-2'])
+  assert.equal(result.nextCursor, 2)
+  assert.equal(result.pages, 2)
+})
+
+test('sync manager paginates and does not drop a newer pending value', async () => {
+  const uploadedValues = []
+  const appliedValues = []
+  let cursor = 0
+  let requestCount = 0
+  let manager
+
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+    accessToken: 'token',
+    fetch: async (_url, init) => {
+      requestCount += 1
+      const request = JSON.parse(init.body)
+      const item = request.items[0]
+      uploadedValues.push(item.value.updated)
+      if (requestCount === 1) {
+        manager.enqueue({ ...item, value: { ky: 'a', updated: 2 } })
+      }
+      return jsonResponse({
+        saved: [{ ...item, value: undefined, server_seq: requestCount }],
+        changes: [
+          {
+            ...item,
+            value: { ky: 'a', updated: requestCount },
+            status: 0,
+            server_seq: requestCount,
+            synced_at: 100 + requestCount,
+          },
+        ],
+        next_cursor: requestCount,
+        has_more: false,
+        server_time: 100 + requestCount,
+      })
+    },
+  })
+
+  manager = client.createSync({
+    readCursor: () => cursor,
+    writeCursor: (value) => {
+      cursor = value
+    },
+    applyChanges: (changes) => {
+      appliedValues.push(...changes.map((change) => change.value.updated))
+    },
+  })
+  manager.enqueue({
+    namespace: 'db-main',
+    collection: 'node',
+    key: 'a',
+    value: { ky: 'a', updated: 1 },
+  })
+
+  const result = await manager.run()
+
+  assert.deepEqual(uploadedValues, [1, 2])
+  assert.deepEqual(appliedValues, [1, 2])
+  assert.equal(result.uploaded, 2)
+  assert.equal(result.pending, 0)
+  assert.equal(result.cursor, 2)
+})
+
+test('diffLatestRecords keeps merge policy outside transport code', () => {
+  const local = [
+    { id: 'a', updated: 2, status: 0 },
+    { id: 'local', updated: 1, status: 0 },
+  ]
+  const remote = [
+    { id: 'a', updated: 3, status: 0 },
+    { id: 'deleted', updated: 4, status: -2 },
+  ]
+  const diff = diffLatestRecords(local, remote, {
+    identity: (item) => item.id,
+    updatedAt: (item) => item.updated,
+    acceptRemoteOnly: (item) => item.status !== -2,
+  })
+
+  assert.equal(diff.toLocal.get('a').updated, 3)
+  assert.equal(diff.toLocal.has('deleted'), false)
+  assert.equal(diff.toRemote.get('local').updated, 1)
+})
+
+test('package exposes CommonJS and a browser global bundle', async () => {
+  const require = createRequire(import.meta.url)
+  const commonJs = require('../dist/index.cjs')
+  assert.equal(typeof commonJs.createMoEngineClient, 'function')
+
+  const browserCode = await readFile(new URL('../dist/moengine.min.js', import.meta.url), 'utf8')
+  const context = {}
+  vm.runInNewContext(browserCode, context)
+  assert.equal(typeof context.MoEngine.createMoEngineClient, 'function')
+})

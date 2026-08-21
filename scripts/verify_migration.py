@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Verify a migrated New Engine database")
+    parser = argparse.ArgumentParser(description="Verify a migrated MoEngine database")
     parser.add_argument("--source", type=Path, required=True, help="Legacy data directory")
     parser.add_argument("--target", type=Path, required=True, help="Migrated engine.db")
     return parser.parse_args()
@@ -82,4 +82,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

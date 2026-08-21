@@ -12,7 +12,7 @@ app = Application(
             "http://localhost:11814",
         ),
         callback_urls=(
-            "http://localhost:3000/auth/callback",
+            "http://localhost:3000/v2/bootstrap.html",
         ),
         client_config={
             "vapid_public_key": "BNMXmHCwD4RJx89Xa_wyBID3FC5TMfU-pAurda5s33K0oOTq2WFE2ckXQm2S_yqfiYQH35VszF29t917_Ej4fwI",
