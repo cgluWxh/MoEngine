@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 from urllib.parse import urlsplit
 
 
 AuthMode = Literal["user", "user_or_public", "public", "system"]
 ActionHandler = Callable[["ActionContext", dict[str, Any]], Any]
 JobHandler = Callable[["JobContext", dict[str, Any]], Any]
+InboundHandler = Callable[["InboundContext", "InboundMessage"], Any]
+
+if TYPE_CHECKING:
+    from server.records import RecordProjectionContext, RecordWrite
+
+RecordProjector = Callable[["RecordProjectionContext", "RecordWrite"], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +60,25 @@ class JobContext:
 
 
 @dataclass(frozen=True, slots=True)
+class InboundMessage:
+    text: str
+    channel: str
+    endpoint_id: str
+    sender_id: str | None
+    external_message_id: str
+    raw: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class InboundContext:
+    app_id: str
+    user_id: int
+    endpoint_id: str
+    services: Any
+    reply: Callable[[str], Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class RegisteredAction:
     name: str
     auth: AuthMode
@@ -65,6 +90,8 @@ class Application:
     config: AppConfig
     actions: dict[str, RegisteredAction] = field(default_factory=dict)
     jobs: dict[str, JobHandler] = field(default_factory=dict)
+    inbound_handlers: dict[str, InboundHandler] = field(default_factory=dict)
+    record_projectors: dict[str, list[RecordProjector]] = field(default_factory=dict)
 
     @property
     def id(self) -> str:
@@ -87,6 +114,30 @@ class Application:
             return handler
 
         return decorator
+
+    def inbound(self, name: str):
+        def decorator(handler: InboundHandler) -> InboundHandler:
+            if name in self.inbound_handlers:
+                raise ValueError(f"Inbound handler already registered: {self.id}.{name}")
+            self.inbound_handlers[name] = handler
+            return handler
+
+        return decorator
+
+    def project_records(self, collection: str):
+        def decorator(handler: RecordProjector) -> RecordProjector:
+            self.record_projectors.setdefault(collection, []).append(handler)
+            return handler
+
+        return decorator
+
+    def project_record(
+        self,
+        context: "RecordProjectionContext",
+        record: "RecordWrite",
+    ) -> None:
+        for handler in self.record_projectors.get(record.collection, ()):
+            handler(context, record)
 
 
 class AppRegistry:

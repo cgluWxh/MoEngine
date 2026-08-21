@@ -1,0 +1,95 @@
+# MoEngine 通知、Inbound 与定时任务
+
+## 配置边界
+
+渠道级密钥保存在项目根目录的 `config.json`，不会写入 SQLite：
+
+- `vapid_private`、`vapid_public`、`vapid_subject`
+- `webpush_fcm_proxy`
+- `wecom_corp_id`、`wecom_corp_secret`、`wecom_agent_id`
+- `wechat_token`、`wechat_openId_to_user_id`
+- `ilink_bots`
+
+数据库只保存用户 endpoint、设备名、通知、delivery、任务和 inbound 路由。
+
+Google FCM endpoint 投递时会通过 `webpush_fcm_proxy` 改写请求地址，但 VAPID
+`aud` 仍为 `https://fcm.googleapis.com`。数据库内的原始 PushSubscription 不会被修改。
+
+## 单入口运行
+
+```bash
+python -m server.app
+```
+
+入口启动：
+
+- Flask HTTP 服务
+- 一个持久化 scheduler 线程
+- 两个固定 notification delivery worker
+- 每个已配置 iLink bot 的长轮询线程
+
+不要使用 Flask reloader，也不要启动多个包含 Runtime 的进程，否则会重复启动后台运行时。
+
+## 控制台
+
+访问 `/` 会重定向到 `/console/`。控制台使用现有 SSO，提供：
+
+- 最近100条通知及每个 endpoint 的 delivery 状态
+- 用户名和登出
+- Web Push 注册、设备命名、启用、停用与删除
+- inbound endpoint 的 prefix/fallback 路由管理
+
+Web Push 由 `/console/sw.js` 接收，通知中的 `data.url` 可以打开 NoteKit 或其他应用。
+
+每个用户还会自动获得一个 Bark 风格的快速入口：
+
+```text
+GET|POST /api/push/<random-token>
+```
+
+参数支持 `title`、`body` 或 `msg`、`url`、`tag`、`icon` 和可选 `app_id`；未传
+`app_id` 时使用 `default`。快速入口不需要 Bearer Token，URL 本身就是凭证，可在设置
+中心复制或重新生成。重新生成后旧 URL 立即失效。
+
+## 定时任务
+
+SDK 支持 `once`、`interval`、`cron` 三种调度：
+
+```ts
+await client.jobs.scheduleNotification(
+  { title: 'Reminder', body: 'Time to review', data: { url: '/console/' } },
+  { type: 'once', runAt: Math.floor(Date.now() / 1000) + 60 }
+)
+```
+
+普通应用只能管理当前 `appId`、当前登录用户的任务。应用自定义 handler 必须在应用
+Python package 中通过 `@app.job(...)` 注册；`notification.send` 是平台内置 handler。
+
+## NoteKit 提醒投影
+
+NoteKit 的 node record 是提醒的唯一事实来源。私有空间中的 `node` 写入同步成功时，
+NoteKit projector 会在同一个 SQLite transaction 中，根据 `reminder.plans[0]` 幂等创建、
+更新或删除来源 Job。每个合法的 `timeDelta` 对应一个 Job；重复计划由 NoteKit 的日历
+算法计算下一次时间，不使用“月等于30天、年等于365天”的近似值。
+
+Job 执行前会重新读取节点并核对 plan fingerprint。节点被删除、提醒被清除、状态变为
+`done`/`discard`、设为 `never` 或 `timeSensitive=false` 时，派生 Job 会在下次同步中删除。
+Job 只负责向 MoEngine NotificationService 创建通知，NoteKit 前端不注册或处理通知。
+
+旧 `tasks.db`、`reminderNotificationKey` 和 ICS 接口均不迁移。已有 records 可用下面的
+幂等命令重建派生 Job：
+
+```bash
+python -m server.apps.notekit.maintenance --data-dir data --dry-run
+python -m server.apps.notekit.maintenance --data-dir data
+```
+
+当前实际数据已扫描 61,522 条 NoteKit node records，并生成 37 个活动 Reminder Job。
+
+## Inbound 路由
+
+支持 inbound 的 endpoint 可以注册多个 prefix 和一个 fallback。匹配顺序为最长 prefix
+优先，命中后可剥离 prefix，再调用目标应用通过 `@app.inbound(...)` 注册的 handler。
+
+iLink 长轮询和微信公众号 callback 都会先写入 `inbound_receipts` 去重，再执行二次分发。
+微信公众号入口为 `/inbound/wechat`。

@@ -32,7 +32,34 @@ class Database:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_files_deleted "
                 "ON files(status, deleted_at) WHERE status = -2"
+                )
+            job_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(jobs)")
+            }
+            for name in ("source_key", "source_slot"):
+                if name not in job_columns:
+                    connection.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_source "
+                "ON jobs(app_id, owner_user_id, source_key, source_slot) "
+                "WHERE source_key IS NOT NULL AND source_slot IS NOT NULL"
             )
+            endpoint_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(notification_endpoints)")
+            }
+            endpoint_additions = {
+                "app_id": "TEXT NOT NULL DEFAULT 'moengine-console'",
+                "channel_instance_id": "TEXT NOT NULL DEFAULT 'default'",
+                "device_name": "TEXT NOT NULL DEFAULT ''",
+                "capabilities_json": "TEXT NOT NULL DEFAULT '[\"outbound\"]'",
+                "updated_at": "INTEGER NOT NULL DEFAULT 0",
+            }
+            for name, definition in endpoint_additions.items():
+                if name not in endpoint_columns:
+                    connection.execute(
+                        f"ALTER TABLE notification_endpoints ADD COLUMN {name} {definition}"
+                    )
             connection.commit()
         finally:
             connection.close()

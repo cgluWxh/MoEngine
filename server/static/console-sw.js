@@ -1,0 +1,3 @@
+'use strict'
+self.addEventListener('push', event => { let data = {}; try { data = event.data ? event.data.json() : {} } catch (_) { } event.waitUntil(self.registration.showNotification(data.title || 'MoEngine', { body: data.body || '', icon: data.icon, tag: data.tag || data.notificationId, data: { url: data.url || '/console/' } })) })
+self.addEventListener('notificationclick', event => { event.notification.close(); const target = new URL(event.notification.data?.url || '/console/', self.location.origin).toString(); event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => { const existing = list.find(client => client.url === target); return existing ? existing.focus() : clients.openWindow(target) })) })

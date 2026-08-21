@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import hmac
+import hashlib
 import secrets
 import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from xml.etree import ElementTree
+from xml.sax.saxutils import escape as xml_escape
 
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session
 
@@ -23,6 +26,15 @@ from server.auth import (
 from server.config import EngineConfig
 from server.db import Database
 from server.files import FileError, FileNotFound, FileStore
+from server.jobs import JobError, JobNotFound, JobStore
+from server.ilink import ILinkRuntime
+from server.notifications import (
+    ChannelRegistry,
+    NotificationError,
+    NotificationNotFound,
+    NotificationService,
+)
+from server.runtime import EngineRuntime
 from server.records import AccessDenied, RecordError, RecordStore, RecordWrite, SpaceNotFound
 
 
@@ -34,6 +46,10 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     auth = AuthService(database, token_ttl_days=engine_config.token_ttl_days)
     records = RecordStore(database, max_batch_size=engine_config.sync_max_batch_size)
     files = FileStore(database, engine_config.data_dir, records)
+    channels = ChannelRegistry(engine_config.channel_config)
+    notifications = NotificationService(database, channels, registry)
+    notifications.ensure_quick_endpoints()
+    jobs = JobStore(database, registry)
 
     app = Flask(__name__)
     app.secret_key = engine_config.sso_secret_key or _load_or_create_sso_secret(
@@ -51,6 +67,20 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     app.extensions["auth_service"] = auth
     app.extensions["record_store"] = records
     app.extensions["file_store"] = files
+    app.extensions["channel_registry"] = channels
+    app.extensions["notification_service"] = notifications
+    app.extensions["job_store"] = jobs
+    runtime_services = {
+        "config": engine_config,
+        "database": database,
+        "records": records,
+        "files": files,
+        "notifications": notifications,
+        "jobs": jobs,
+    }
+    ilink = ILinkRuntime(engine_config.channel_config, database, notifications, channels.ilink())
+    runtime = EngineRuntime(engine_config, jobs, notifications, runtime_services, ilink)
+    app.extensions["engine_runtime"] = runtime
 
     allowed_origins = {
         origin
@@ -65,12 +95,31 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Vary"] = "Origin"
             response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
         return response
 
     @app.get("/health")
     def health():
         return jsonify(status="ok")
+
+    @app.get("/")
+    def root():
+        return redirect("/console/", code=302)
+
+    @app.get("/console/")
+    def console_home():
+        return render_template("console.html")
+
+    @app.get("/console/sw.js")
+    def console_service_worker():
+        return app.send_static_file("console-sw.js")
+
+    @app.get("/console/moengine-sdk.js")
+    def console_sdk():
+        return send_file(
+            Path(__file__).resolve().parents[1] / "MoEngineSDK" / "dist" / "index.js",
+            mimetype="text/javascript",
+        )
 
     @app.post("/api/v1/auth/login")
     def login():
@@ -98,7 +147,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             application = registry.get(app_id)
         except KeyError:
             return render_template("sso_error.html", message="未知应用。"), 404
-        if callback_url not in application.config.callback_urls:
+        if not _callback_allowed(application, callback_url):
             return render_template("sso_error.html", message="回调地址未注册。"), 400
         if not state or len(state) > 1024:
             return render_template("sso_error.html", message="无效的登录 state。"), 400
@@ -166,7 +215,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             application = registry.get(app_id)
         except KeyError as exc:
             return jsonify(error="unknown_app", message=str(exc)), 404
-        if callback_url not in application.config.callback_urls:
+        if not _callback_allowed(application, callback_url):
             return jsonify(error="invalid_callback"), 400
         try:
             user, grant = auth.exchange_authorization_code(
@@ -186,6 +235,83 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             return jsonify(error="unauthorized"), 401
         return jsonify(user={"id": principal.user_id, "username": principal.username})
 
+    @app.get("/api/v1/notifications/config")
+    def notification_public_config():
+        return jsonify(channels.public_config(engine_config.channel_config))
+
+    @app.route("/api/push/<token>", methods=["GET", "POST"])
+    def quick_push(token: str):
+        payload = _json_object() if request.is_json else request.values.to_dict()
+        title = str(payload.get("title") or "Notification")
+        body = str(payload.get("body") or payload.get("msg") or "")
+        app_id = str(payload.get("app_id") or "default").strip() or "default"
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        for name in ("url", "tag", "icon"):
+            value = payload.get(name)
+            if isinstance(value, str) and value:
+                data[name] = value
+        if len(app_id) > 120:
+            return jsonify(error="invalid_request", message="app_id is too long"), 400
+        try:
+            item = notifications.send_quick(
+                token=token, app_id=app_id, title=title, body=body, data=data,
+            )
+            return jsonify(code=0, notification=item)
+        except NotificationNotFound as exc:
+            return jsonify(error="not_found", message=str(exc)), 404
+        except NotificationError as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.route("/api/v1/notification-quick-endpoint", methods=["GET", "POST", "OPTIONS"])
+    def notification_quick_endpoint():
+        if request.method == "OPTIONS": return "", 204
+        principal = _principal(auth)
+        if principal is None: return jsonify(error="unauthorized"), 401
+        item = (
+            notifications.rotate_quick_endpoint(user_id=principal.user_id)
+            if request.method == "POST"
+            else notifications.get_quick_endpoint(user_id=principal.user_id)
+        )
+        return jsonify(endpoint=item)
+
+    @app.route("/inbound/wechat", methods=["GET", "POST"])
+    def wechat_inbound():
+        token = str(engine_config.channel_config.get("wechat_token", ""))
+        signature = request.args.get("signature", "")
+        timestamp = request.args.get("timestamp", "")
+        nonce = request.args.get("nonce", "")
+        expected = hashlib.sha1("".join(sorted((token, timestamp, nonce))).encode()).hexdigest()
+        if not token or not hmac.compare_digest(signature, expected):
+            return "", 403
+        if request.method == "GET":
+            return request.args.get("echostr", "")
+        try:
+            root = ElementTree.fromstring(request.data)
+            if root.findtext("MsgType") != "text":
+                return "success"
+            sender = root.findtext("FromUserName") or request.args.get("openid", "")
+            recipient = root.findtext("ToUserName") or ""
+            content = root.findtext("Content") or ""
+            message_id = root.findtext("MsgId") or f"wechat-{timestamp}-{sender}"
+            mapping = engine_config.channel_config.get("wechat_openId_to_user_id", {})
+            user_id = int(mapping[sender]) if isinstance(mapping, dict) and sender in mapping else None
+            if user_id is None:
+                return _wechat_text_reply(sender, recipient, f"未登记的微信账号 {sender}")
+            endpoint = notifications.register_endpoint(
+                user_id=user_id, app_id="moengine-console", channel="wechat",
+                device_name="微信公众号", endpoint={"openid": sender},
+                channel_instance_id="official-account",
+            )
+            result = notifications.dispatch_inbound(
+                endpoint_id=endpoint["id"], channel="wechat",
+                external_message_id=message_id, text=content, sender_id=sender,
+                raw={"openid": sender, "msg_type": "text"},
+            )
+            return _wechat_text_reply(sender, recipient, str(result)) if isinstance(result, str) and result else "success"
+        except Exception:
+            app.logger.exception("WeChat inbound message failed")
+            return "success"
+
     @app.post("/api/v1/auth/logout")
     def logout():
         principal = _principal(auth)
@@ -199,7 +325,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         if request.method == "OPTIONS":
             return "", 204
         try:
-            registry.get(app_id)
+            application = registry.get(app_id)
         except KeyError as exc:
             return jsonify(error="unknown_app", message=str(exc)), 404
 
@@ -214,6 +340,8 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                 cursor=int(payload.get("cursor", 0)),
                 limit=int(payload.get("limit", engine_config.sync_batch_size)),
                 items=items,
+                projector=application.project_record,
+                projection_services=runtime_services,
             )
         except SpaceNotFound as exc:
             return jsonify(error="space_not_found", message=str(exc)), 404
@@ -264,10 +392,177 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             app_id=app_id,
             user_id=principal.user_id if principal else None,
             space_id=_optional_string(request.args.get("space_id")),
-            services={"database": database, "records": records},
+            services=runtime_services,
         )
         result = action.handler(context, _json_object())
         return jsonify(result if result is not None else {})
+
+    @app.route("/api/v1/apps/<app_id>/notifications", methods=["GET", "POST", "OPTIONS"])
+    def app_notifications(app_id: str):
+        if request.method == "OPTIONS": return "", 204
+        principal = _principal(auth)
+        if principal is None: return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+            if request.method == "POST":
+                payload = _json_object()
+                item = notifications.send(
+                    user_id=principal.user_id, app_id=app_id,
+                    title=str(payload.get("title", "")), body=str(payload.get("body", "")),
+                    data=payload.get("data") if isinstance(payload.get("data"), dict) else {},
+                )
+                return jsonify(notification=item), 201
+            return jsonify(notifications=notifications.list_notifications(
+                user_id=principal.user_id, limit=int(request.args.get("limit", 100))
+            ))
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        except NotificationError as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.route("/api/v1/apps/<app_id>/notification-endpoints", methods=["GET", "POST", "OPTIONS"])
+    def notification_endpoints(app_id: str):
+        if request.method == "OPTIONS": return "", 204
+        principal = _principal(auth)
+        if principal is None: return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+            if request.method == "POST":
+                payload = _json_object()
+                endpoint = notifications.register_endpoint(
+                    user_id=principal.user_id, app_id=app_id,
+                    channel=str(payload.get("channel", "")),
+                    device_name=str(payload.get("device_name", "")),
+                    endpoint=payload.get("endpoint") if isinstance(payload.get("endpoint"), dict) else {},
+                    channel_instance_id=str(payload.get("channel_instance_id", "default")),
+                )
+                return jsonify(endpoint=endpoint), 201
+            return jsonify(endpoints=notifications.list_endpoints(user_id=principal.user_id))
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        except NotificationError as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.route("/api/v1/apps/<app_id>/notification-endpoints/<endpoint_id>", methods=["PATCH", "DELETE", "OPTIONS"])
+    def notification_endpoint(app_id: str, endpoint_id: str):
+        if request.method == "OPTIONS": return "", 204
+        principal = _principal(auth)
+        if principal is None: return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+            if request.method == "DELETE":
+                notifications.delete_endpoint(user_id=principal.user_id, endpoint_id=endpoint_id)
+                return "", 204
+            payload = _json_object()
+            item = notifications.update_endpoint(
+                user_id=principal.user_id, endpoint_id=endpoint_id,
+                device_name=_optional_string(payload.get("device_name")),
+                enabled=payload.get("enabled") if isinstance(payload.get("enabled"), bool) else None,
+            )
+            return jsonify(endpoint=item)
+        except (KeyError, NotificationNotFound) as exc:
+            return jsonify(error="not_found", message=str(exc)), 404
+        except NotificationError as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.route("/api/v1/apps/<app_id>/notification-endpoints/<endpoint_id>/routes", methods=["GET", "POST", "OPTIONS"])
+    def inbound_routes(app_id: str, endpoint_id: str):
+        if request.method == "OPTIONS": return "", 204
+        principal = _principal(auth)
+        if principal is None: return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+            if request.method == "POST":
+                payload = _json_object()
+                route = notifications.create_route(
+                    user_id=principal.user_id, endpoint_id=endpoint_id,
+                    prefix=_optional_string(payload.get("prefix")),
+                    target_app_id=str(payload.get("target_app_id", "")),
+                    handler_name=str(payload.get("handler_name", "message")),
+                    strip_prefix=payload.get("strip_prefix") is not False,
+                    is_fallback=payload.get("is_fallback") is True,
+                )
+                return jsonify(route=route), 201
+            return jsonify(routes=notifications.list_routes(user_id=principal.user_id, endpoint_id=endpoint_id))
+        except (KeyError, NotificationNotFound) as exc:
+            return jsonify(error="not_found", message=str(exc)), 404
+        except NotificationError as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.route("/api/v1/apps/<app_id>/inbound-routes/<route_id>", methods=["PATCH", "DELETE", "OPTIONS"])
+    def inbound_route(app_id: str, route_id: str):
+        if request.method == "OPTIONS": return "", 204
+        principal = _principal(auth)
+        if principal is None: return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+            if request.method == "DELETE":
+                notifications.delete_route(user_id=principal.user_id, route_id=route_id)
+                return "", 204
+            payload = _json_object()
+            route = notifications.update_route(
+                user_id=principal.user_id, route_id=route_id,
+                prefix=_optional_string(payload.get("prefix")),
+                target_app_id=_optional_string(payload.get("target_app_id")),
+                handler_name=_optional_string(payload.get("handler_name")),
+                strip_prefix=payload.get("strip_prefix") if isinstance(payload.get("strip_prefix"), bool) else None,
+                enabled=payload.get("enabled") if isinstance(payload.get("enabled"), bool) else None,
+            )
+            return jsonify(route=route)
+        except (KeyError, NotificationNotFound) as exc:
+            return jsonify(error="not_found", message=str(exc)), 404
+        except NotificationError as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.route("/api/v1/apps/<app_id>/jobs", methods=["GET", "POST", "OPTIONS"])
+    def app_jobs(app_id: str):
+        if request.method == "OPTIONS": return "", 204
+        principal = _principal(auth)
+        if principal is None: return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+            if request.method == "POST":
+                payload = _json_object()
+                item = jobs.create(
+                    app_id=app_id, owner_user_id=principal.user_id,
+                    handler_name=str(payload.get("handler_name", "")),
+                    schedule_type=str(payload.get("schedule_type", "")),
+                    schedule=payload.get("schedule") if isinstance(payload.get("schedule"), dict) else {},
+                    payload=payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
+                    enabled=payload.get("enabled") is not False,
+                )
+                return jsonify(job=item), 201
+            return jsonify(jobs=jobs.list(app_id=app_id, owner_user_id=principal.user_id))
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        except JobError as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
+    @app.route("/api/v1/apps/<app_id>/jobs/<job_id>", methods=["GET", "PATCH", "DELETE", "OPTIONS"])
+    def app_job(app_id: str, job_id: str):
+        if request.method == "OPTIONS": return "", 204
+        principal = _principal(auth)
+        if principal is None: return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+            if request.method == "DELETE":
+                jobs.delete(app_id=app_id, owner_user_id=principal.user_id, job_id=job_id)
+                return "", 204
+            if request.method == "GET":
+                return jsonify(job=jobs.get(app_id=app_id, owner_user_id=principal.user_id, job_id=job_id))
+            payload = _json_object()
+            item = jobs.update(
+                app_id=app_id, owner_user_id=principal.user_id, job_id=job_id,
+                schedule_type=_optional_string(payload.get("schedule_type")),
+                schedule=payload.get("schedule") if isinstance(payload.get("schedule"), dict) else None,
+                payload=payload.get("payload") if isinstance(payload.get("payload"), dict) else None,
+                enabled=payload.get("enabled") if isinstance(payload.get("enabled"), bool) else None,
+            )
+            return jsonify(job=item)
+        except (KeyError, JobNotFound) as exc:
+            return jsonify(error="not_found", message=str(exc)), 404
+        except JobError as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
 
     @app.route("/api/v1/apps/<app_id>/files", methods=["GET", "POST", "OPTIONS"])
     def app_files(app_id: str):
@@ -490,5 +785,36 @@ def _optional_string(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _callback_allowed(application: Application, callback_url: str) -> bool:
+    if callback_url in application.config.callback_urls:
+        return True
+    if application.id != "moengine-console":
+        return False
+    parsed = urlsplit(callback_url)
+    return (
+        f"{parsed.scheme}://{parsed.netloc}" == request.host_url.rstrip("/")
+        and parsed.path == "/console/"
+        and not parsed.fragment
+    )
+
+
+def _wechat_text_reply(to_user: str, from_user: str, content: str) -> str:
+    return (
+        "<xml>"
+        f"<ToUserName><![CDATA[{to_user}]]></ToUserName>"
+        f"<FromUserName><![CDATA[{from_user}]]></FromUserName>"
+        f"<CreateTime>{int(time.time())}</CreateTime>"
+        "<MsgType><![CDATA[text]]></MsgType>"
+        f"<Content>{xml_escape(content)}</Content>"
+        "</xml>"
+    )
+
+
 if __name__ == "__main__":
-    create_app().run(host="127.0.0.1", port=4532)
+    application = create_app()
+    runtime = application.extensions["engine_runtime"]
+    runtime.start()
+    try:
+        application.run(host="127.0.0.1", port=4532, debug=True, use_reloader=False)
+    finally:
+        runtime.stop()

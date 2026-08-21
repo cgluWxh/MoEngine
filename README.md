@@ -11,8 +11,13 @@
 - `status=-2` 的 30 天墓碑清理能力。
 - 旧数据 dry-run、正式 importer 和迁移验证器。
 - 文件 metadata enrichment、上传下载、列表、Range 读取、旧路径解析和软删除。
+- 持久化一次性、interval、cron 定时任务与固定 scheduler worker。
+- Web Push、WeCom、iLink 通知渠道、持久化 delivery、重试和投递状态。
+- iLink/微信公众号 inbound 去重、prefix/fallback 二次分发。
+- `/console/` 通知中心和设置中心。
+- NoteKit `parse-task` action，以及 node reminder 到持久化 Job 的原子投影。
 
-`MoEngineSDK` 的 auth、records、sync、files、actions 与多格式构建已经实现。NoteKit 的 SSO/bootstrap、`Sync2`、文件上传进度、私有文件缓存和文件管理器均已接入 SDK。
+`MoEngineSDK` 的 auth、records、sync、files、actions 与多格式构建已经实现。NoteKit 的 SSO/bootstrap、`Sync2`、文件上传进度、私有文件缓存、文件管理器和 reminder 文本解析均已接入 SDK。NoteKit 前端不承担通知注册或投递；提醒通知统一由 MoEngine 发送。
 
 SDK 位于 [`MoEngineSDK/`](MoEngineSDK/)，包名为 `@moengine/sdk`，没有第三方运行时依赖。
 
@@ -75,3 +80,5 @@ Importer 不覆盖已有目标数据库，先写入 `.partial` 文件；验证�
 详细计划见 [docs/implementation-plan.md](docs/implementation-plan.md)。
 
 Auth/SSO 接口和 NoteKit callback 接法见 [docs/auth-sso.md](docs/auth-sso.md)。
+
+通知、任务、渠道配置和 Inbound 路由见 [docs/notifications-jobs.md](docs/notifications-jobs.md)。

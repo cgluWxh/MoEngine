@@ -146,7 +146,12 @@ class AuthService:
         if not token:
             return None
         now = int(time.time())
-        with self.database.transaction() as connection:
+        # Authentication also updates last_used_at. Starting as a deferred
+        # read transaction lets parallel requests all acquire a read snapshot
+        # and then race while upgrading to a writer, which SQLite reports as
+        # SQLITE_BUSY even in WAL mode. Reserve the writer up front so the
+        # configured busy timeout can serialize concurrent console requests.
+        with self.database.transaction(immediate=True) as connection:
             row = connection.execute(
                 """
                 SELECT t.id AS token_id, u.id AS user_id, u.username

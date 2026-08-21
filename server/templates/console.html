@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#efabc0">
+  <title>MoEngine</title>
+  <style>
+    :root {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #49353c;
+      background: #fff8fa
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    body {
+      margin: 0
+    }
+
+    .shell {
+      max-width: 920px;
+      margin: auto;
+      padding: 34px 20px 80px
+    }
+
+    .top,
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px
+    }
+
+    .top {
+      margin-bottom: 28px
+    }
+
+    .brand {
+      font-size: 25px;
+      font-weight: 750
+    }
+
+    .muted {
+      color: #94727e
+    }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 22px
+    }
+
+    .btn {
+      border: 0;
+      border-radius: 12px;
+      padding: 10px 16px;
+      background: #f8dce5;
+      color: #603b48;
+      cursor: pointer
+    }
+
+    .btn.primary,
+    .tabs .active {
+      background: #e995af;
+      color: #fff
+    }
+
+    .card {
+      background: #fff;
+      border: 1px solid #f0dae1;
+      border-radius: 18px;
+      padding: 18px;
+      margin: 12px 0;
+      box-shadow: 0 8px 28px #8e53610b
+    }
+
+    .deliveries {
+      border-top: 1px solid #f6e8ec;
+      margin-top: 12px;
+      padding-top: 8px
+    }
+
+    .delivery {
+      display: grid;
+      grid-template-columns: 1.2fr .8fr 1fr;
+      gap: 10px;
+      padding: 6px 0;
+      font-size: 13px
+    }
+
+    .delivered {
+      color: #27825b
+    }
+
+    .failed {
+      color: #bd3e58
+    }
+
+    .pending,
+    .sending,
+    .retrying {
+      color: #a36a16
+    }
+
+    .hidden {
+      display: none
+    }
+
+    .empty {
+      text-align: center;
+      padding: 48px;
+      color: #a78490
+    }
+
+    input {
+      border: 1px solid #e7cbd4;
+      border-radius: 10px;
+      padding: 10px;
+      width: 240px
+    }
+
+    dialog {
+      border: 0;
+      border-radius: 18px;
+      padding: 24px;
+      box-shadow: 0 20px 70px #5c283844
+    }
+
+    dialog::backdrop {
+      background: #4d233044
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      margin-top: 18px
+    }
+
+    .endpoint-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    @media(max-width:600px) {
+      .delivery {
+        grid-template-columns: 1fr
+      }
+
+      .row.endpoint {
+        align-items: flex-start
+      }
+
+      .endpoint-actions {
+        flex-direction: column;
+        align-items: flex-end
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <main class="shell">
+    <header class="top">
+      <div>
+        <div class="brand">MoEngine</div>
+        <div class="muted" id="identity">正在连接…</div>
+      </div><button class="btn" id="logout">登出</button>
+    </header>
+    <nav class="tabs"><button class="btn active" data-page="notifications">通知中心</button><button class="btn"
+        data-page="settings">设置中心</button></nav>
+    <section id="notifications">
+      <div id="notification-list" class="empty">读取通知中…</div>
+    </section>
+    <section id="settings" class="hidden">
+      <div class="card">
+        <div class="muted">当前用户</div>
+        <h2 id="username">—</h2>
+      </div>
+      <div class="card">
+        <div class="muted">快速通知 Endpoint</div>
+        <div class="row"><input id="quick-endpoint" readonly style="flex:1;"><button class="btn"
+            id="copy-quick">复制</button><button class="btn" id="rotate-quick">重新生成</button></div>
+        <div class="muted" style="margin-top:8px">知道此 URL 即可向你发送通知，请将它视为密码。</div>
+      </div>
+      <div class="row">
+        <h2>通知设备</h2><button class="btn primary" id="register-push">注册当前浏览器</button>
+      </div>
+      <div id="endpoint-list" class="empty">读取设备中…</div>
+    </section>
+  </main>
+  <dialog id="name-dialog">
+    <form method="dialog">
+      <h3>为设备命名</h3><input id="device-name" maxlength="120">
+      <div class="actions"><button class="btn" value="cancel">取消</button><button class="btn primary"
+          value="ok">注册</button></div>
+    </form>
+  </dialog>
+  <dialog id="routes-dialog">
+    <h3>Inbound 路由</h3>
+    <div id="route-list"></div>
+    <div class="actions"><button class="btn" id="add-prefix">添加 Prefix</button><button class="btn" id="add-fallback">添加
+        Fallback</button><button class="btn primary" onclick="this.closest('dialog').close()">完成</button></div>
+  </dialog>
+  <script type="module">
+    import { createMoEngineClient, isAuthGrant } from '/console/moengine-sdk.js'
+    const APP = 'moengine-console', KEY = 'moengine.console.auth.v1', callback = location.origin + '/console/'
+    const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null') } catch { return null } }
+    const anonymous = createMoEngineClient({ baseUrl: location.origin, appId: APP }); let grant = read(); const query = new URLSearchParams(location.search), code = query.get('code')
+    if (code) { const expected = sessionStorage.getItem('moengine.console.state'), actual = query.get('state'); if (!expected || expected !== actual) throw new Error('Invalid SSO state'); grant = await anonymous.auth.exchangeCode({ code, callbackUrl: callback, deviceName: 'MoEngine Console' }); localStorage.setItem(KEY, JSON.stringify(grant)); sessionStorage.removeItem('moengine.console.state'); history.replaceState({}, '', callback) }
+    if (!isAuthGrant(grant, { appId: APP })) { const state = crypto.randomUUID(); sessionStorage.setItem('moengine.console.state', state); location.replace(anonymous.auth.buildSsoLoginUrl(callback, state)); throw new Error('Redirecting to SSO') }
+    const client = createMoEngineClient({ baseUrl: location.origin, appId: APP, accessToken: () => read()?.access_token ?? null }), $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    $('#identity').textContent = grant.bootstrap.user.username; $('#username').textContent = grant.bootstrap.user.username
+    async function notifications() { const list = await client.notifications.list(100), root = $('#notification-list'); if (!list.length) { root.className = 'empty'; root.textContent = '最近没有通知'; return } root.className = ''; root.innerHTML = list.map(n => `<article class="card"><div class="row"><strong>${esc(n.title)}</strong><span class="muted">${new Date(n.created_at * 1000).toLocaleString()}</span></div><p>${esc(n.body)}</p><div class="deliveries">${n.deliveries.length ? n.deliveries.map(d => `<div class="delivery"><span>${esc(d.device_name || d.channel)}</span><span>${esc(d.channel)}</span><span class="${esc(d.status)}">${esc(d.status)}${d.last_error ? ' · ' + esc(d.last_error) : ''}</span></div>`).join('') : '<span class="muted">没有可投递的设备</span>'}</div></article>`).join('') }
+    async function endpoints() { const list = await client.notifications.listEndpoints(), root = $('#endpoint-list'); if (!list.length) { root.className = 'empty'; root.textContent = '尚未注册通知设备'; return } root.className = ''; root.innerHTML = list.map(e => `<article class="card row endpoint"><div><strong>${esc(e.device_name)}</strong><div class="muted">${esc(e.channel)} · ${e.enabled ? '启用' : '停用'}</div></div><div class="endpoint-actions">${e.capabilities.includes('inbound') ? `<button class="btn" data-routes="${e.id}">路由</button>` : ''}<button class="btn" data-toggle="${e.id}" data-enabled="${e.enabled}">${e.enabled ? '停用' : '启用'}</button><button class="btn" data-delete="${e.id}">删除</button></div></article>`).join(''); root.querySelectorAll('[data-routes]').forEach(b => b.onclick = () => showRoutes(b.dataset.routes)); root.querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => { await client.notifications.updateEndpoint(b.dataset.toggle, { enabled: b.dataset.enabled !== 'true' }); await endpoints() }); root.querySelectorAll('[data-delete]').forEach(b => b.onclick = async () => { if (confirm('删除这个通知设备？')) { await client.notifications.deleteEndpoint(b.dataset.delete); await endpoints() } }) }
+    async function quickEndpoint() { const endpoint = await client.notifications.getQuickEndpoint(); $('#quick-endpoint').value = client.notifications.quickEndpointUrl(endpoint) }
+    async function showRoutes(endpointId) { const dialog = $('#routes-dialog'), root = $('#route-list'); async function refresh() { const list = await client.notifications.listInboundRoutes(endpointId); root.innerHTML = list.length ? list.map(r => `<div class="card row"><span>${r.is_fallback ? 'fallback' : `“${esc(r.prefix)}”`} → ${esc(r.target_app_id)}.${esc(r.handler_name)}</span><button class="btn" data-remove-route="${r.id}">删除</button></div>`).join('') : '<div class="empty">没有路由</div>'; root.querySelectorAll('[data-remove-route]').forEach(b => b.onclick = async () => { await client.notifications.deleteInboundRoute(b.dataset.removeRoute); await refresh() }) } async function add(fallback) { const prefix = fallback ? undefined : prompt('Prefix，例如 nk '); if (!fallback && prefix === null) return; const target = prompt('目标 app id'); if (!target) return; const handler = prompt('Inbound handler', 'message'); if (!handler) return; await client.notifications.createInboundRoute(endpointId, { prefix, targetAppId: target, handlerName: handler, stripPrefix: true, fallback }); await refresh() } $('#add-prefix').onclick = () => add(false); $('#add-fallback').onclick = () => add(true); await refresh(); dialog.showModal() }
+    document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { document.querySelectorAll('[data-page]').forEach(x => x.classList.toggle('active', x === b)); $('#notifications').classList.toggle('hidden', b.dataset.page !== 'notifications'); $('#settings').classList.toggle('hidden', b.dataset.page !== 'settings') })
+    $('#logout').onclick = async () => { try { await client.auth.logout() } finally { localStorage.removeItem(KEY); location.reload() } }
+    $('#copy-quick').onclick = async () => { await navigator.clipboard.writeText($('#quick-endpoint').value); $('#copy-quick').textContent = '已复制'; setTimeout(() => $('#copy-quick').textContent = '复制', 1200) }
+    $('#rotate-quick').onclick = async () => { if (!confirm('重新生成后，旧的快速通知 URL 会立即失效。继续？')) return; const endpoint = await client.notifications.rotateQuickEndpoint(); $('#quick-endpoint').value = client.notifications.quickEndpointUrl(endpoint) }
+    $('#register-push').onclick = async () => { const config = await (await fetch('/api/v1/notifications/config')).json(); if (!config.vapid_public_key) { alert('服务器尚未配置 VAPID'); return } const dialog = $('#name-dialog'), input = $('#device-name'); input.value = navigator.platform + ' · ' + (navigator.userAgent.match(/(Chrome|Safari|Firefox|Edg)\/?[\d.]*/)?.[0] || 'Browser'); dialog.showModal(); dialog.addEventListener('close', async function done() { if (dialog.returnValue !== 'ok') return; const registration = await navigator.serviceWorker.register('/console/sw.js', { scope: '/console/' }), subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: config.vapid_public_key }); await client.notifications.registerWebPush(subscription.toJSON(), input.value); await endpoints() }, { once: true }) }
+    await Promise.all([notifications(), endpoints(), quickEndpoint()])
+  </script>
+</body>
+
+</html>

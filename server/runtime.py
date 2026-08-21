@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Any, Mapping
+
+from server.config import EngineConfig
+from server.jobs import JobStore
+from server.notifications import NotificationService
+from server.ilink import ILinkRuntime
+
+
+class EngineRuntime:
+    def __init__(
+        self,
+        config: EngineConfig,
+        jobs: JobStore,
+        notifications: NotificationService,
+        services: Mapping[str, Any],
+        ilink: ILinkRuntime | None = None,
+    ) -> None:
+        self.config = config
+        self.jobs = jobs
+        self.notifications = notifications
+        self.services = services
+        self.ilink = ilink
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+
+    def start(self) -> None:
+        if self._threads:
+            return
+        if self.ilink is not None:
+            self.ilink.start()
+        self._threads.append(self._start_thread("moengine-scheduler", self._scheduler_loop))
+        for index in range(self.config.delivery_worker_count):
+            self._threads.append(
+                self._start_thread(f"moengine-delivery-{index + 1}", self._delivery_loop)
+            )
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop.set()
+        if self.ilink is not None:
+            self.ilink.stop(timeout=timeout)
+        for thread in self._threads:
+            thread.join(timeout=timeout)
+        self._threads.clear()
+
+    def _start_thread(self, name: str, target: Any) -> threading.Thread:
+        thread = threading.Thread(name=name, target=target, daemon=True)
+        thread.start()
+        return thread
+
+    def _scheduler_loop(self) -> None:
+        while not self._stop.is_set():
+            job = self.jobs.claim_due()
+            if job is None:
+                self._stop.wait(self.config.scheduler_poll_seconds)
+                continue
+            try:
+                result = self.jobs.execute(job, self.services)
+                self.jobs.finish(job, result=result)
+            except Exception as exc:
+                logging.exception("MoEngine job failed: %s", job["id"])
+                self.jobs.finish(job, error=str(exc))
+
+    def _delivery_loop(self) -> None:
+        while not self._stop.is_set():
+            delivery = self.notifications.claim_delivery()
+            if delivery is None:
+                self._stop.wait(self.config.scheduler_poll_seconds)
+                continue
+            self.notifications.deliver_claimed(delivery)

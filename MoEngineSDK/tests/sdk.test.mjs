@@ -158,6 +158,40 @@ test('HTTP failures use one consistent typed error', async () => {
   )
 })
 
+test('notifications and jobs use the current app and typed request shapes', async () => {
+  const calls = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notes',
+    accessToken: 'token',
+    fetch: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      if (String(url).endsWith('/notifications')) {
+        return jsonResponse({ notification: { id: 'n1', deliveries: [] } }, 201)
+      }
+      return jsonResponse({ job: { id: 'j1', enabled: true } }, 201)
+    },
+  })
+
+  await client.notifications.send({ title: 'Title', body: 'Body', data: { url: '/note' } })
+  await client.jobs.scheduleNotification(
+    { title: 'Later', body: 'Body' },
+    { type: 'once', runAt: 1234 }
+  )
+
+  assert.equal(calls[0].url, 'https://engine.example/api/v1/apps/notes/notifications')
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    title: 'Title', body: 'Body', data: { url: '/note' },
+  })
+  assert.equal(calls[1].url, 'https://engine.example/api/v1/apps/notes/jobs')
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    handler_name: 'notification.send',
+    schedule_type: 'once',
+    schedule: { run_at: 1234 },
+    payload: { title: 'Later', body: 'Body' },
+  })
+})
+
 test('records.pullAll follows has_more with each page cursor', async () => {
   const requestedCursors = []
   const client = createMoEngineClient({

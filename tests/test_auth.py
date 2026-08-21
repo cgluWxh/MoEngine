@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from server.auth import AuthService, InvalidAuthorizationCode, InvalidCredentials
 from tests.helpers import TemporaryDatabase
@@ -24,6 +25,12 @@ class AuthServiceTests(unittest.TestCase):
         self.assertEqual(principal.user_id, 1)
         self.assertTrue(self.auth.revoke(principal.token_id, principal.user_id))
         self.assertIsNone(self.auth.authenticate(token))
+
+    def test_parallel_authentication_serializes_last_used_updates(self) -> None:
+        token = self.auth.login("alice", "secret", device_name="parallel-test")
+        with ThreadPoolExecutor(max_workers=12) as executor:
+            principals = list(executor.map(self.auth.authenticate, [token] * 48))
+        self.assertTrue(all(principal is not None for principal in principals))
 
     def test_invalid_password_is_rejected(self) -> None:
         with self.assertRaises(InvalidCredentials):

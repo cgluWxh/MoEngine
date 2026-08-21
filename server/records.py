@@ -4,7 +4,7 @@ import json
 import sqlite3
 import time
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, Mapping
 
 from server.db import Database
 
@@ -28,6 +28,19 @@ class RecordWrite:
     key: str
     value: Any
     status: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class RecordProjectionContext:
+    connection: sqlite3.Connection
+    app_id: str
+    space_id: str
+    owner_user_id: int | None
+    access_mode: str
+    services: Mapping[str, Any]
+
+
+RecordProjector = Callable[[RecordProjectionContext, RecordWrite], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +81,8 @@ class RecordStore:
         cursor: int,
         limit: int,
         items: Iterable[RecordWrite],
+        projector: RecordProjector | None = None,
+        projection_services: Mapping[str, Any] | None = None,
     ) -> SyncPage:
         writes = tuple(items)
         if cursor < 0:
@@ -138,6 +153,18 @@ class RecordStore:
                         "server_seq": sequence,
                     }
                 )
+
+            if projector is not None and writes:
+                projection_context = RecordProjectionContext(
+                    connection=connection,
+                    app_id=app_id,
+                    space_id=space_id,
+                    owner_user_id=space["owner_user_id"],
+                    access_mode=str(space["access_mode"]),
+                    services=projection_services or {},
+                )
+                for item in writes:
+                    projector(projection_context, item)
 
             rows = connection.execute(
                 """

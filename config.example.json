@@ -1,0 +1,14 @@
+{
+  "vapid_private": "",
+  "vapid_public": "",
+  "vapid_subject": "mailto:admin@example.com",
+  "webpush_fcm_proxy": "https://proxy.realtvop.top/any/fcm.googleapis.com",
+  "wecom_corp_id": "",
+  "wecom_corp_secret": "",
+  "wecom_agent_id": 0,
+  "wechat_token": "",
+  "wechat_openId_to_user_id": {},
+  "ilink_bots": {},
+  "default_timezone": "UTC",
+  "user_timezones": {}
+}

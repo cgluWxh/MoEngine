@@ -96,6 +96,37 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(logout.status_code, 204)
         self.assertEqual(self.client.get("/api/v1/auth/me", headers=headers).status_code, 401)
 
+    def test_root_redirects_to_console(self) -> None:
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/console/")
+        self.assertIn("MoEngine", self.client.get("/console/").get_data(as_text=True))
+
+    def test_quick_notification_endpoint_supports_default_app_and_rotation(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        endpoint_response = self.client.get(
+            "/api/v1/notification-quick-endpoint", headers=headers
+        )
+        self.assertEqual(endpoint_response.status_code, 200)
+        path = endpoint_response.get_json()["endpoint"]["path"]
+
+        sent = self.client.post(path, json={"title": "Quick", "msg": "Hello"})
+        self.assertEqual(sent.status_code, 200)
+        self.assertEqual(sent.get_json()["notification"]["app_id"], "default")
+
+        custom = self.client.get(
+            path,
+            query_string={"title": "Custom", "body": "Body", "app_id": "shortcut"},
+        )
+        self.assertEqual(custom.get_json()["notification"]["app_id"], "shortcut")
+
+        rotated = self.client.post(
+            "/api/v1/notification-quick-endpoint", headers=headers
+        )
+        self.assertNotEqual(rotated.get_json()["endpoint"]["path"], path)
+        self.assertEqual(self.client.post(path, json={"msg": "old"}).status_code, 404)
+
     def test_direct_login_returns_complete_bootstrap(self) -> None:
         response = self.client.post(
             "/api/v1/auth/login",
@@ -113,7 +144,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["bootstrap"]["user"], {"id": 1, "username": "alice"})
         self.assertEqual(payload["bootstrap"]["engine"]["api_base_url"], "http://localhost")
         self.assertEqual(payload["bootstrap"]["app"]["id"], "notekit")
-        self.assertTrue(payload["bootstrap"]["app"]["client_config"]["vapid_public_key"])
+        self.assertEqual(
+            payload["bootstrap"]["app"]["client_config"]["notification_base_url"],
+            "https://n.831.moe/v2/",
+        )
+        self.assertNotIn("vapid_public_key", payload["bootstrap"]["app"]["client_config"])
 
     def test_sso_login_callback_exchange_and_session_reuse(self) -> None:
         callback_url = "http://localhost:3000/v2/bootstrap.html"
@@ -162,7 +197,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(exchange.status_code, 200)
         payload = exchange.get_json()
         self.assertEqual(payload["bootstrap"]["user"]["username"], "alice")
-        self.assertTrue(payload["bootstrap"]["app"]["client_config"]["vapid_public_key"])
+        self.assertNotIn("vapid_public_key", payload["bootstrap"]["app"]["client_config"])
 
         reused = self.client.post(
             "/api/v1/auth/exchange",

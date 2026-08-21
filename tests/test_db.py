@@ -44,6 +44,36 @@ class DatabaseUpgradeTests(unittest.TestCase):
             self.assertIn("deleted_at", columns)
             self.assertIn("idx_files_deleted", indexes)
 
+    def test_existing_jobs_table_gets_source_columns_before_source_index(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "engine.db"
+            connection = sqlite3.connect(path)
+            connection.execute(
+                """
+                CREATE TABLE jobs (
+                    id TEXT PRIMARY KEY, app_id TEXT NOT NULL,
+                    handler_name TEXT NOT NULL, owner_user_id INTEGER,
+                    schedule_type TEXT NOT NULL, schedule_json TEXT NOT NULL,
+                    payload_json TEXT NOT NULL, next_run_at INTEGER,
+                    enabled INTEGER NOT NULL DEFAULT 1, running_since INTEGER,
+                    last_run_at INTEGER, last_result_json TEXT,
+                    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+                )
+                """
+            )
+            connection.commit()
+            connection.close()
+
+            Database(path).initialize()
+
+            connection = sqlite3.connect(path)
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
+            indexes = {row[1] for row in connection.execute("PRAGMA index_list(jobs)")}
+            connection.close()
+            self.assertIn("source_key", columns)
+            self.assertIn("source_slot", columns)
+            self.assertIn("idx_jobs_source", indexes)
+
 
 if __name__ == "__main__":
     unittest.main()

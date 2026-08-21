@@ -2,6 +2,8 @@ import { ActionsApi } from './actions'
 import { AuthApi } from './auth'
 import { HttpClient } from './http'
 import { FilesApi } from './files'
+import { JobsApi } from './jobs'
+import { NotificationsApi } from './notifications'
 import { RecordsApi } from './records'
 import { SyncManager } from './sync'
 import type { SyncAdapter, SyncManagerOptions } from './sync'
@@ -29,6 +31,8 @@ export class MoEngineClient {
   readonly records: RecordsApi
   readonly actions: ActionsApi
   readonly files: FilesApi
+  readonly notifications: NotificationsApi
+  readonly jobs: JobsApi
   private readonly http: HttpClient
 
   constructor(options: MoEngineClientOptions) {
@@ -40,6 +44,8 @@ export class MoEngineClient {
     this.records = new RecordsApi(this.http, this.appId)
     this.actions = new ActionsApi(this.http, this.appId)
     this.files = new FilesApi(this.http, this.appId)
+    this.notifications = new NotificationsApi(this.http, this.appId)
+    this.jobs = new JobsApi(this.http, this.appId)
   }
 
   setAccessToken(accessToken: AccessTokenSource): void {

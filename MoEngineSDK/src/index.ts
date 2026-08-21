@@ -14,6 +14,10 @@ export { HttpClient } from './http'
 export type { BinaryRequestOptions, HttpClientOptions, JsonRequestOptions, UploadProgress, XhrUploadOptions } from './http'
 export { FilesApi } from './files'
 export type { FileDownloadOptions, FileListOptions, FileListResult, FileUploadOptions, MoEngineFile } from './files'
+export { JobsApi } from './jobs'
+export type { CreateJobRequest, JobSchedule, MoEngineJob } from './jobs'
+export { NotificationsApi } from './notifications'
+export type { DeliveryStatus, InboundRoute, MoEngineNotification, NotificationDelivery, NotificationEndpoint, QuickNotificationEndpoint, RegisterEndpointRequest, SendNotificationRequest } from './notifications'
 export { RecordsApi, recordIdentity, TOMBSTONE_STATUS } from './records'
 export type {
   PullAllRequest,
