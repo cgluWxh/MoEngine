@@ -8,7 +8,7 @@ from server.console import app as console_app
 
 
 def _discover_apps() -> list[Application]:
-    apps_dir = Path(__file__).resolve().parent / "apps"
+    apps_dir = Path(__file__).resolve().parent.parent / "apps"
     if not apps_dir.is_dir():
         return []
     discovered: list[Application] = []
@@ -17,7 +17,7 @@ def _discover_apps() -> list[Application]:
             continue
         if not (entry / "app.py").is_file():
             continue
-        module = import_module(f"server.apps.{entry.name}")
+        module = import_module(f"apps.{entry.name}")
         app = getattr(module, "app", None)
         if isinstance(app, Application):
             discovered.append(app)
