@@ -5,3 +5,5 @@ __pycache__/
 .venv/
 node_modules/
 *.tgz
+data_test
+data_legacy_backup_*

@@ -144,14 +144,28 @@ class ShareStore:
             if not self.grants.allows(connection, app_id=app_id, access_key=share_id,
                                       resource_type="file", resource_id=file_id):
                 raise ShareNotFound(f"File is not available from share: {file_id}")
-            row = connection.execute("SELECT * FROM files WHERE id=? AND created_by_app_id=? AND status!=-2", (file_id, app_id)).fetchone()
+            row = connection.execute(
+                """SELECT f.*, o.storage_key AS object_storage_key,
+                          o.content_hash AS object_content_hash,
+                          o.size_bytes AS object_size_bytes
+                   FROM files f JOIN file_objects o ON o.id=f.object_id
+                   WHERE f.id=? AND f.created_by_app_id=? AND f.status!=-2""",
+                (file_id, app_id),
+            ).fetchone()
             if row is None: raise ShareNotFound(f"File is not available from share: {file_id}")
             return self._shared_file(row)
 
     def file_by_legacy_path(self, *, app_id: str, share_id: str, legacy_path: str) -> SharedFile:
         normalized = self._normalize_path(legacy_path)
         with self.database.reading() as connection:
-            rows = connection.execute("SELECT * FROM files WHERE created_by_app_id=? AND legacy_path=? AND status!=-2", (app_id, normalized)).fetchall()
+            rows = connection.execute(
+                """SELECT f.*, o.storage_key AS object_storage_key,
+                          o.content_hash AS object_content_hash,
+                          o.size_bytes AS object_size_bytes
+                   FROM files f JOIN file_objects o ON o.id=f.object_id
+                   WHERE f.created_by_app_id=? AND f.legacy_path=? AND f.status!=-2""",
+                (app_id, normalized),
+            ).fetchall()
             for row in rows:
                 if self.grants.allows(connection, app_id=app_id, access_key=share_id,
                                       resource_type="file", resource_id=str(row["id"])):
@@ -174,21 +188,12 @@ class ShareStore:
         return found
 
     def _shared_file(self, row: Any) -> SharedFile:
-        storage_key = row["storage_key"]
-        if row["object_id"] is not None:
-            with self.database.reading() as connection:
-                object_row = connection.execute(
-                    "SELECT storage_key FROM file_objects WHERE id=?", (row["object_id"],)
-                ).fetchone()
-            if object_row is None:
-                raise ShareNotFound(f"Shared file content is missing: {row['id']}")
-            storage_key = object_row["storage_key"]
-        path = (self.data_dir / storage_key).resolve()
+        path = (self.data_dir / row["object_storage_key"]).resolve()
         if self.data_dir not in path.parents or not path.is_file():
             raise ShareNotFound(f"Shared file content is missing: {row['id']}")
         return SharedFile(path, {"id": row["id"], "original_name": row["original_name"],
-                                 "mime_type": row["mime_type"], "size_bytes": row["size_bytes"],
-                                 "content_hash": row["content_hash"]})
+                                 "mime_type": row["mime_type"], "size_bytes": row["object_size_bytes"],
+                                 "content_hash": row["object_content_hash"]})
 
     @classmethod
     def _collect_file_references(cls, value: Any, file_ids: set[str], paths: set[str]) -> None:

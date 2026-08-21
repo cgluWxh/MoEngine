@@ -8,7 +8,7 @@ from pathlib import Path
 from werkzeug.datastructures import FileStorage
 
 from server.files import FileStore
-from server.records import RecordStore
+from server.records import AccessDenied, RecordStore
 from tests.helpers import TemporaryDatabase
 
 
@@ -45,6 +45,33 @@ class FileStoreTests(unittest.TestCase):
             object_row = connection.execute("SELECT storage_key FROM file_objects").fetchone()
         self.assertEqual(object_count, 1)
         self.assertEqual((self.data_dir / object_row["storage_key"]).read_bytes(), b"same bytes")
+
+    def test_duplicate_content_is_shared_across_users_without_sharing_file_access(self) -> None:
+        self.temporary.add_user(user_id=2, username="bob")
+        first = self.upload(b"global bytes", "alice.txt")
+        second = self.files.upload(
+            app_id="notekit",
+            principal_user_id=2,
+            space_id=None,
+            upload=FileStorage(stream=BytesIO(b"global bytes"), filename="bob.txt"),
+        )
+
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(first["owner_user_id"], 1)
+        self.assertEqual(second["owner_user_id"], 2)
+        with self.temporary.database.reading() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM file_objects").fetchone()[0], 1)
+            object_ids = {
+                row["object_id"] for row in connection.execute("SELECT object_id FROM files")
+            }
+        self.assertEqual(len(object_ids), 1)
+        with self.assertRaises(AccessDenied):
+            self.files.get(
+                app_id="notekit",
+                principal_user_id=1,
+                file_id=second["id"],
+                wants_write=False,
+            )
 
     def test_cleanup_waits_30_days_and_keeps_shared_object_until_last_reference(self) -> None:
         first = self.upload(b"same bytes", "first.txt")

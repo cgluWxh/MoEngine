@@ -65,10 +65,7 @@ class FileStore:
         original_name = Path(upload.filename or "file").name or "file"
         extension = Path(original_name).suffix.lower().removeprefix(".")
         file_id = f"mf_{secrets.token_urlsafe(18)}"
-        reference_key = PurePosixPath(
-            "references", str(owner_user_id), file_id[3:5], file_id
-        ).as_posix()
-        temporary_root = self.object_root / str(owner_user_id) / ".incoming"
+        temporary_root = self.object_root / ".incoming"
         temporary_root.mkdir(parents=True, exist_ok=True)
         temporary = temporary_root / f".{file_id}.{secrets.token_hex(6)}.tmp"
         created_object_path: Path | None = None
@@ -76,14 +73,11 @@ class FileStore:
             size, digest = self._write_upload(upload.stream, temporary)
             inspected = inspect_file(
                 temporary,
-                data_root=self.data_dir,
-                owner_user_id=int(owner_user_id),
-                legacy_info={
-                    "name": original_name,
-                    "type": upload.mimetype
-                    or mimetypes.guess_type(original_name)[0]
-                    or "application/octet-stream",
-                },
+                original_name=original_name,
+                mime_type=upload.mimetype
+                or mimetypes.guess_type(original_name)[0]
+                or "application/octet-stream",
+                content_hash=digest,
             )
             now = int(time.time())
             metadata_json = json.dumps(
@@ -96,15 +90,15 @@ class FileStore:
                 object_row = connection.execute(
                     """
                     SELECT id, storage_key FROM file_objects
-                    WHERE owner_user_id = ? AND storage_backend = 'local'
+                    WHERE storage_backend = 'local'
                       AND hash_algorithm = 'sha256' AND content_hash = ?
                     """,
-                    (owner_user_id, digest),
+                    (digest,),
                 ).fetchone()
                 if object_row is None:
-                    object_id = f"fo_{secrets.token_urlsafe(18)}"
+                    object_id = f"fo_sha256_{digest}"
                     object_key = PurePosixPath(
-                        "objects", str(owner_user_id), digest[:2], digest
+                        "objects", digest[:2], digest
                     ).as_posix()
                     object_path = self.data_dir / object_key
                     object_path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,11 +107,11 @@ class FileStore:
                     connection.execute(
                         """
                         INSERT INTO file_objects(
-                            id, owner_user_id, storage_backend, storage_key,
+                            id, storage_backend, storage_key,
                             hash_algorithm, content_hash, size_bytes, created_at
-                        ) VALUES (?, ?, 'local', ?, 'sha256', ?, ?, ?)
+                        ) VALUES (?, 'local', ?, 'sha256', ?, ?, ?)
                         """,
-                        (object_id, owner_user_id, object_key, digest, size, now),
+                        (object_id, object_key, digest, size, now),
                     )
                 else:
                     object_id = str(object_row["id"])
@@ -129,20 +123,19 @@ class FileStore:
                     """
                     INSERT INTO files(
                         id, created_by_app_id, owner_user_id, uploaded_by_user_id,
-                        space_id, storage_backend, storage_key, legacy_path,
-                        original_name, extension, mime_type, size_bytes,
-                        hash_algorithm, content_hash, width, height,
+                        space_id, object_id, legacy_path,
+                        original_name, extension, mime_type, width, height,
                         created_at, modified_at, source_created_at, source_modified_at,
-                        imported_at, metadata_json, status, deleted_at, object_id
-                    ) VALUES (?, ?, ?, ?, ?, 'local', ?, NULL, ?, ?, ?, ?,
-                              'sha256', ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, NULL, ?)
+                        imported_at, metadata_json, status, deleted_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                              NULL, ?, 0, NULL)
                     """,
                     (
                         file_id, app_id, owner_user_id, principal_user_id, space_id,
-                        reference_key, original_name, extension, inspected.mime_type,
-                        size, digest, inspected.width, inspected.height, now,
+                        object_id, original_name, extension, inspected.mime_type,
+                        inspected.width, inspected.height, now,
                         inspected.modified_at, inspected.source_created_at,
-                        inspected.source_modified_at, metadata_json, object_id,
+                        inspected.source_modified_at, metadata_json,
                     ),
                 )
             return self.get(
@@ -178,19 +171,22 @@ class FileStore:
             self.records._authorize(
                 space=space, principal_user_id=principal_user_id, wants_write=False
             )
-            clauses = ["created_by_app_id = ?", "space_id = ?", "status != -2"]
+            clauses = ["f.created_by_app_id = ?", "f.space_id = ?", "f.status != -2"]
             values: list[Any] = [app_id, space_id]
             if cursor:
-                clauses.append("id < ?")
+                clauses.append("f.id < ?")
                 values.append(cursor)
             if mime_prefix:
-                clauses.append("mime_type LIKE ?")
+                clauses.append("f.mime_type LIKE ?")
                 values.append(f"{mime_prefix}%")
             values.append(limit + 1)
             rows = connection.execute(
                 f"""
-                SELECT * FROM files WHERE {' AND '.join(clauses)}
-                ORDER BY id DESC LIMIT ?
+                SELECT f.*, o.storage_backend, o.storage_key, o.hash_algorithm,
+                       o.content_hash, o.size_bytes
+                FROM files f JOIN file_objects o ON o.id=f.object_id
+                WHERE {' AND '.join(clauses)}
+                ORDER BY f.id DESC LIMIT ?
                 """,
                 values,
             ).fetchall()
@@ -212,7 +208,10 @@ class FileStore:
     ) -> dict[str, Any]:
         with self.database.reading() as connection:
             row = connection.execute(
-                "SELECT * FROM files WHERE id = ? AND created_by_app_id = ?",
+                """SELECT f.*, o.storage_backend, o.storage_key, o.hash_algorithm,
+                          o.content_hash, o.size_bytes
+                   FROM files f JOIN file_objects o ON o.id=f.object_id
+                   WHERE f.id = ? AND f.created_by_app_id = ?""",
                 (file_id, app_id),
             ).fetchone()
             if row is None or row["status"] == -2:
@@ -234,8 +233,10 @@ class FileStore:
         with self.database.reading() as connection:
             row = connection.execute(
                 """
-                SELECT * FROM files
-                WHERE created_by_app_id = ? AND legacy_path = ? AND status != -2
+                SELECT f.*, o.storage_backend, o.storage_key, o.hash_algorithm,
+                       o.content_hash, o.size_bytes
+                FROM files f JOIN file_objects o ON o.id=f.object_id
+                WHERE f.created_by_app_id = ? AND f.legacy_path = ? AND f.status != -2
                 """,
                 (app_id, normalized),
             ).fetchone()
@@ -256,16 +257,7 @@ class FileStore:
             file_id=file_id,
             wants_write=False,
         )
-        with self.database.reading() as connection:
-            file_row = connection.execute(
-                "SELECT object_id FROM files WHERE id=?", (file_id,)
-            ).fetchone()
-            object_row = connection.execute(
-                "SELECT storage_key FROM file_objects WHERE id = ?",
-                (file_row["object_id"],),
-            ).fetchone() if file_row is not None and file_row["object_id"] else None
-        storage_key = object_row["storage_key"] if object_row is not None else item["storage_key"]
-        path = (self.data_dir / storage_key).resolve()
+        path = (self.data_dir / item["storage_key"]).resolve()
         if self.data_dir not in path.parents or not path.is_file():
             raise FileNotFound(f"File content is missing: {file_id}")
         return path, item
@@ -294,18 +286,13 @@ class FileStore:
         with self.database.reading() as connection:
             rows = connection.execute(
                 """
-                SELECT id, object_id, storage_key FROM files
+                SELECT id, object_id FROM files
                 WHERE status = -2 AND deleted_at < ? ORDER BY deleted_at, id
                 """,
                 (cutoff,),
             ).fetchall()
         for row in rows:
             try:
-                if row["object_id"] is None:
-                    path = (self.data_dir / row["storage_key"]).resolve()
-                    if self.data_dir not in path.parents:
-                        raise FileError(f"File path escapes data directory: {row['id']}")
-                    path.unlink(missing_ok=True)
                 with self.database.transaction(immediate=True) as connection:
                     current = connection.execute(
                         "SELECT object_id FROM files WHERE id=? AND status=-2 AND deleted_at < ?",
@@ -314,23 +301,22 @@ class FileStore:
                     if current is None:
                         continue
                     object_id = current["object_id"]
-                    if object_id is not None:
-                        references = connection.execute(
-                            "SELECT count(*) AS count FROM files WHERE object_id=? AND id!=?",
-                            (object_id, row["id"]),
-                        ).fetchone()["count"]
-                        if references == 0:
-                            object_row = connection.execute(
-                                "SELECT storage_key FROM file_objects WHERE id=?",
-                                (object_id,),
-                            ).fetchone()
-                            if object_row is not None:
-                                object_path = (self.data_dir / object_row["storage_key"]).resolve()
-                                if self.data_dir not in object_path.parents:
-                                    raise FileError(f"File object path escapes data directory: {object_id}")
-                                object_path.unlink(missing_ok=True)
+                    references = connection.execute(
+                        "SELECT count(*) AS count FROM files WHERE object_id=? AND id!=?",
+                        (object_id, row["id"]),
+                    ).fetchone()["count"]
+                    if references == 0:
+                        object_row = connection.execute(
+                            "SELECT storage_key FROM file_objects WHERE id=?",
+                            (object_id,),
+                        ).fetchone()
+                        if object_row is not None:
+                            object_path = (self.data_dir / object_row["storage_key"]).resolve()
+                            if self.data_dir not in object_path.parents:
+                                raise FileError(f"File object path escapes data directory: {object_id}")
+                            object_path.unlink(missing_ok=True)
                     connection.execute("DELETE FROM files WHERE id=?", (row["id"],))
-                    if object_id is not None and references == 0:
+                    if references == 0:
                         connection.execute("DELETE FROM file_objects WHERE id=?", (object_id,))
                     purged += 1
             except (OSError, FileError):

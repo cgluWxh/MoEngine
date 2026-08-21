@@ -6,7 +6,6 @@ import json
 import logging
 import mimetypes
 import os
-import re
 import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -14,16 +13,8 @@ from typing import Any
 from xml.etree import ElementTree
 
 
-MD5_NAME = re.compile(r"^(?P<hash>[0-9a-fA-F]{32})(?:\.[^.]+)?$")
-
-
 @dataclass(frozen=True, slots=True)
 class FileMetadata:
-    created_by_app_id: str
-    owner_user_id: int
-    space_id: str
-    storage_key: str
-    legacy_path: str
     original_name: str
     extension: str
     mime_type: str
@@ -45,23 +36,14 @@ class FileMetadata:
 def inspect_file(
     path: Path,
     *,
-    data_root: Path,
-    owner_user_id: int,
-    legacy_info: dict[str, Any] | None = None,
+    original_name: str | None = None,
+    mime_type: str | None = None,
+    content_hash: str | None = None,
 ) -> FileMetadata:
-    legacy_info = legacy_info or {}
     stat = path.stat()
-    extension = path.suffix.lower().removeprefix(".")
-    mime_type = (
-        legacy_info.get("type")
-        if isinstance(legacy_info.get("type"), str)
-        else None
-    ) or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    original_name = (
-        legacy_info.get("name")
-        if isinstance(legacy_info.get("name"), str) and legacy_info["name"]
-        else path.name
-    )
+    original_name = original_name or path.name
+    extension = Path(original_name).suffix.lower().removeprefix(".")
+    mime_type = mime_type or mimetypes.guess_type(original_name)[0] or "application/octet-stream"
 
     warnings: list[str] = []
     embedded: dict[str, Any] = {}
@@ -78,27 +60,14 @@ def inspect_file(
     elif extension in {"docx", "xlsx", "pptx"}:
         embedded.update(_read_ooxml_metadata(path, warnings))
 
-    match = MD5_NAME.match(path.name)
-    if match:
-        hash_algorithm = "md5"
-        content_hash = match.group("hash").lower()
-        hash_source = "filename"
-    else:
-        hash_algorithm = "sha256"
-        content_hash = _hash_file(path, "sha256")
-        hash_source = "content"
+    content_hash = content_hash or _hash_file(path, "sha256")
 
     filesystem_created_at = _filesystem_birth_time(stat)
     source_created_at = _parse_timestamp(embedded.get("source_created_at"))
     source_modified_at = _parse_timestamp(embedded.get("source_modified_at"))
 
-    try:
-        storage_key = path.relative_to(data_root).as_posix()
-    except ValueError as exc:
-        raise ValueError(f"File is outside the configured data root: {path}") from exc
-
     metadata = {
-        "hash_source": hash_source,
+        "hash_source": "content",
         "time_source": embedded.get("time_source"),
         "filesystem_created_at": filesystem_created_at,
         "embedded": {
@@ -110,16 +79,11 @@ def inspect_file(
     }
 
     return FileMetadata(
-        created_by_app_id="notekit",
-        owner_user_id=owner_user_id,
-        space_id=f"user:{owner_user_id}",
-        storage_key=storage_key,
-        legacy_path=f"data/{storage_key}",
         original_name=original_name,
         extension=extension,
         mime_type=mime_type,
         size_bytes=stat.st_size,
-        hash_algorithm=hash_algorithm,
+        hash_algorithm="sha256",
         content_hash=content_hash,
         width=width,
         height=height,
