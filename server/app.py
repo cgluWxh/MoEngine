@@ -197,7 +197,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                     "start_url": "/console/",
                     "short_name": "MoEngine",
                     "theme_color": "#fff8fa",
-                    "description": "MoEngine 通知中心与控制台。",
+                    "description": "MoEngine 通知中心与控制台",
                     "orientation": "any",
                     "background_color": "#fff8fa",
                     "fcm_sender_id": "310307198082",
@@ -229,6 +229,13 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     def console_sdk():
         return send_file(
             Path(__file__).resolve().parents[1] / "MoEngineSDK" / "dist" / "index.js",
+            mimetype="text/javascript",
+        )
+
+    @app.get("/console/moengine-sdk.global.js")
+    def console_sdk_global():
+        return send_file(
+            Path(__file__).resolve().parents[1] / "MoEngineSDK" / "dist" / "moengine.min.js",
             mimetype="text/javascript",
         )
 
