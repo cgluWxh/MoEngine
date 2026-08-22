@@ -7,6 +7,36 @@ from pathlib import Path
 from server.auth import import_user, legacy_password_hash
 from server.db import Database
 
+PLATFORM_BASE_URL = "http://app.localhost:4532"
+
+
+class HostBoundClient:
+    """Wraps a Flask test client so every request uses a fixed platform Host.
+
+    The host dispatcher rejects unregistered hostnames with 421, and Werkzeug's
+    test client otherwise defaults to ``localhost``, so tests must pin the
+    canonical platform origin as the base URL for every request.
+    """
+
+    _METHODS = (
+        "open", "get", "post", "put", "patch", "delete", "head", "options", "trace",
+    )
+
+    def __init__(self, client, base_url: str = PLATFORM_BASE_URL) -> None:
+        self._client = client
+        self._base_url = base_url
+
+    def __getattr__(self, name: str):
+        attr = getattr(self._client, name)
+        if name in self._METHODS:
+
+            def _request(*args, **kwargs):
+                kwargs.setdefault("base_url", self._base_url)
+                return attr(*args, **kwargs)
+
+            return _request
+        return attr
+
 
 class TemporaryDatabase:
     def __init__(self) -> None:

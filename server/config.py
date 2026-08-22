@@ -4,11 +4,39 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 from typing import Any, Mapping
+from urllib.parse import urlsplit
+
+from server.hosts import normalize_hostname
+
+DEFAULT_PUBLIC_ORIGIN = "http://app.localhost:4532"
+
+
+def _parse_public_origin(value: str) -> str:
+    origin = value.strip()
+    if not origin:
+        raise ValueError("public_origin must not be empty")
+    parsed = urlsplit(origin)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("public_origin must include an http or https scheme")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("public_origin must not contain user info")
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise ValueError("public_origin must not contain a path, query or fragment")
+    if not parsed.hostname:
+        raise ValueError("public_origin must include a hostname")
+    if parsed.scheme == "http":
+        hostname = normalize_hostname(parsed.hostname)
+        if hostname != "localhost" and not hostname.endswith(".localhost"):
+            raise ValueError(
+                "public_origin with an http scheme is only allowed for localhost/.localhost hosts"
+            )
+    return origin.rstrip("/")
 
 
 @dataclass(frozen=True, slots=True)
 class EngineConfig:
     data_dir: Path
+    public_origin: str = DEFAULT_PUBLIC_ORIGIN
     database_name: str = "engine.db"
     token_ttl_days: int = 365
     authorization_code_ttl_seconds: int = 120
@@ -22,9 +50,24 @@ class EngineConfig:
     scheduler_poll_seconds: float = 1.0
     delivery_worker_count: int = 2
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "public_origin", _parse_public_origin(self.public_origin))
+
     @property
     def database_path(self) -> Path:
         return self.data_dir / self.database_name
+
+    @property
+    def platform_hostname(self) -> str:
+        return normalize_hostname(urlsplit(self.public_origin).hostname or "")
+
+    @property
+    def api_base_url(self) -> str:
+        return self.public_origin
+
+    @property
+    def sso_login_url(self) -> str:
+        return f"{self.public_origin}/auth/sso"
 
     @classmethod
     def for_data_dir(cls, data_dir: str | Path) -> "EngineConfig":
@@ -36,8 +79,11 @@ class EngineConfig:
             if not isinstance(loaded, dict):
                 raise ValueError("MoEngine config.json must contain a JSON object")
             values = loaded
+        channel_config = dict(values)
+        public_origin = channel_config.pop("public_origin", None)
         return cls(
             data_dir=resolved,
             config_path=config_path,
-            channel_config=values,
+            public_origin=str(public_origin) if public_origin else DEFAULT_PUBLIC_ORIGIN,
+            channel_config=channel_config,
         )

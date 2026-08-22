@@ -13,8 +13,9 @@ from xml.etree import ElementTree
 from xml.sax.saxutils import escape as xml_escape
 
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session
+from werkzeug.exceptions import HTTPException
 
-from server.app_base import ActionContext, Application
+from server.app_base import ActionContext, Application, HttpContext
 from server.app_registry import build_registry
 from server.auth import (
     AuthService,
@@ -28,6 +29,7 @@ from server.config import EngineConfig
 from server.db import Database
 from server.files import FileError, FileNotFound, FileStore
 from server.grants import AccessGrantStore
+from server.hosts import hostname_of
 from server.jobs import JobError, JobNotFound, JobStore
 from server.ilink import DEFAULT_ILINK_BASE_URL, ILinkRuntime, fetch_ilink_qr, poll_ilink_qr
 from server.notifications import (
@@ -47,7 +49,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     engine_config = config or EngineConfig.for_data_dir(Path.cwd() / "data")
     database = Database(engine_config.database_path)
     database.initialize()
-    registry = build_registry()
+    registry = build_registry(engine_config.platform_hostname)
     auth = AuthService(database, token_ttl_days=engine_config.token_ttl_days)
     records = RecordStore(database, max_batch_size=engine_config.sync_max_batch_size)
     files = FileStore(database, engine_config.data_dir, records)
@@ -109,6 +111,44 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         for application in registry.all()
         for origin in application.config.origins
     }
+    platform_hostname = engine_config.platform_hostname
+
+    @app.before_request
+    def dispatch_host():
+        hostname = hostname_of(request.host)
+        if hostname == platform_hostname:
+            return None
+        application = registry.app_for_host(hostname)
+        if application is None:
+            app.logger.warning("Misdirected request host=%s path=%s", hostname, request.path)
+            return jsonify(error="misdirected_request"), 421
+        handler = application.http_handler
+        if handler is None:
+            app.logger.warning(
+                "Claimed host without handler host=%s app=%s path=%s",
+                hostname, application.id, request.path,
+            )
+            return jsonify(error="not_found"), 404
+        header = request.headers.get("Authorization", "")
+        principal = _principal(auth) if header.startswith("Bearer ") else None
+        context = HttpContext(
+            app_id=application.id,
+            host=hostname,
+            request=request,
+            principal=principal,
+            services=runtime_services,
+        )
+        try:
+            return handler(context)
+        except HTTPException as exc:
+            return exc
+        except Exception:
+            request_id = secrets.token_urlsafe(8)
+            app.logger.exception(
+                "HTTP handler failed app_id=%s host=%s path=%s request_id=%s",
+                application.id, hostname, request.path, request_id,
+            )
+            return jsonify(error="internal_error", request_id=request_id), 500
 
     @app.after_request
     def apply_cors(response):
@@ -199,7 +239,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             )
         except InvalidCredentials as exc:
             return jsonify(error="invalid_credentials", message=str(exc)), 401
-        return jsonify(_grant_payload(user, grant, application))
+        return jsonify(_grant_payload(user, grant, application, engine_config))
 
     @app.route("/auth/sso", methods=["GET", "POST"])
     def sso_login():
@@ -210,7 +250,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             application = registry.get(app_id)
         except KeyError:
             return render_template("sso_error.html", message="未知应用。"), 404
-        if not _callback_allowed(application, callback_url):
+        if not _callback_allowed(application, callback_url, engine_config):
             return render_template("sso_error.html", message="回调地址未注册。"), 400
         if not state or len(state) > 1024:
             return render_template("sso_error.html", message="无效的登录 state。"), 400
@@ -280,7 +320,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             application = registry.get(app_id)
         except KeyError as exc:
             return jsonify(error="unknown_app", message=str(exc)), 404
-        if not _callback_allowed(application, callback_url):
+        if not _callback_allowed(application, callback_url, engine_config):
             return jsonify(error="invalid_callback"), 400
         try:
             user, grant = auth.exchange_authorization_code(
@@ -291,7 +331,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             )
         except InvalidAuthorizationCode as exc:
             return jsonify(error="invalid_code", message=str(exc)), 400
-        return jsonify(_grant_payload(user, grant, application))
+        return jsonify(_grant_payload(user, grant, application, engine_config))
 
     @app.get("/api/v1/auth/me")
     def me():
@@ -491,7 +531,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                     safe = True
                 elif parsed.scheme in ("http", "https") and parsed.netloc:
                     origin = f"{parsed.scheme}://{parsed.netloc}"
-                    safe = origin in allowed_origins or origin == request.host_url.rstrip("/")
+                    safe = origin in allowed_origins or origin == engine_config.public_origin
             if safe:
                 return redirect(next_url, code=302)
         return redirect("/console/", code=302)
@@ -1077,6 +1117,10 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         except (KeyError, ShareNotFound) as exc:
             return jsonify(error="file_not_found", message=str(exc)), 404
 
+    @app.get("/<path:path>")
+    def platform_catch_all(path: str):
+        return jsonify(error="not_found"), 404
+
     return app
 
 
@@ -1129,6 +1173,7 @@ def _grant_payload(
     user: UserIdentity,
     grant: TokenGrant,
     application: Application,
+    config: EngineConfig,
 ) -> dict[str, Any]:
     return {
         "access_token": grant.access_token,
@@ -1138,8 +1183,8 @@ def _grant_payload(
             "version": 1,
             "generated_at": int(time.time()),
             "engine": {
-                "api_base_url": request.host_url.rstrip("/"),
-                "sso_login_url": f"{request.host_url.rstrip('/')}/auth/sso",
+                "api_base_url": config.api_base_url,
+                "sso_login_url": config.sso_login_url,
             },
             "user": {"id": user.user_id, "username": user.username},
             "app": {
@@ -1198,14 +1243,14 @@ def _optional_string(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _callback_allowed(application: Application, callback_url: str) -> bool:
+def _callback_allowed(application: Application, callback_url: str, config: EngineConfig) -> bool:
     if callback_url in application.config.callback_urls:
         return True
     if application.id != "moengine-console":
         return False
     parsed = urlsplit(callback_url)
     return (
-        f"{parsed.scheme}://{parsed.netloc}" == request.host_url.rstrip("/")
+        f"{parsed.scheme}://{parsed.netloc}" == config.public_origin
         and parsed.path == "/console/"
         and not parsed.fragment
     )

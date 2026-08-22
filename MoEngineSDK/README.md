@@ -24,7 +24,7 @@ npm run check
 import { createMoEngineClient } from '@moengine/sdk'
 
 const engine = createMoEngineClient({
-  baseUrl: 'http://localhost:4532',
+  baseUrl: 'http://app.localhost:4532',
   appId: 'notekit',
   accessToken: () => localStorage.getItem('moengine.access-token'),
 })

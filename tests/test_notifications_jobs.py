@@ -33,7 +33,7 @@ class NotificationAndJobTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = TemporaryDatabase()
         self.temporary.add_user()
-        self.registry = build_registry()
+        self.registry = build_registry("app.localhost")
         self.channels = ChannelRegistry({})
         self.fake = FakeChannel()
         self.channels.register(self.fake)

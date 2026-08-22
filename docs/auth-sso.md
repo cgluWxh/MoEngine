@@ -2,6 +2,8 @@
 
 Engine 同时支持应用内直接登录和统一登录页。两种方式签发相同的长期 opaque access token，并返回相同结构的 bootstrap；不使用 refresh token，也暂不提供注册页面。
 
+bootstrap 中的 `api_base_url` 与 `sso_login_url` 永远来自 `EngineConfig.public_origin`（本地 `http://app.localhost:4532`，生产 `https://app.831.moe`），绝不使用请求自身的 Host。Host header 只用于在已注册的应用 hostname 中查表，未注册的 Host 返回 `421 Misdirected Request`，不会落入平台 API。
+
 ## 应用配置
 
 SSO callback 和 CORS origin 都在应用 Python 文件中注册：
@@ -40,7 +42,7 @@ Content-Type: application/json
 2. 跳转到：
 
    ```text
-   http://localhost:4532/auth/sso?app_id=notekit&callback_url=http%3A%2F%2Flocalhost%3A3000%2Fv2%2Fbootstrap.html&state=<state>
+   http://app.localhost:4532/auth/sso?app_id=notekit&callback_url=http%3A%2F%2Flocalhost%3A3000%2Fv2%2Fbootstrap.html&state=<state>
    ```
 
 3. Engine 展示统一登录页。已有有效 SSO session 时直接跳过表单。
@@ -72,8 +74,8 @@ Content-Type: application/json
     "version": 1,
     "generated_at": 1770000000,
     "engine": {
-      "api_base_url": "http://localhost:4532",
-      "sso_login_url": "http://localhost:4532/auth/sso"
+      "api_base_url": "http://app.localhost:4532",
+      "sso_login_url": "http://app.localhost:4532/auth/sso"
     },
     "user": {"id": 1, "username": "alice"},
     "app": {

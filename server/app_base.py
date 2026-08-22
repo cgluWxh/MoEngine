@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 from urllib.parse import urlsplit
 
+from server.hosts import parse_host_claim, resolve_host_claim
+
 
 AuthMode = Literal["user", "user_or_public", "public", "system"]
 ActionHandler = Callable[["ActionContext", dict[str, Any]], Any]
@@ -11,9 +13,11 @@ JobHandler = Callable[["JobContext", dict[str, Any]], Any]
 InboundHandler = Callable[["InboundContext", "InboundMessage"], Any]
 
 if TYPE_CHECKING:
+    from server.auth import Principal
     from server.records import RecordProjectionContext, RecordWrite
 
 RecordProjector = Callable[["RecordProjectionContext", "RecordWrite"], None]
+HttpHandler = Callable[["HttpContext"], Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +30,7 @@ class CollectionConfig:
 class AppConfig:
     id: str
     display_name: str
+    hosts: tuple[str, ...] = ()
     origins: tuple[str, ...] = ()
     callback_urls: tuple[str, ...] = ()
     client_config: Mapping[str, Any] = field(default_factory=dict)
@@ -36,6 +41,8 @@ class AppConfig:
             raise ValueError(f"Invalid app id: {self.id!r}")
         if not self.display_name.strip() or len(self.display_name.strip()) > 120:
             raise ValueError("App display name must be between 1 and 120 characters")
+        for raw_claim in self.hosts:
+            parse_host_claim(raw_claim)
         for callback_url in self.callback_urls:
             parsed = urlsplit(callback_url)
             if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.fragment:
@@ -86,6 +93,15 @@ class InboundContext:
 
 
 @dataclass(frozen=True, slots=True)
+class HttpContext:
+    app_id: str
+    host: str
+    request: Any
+    principal: "Principal | None"
+    services: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
 class RegisteredAction:
     name: str
     auth: AuthMode
@@ -107,6 +123,7 @@ class Application:
     inbound_handlers: dict[str, InboundHandler] = field(default_factory=dict)
     inbound_routes: list[InboundRouteDeclaration] = field(default_factory=list)
     record_projectors: dict[str, list[RecordProjector]] = field(default_factory=dict)
+    http_handler: HttpHandler | None = None
 
     @property
     def id(self) -> str:
@@ -151,6 +168,16 @@ class Application:
 
         return decorator
 
+    def http(self, handler: HttpHandler) -> HttpHandler:
+        """Register the single HTTP handler for this application's claimed hostnames."""
+        if self.http_handler is not None:
+            raise ValueError(f"HTTP handler already registered: {self.id}")
+        ready = getattr(handler, "ensure_ready", None)
+        if callable(ready):
+            ready(self.id)
+        self.http_handler = handler
+        return handler
+
     def project_records(self, collection: str):
         def decorator(handler: RecordProjector) -> RecordProjector:
             self.record_projectors.setdefault(collection, []).append(handler)
@@ -168,12 +195,38 @@ class Application:
 
 
 class AppRegistry:
-    def __init__(self) -> None:
+    def __init__(self, *, platform_hostname: str | None = None) -> None:
+        self._platform_hostname = platform_hostname
         self._apps: dict[str, Application] = {}
+        self._hosts: dict[str, str] = {}
 
     def register(self, application: Application) -> None:
         if application.id in self._apps:
             raise ValueError(f"Application already registered: {application.id}")
+        if self._platform_hostname is None:
+            if application.config.hosts:
+                raise ValueError(
+                    f"Cannot register host claims for {application.id}: "
+                    "platform hostname is not configured"
+                )
+        else:
+            seen: set[str] = set()
+            for raw_claim in application.config.hosts:
+                hostname = resolve_host_claim(raw_claim, self._platform_hostname)
+                if hostname in seen:
+                    continue
+                if hostname == self._platform_hostname:
+                    raise ValueError(
+                        f"{application.id} cannot claim the platform hostname {hostname!r}"
+                    )
+                existing = self._hosts.get(hostname)
+                if existing is not None:
+                    raise ValueError(
+                        f"Hostname {hostname!r} is already claimed by {existing!r} "
+                        f"and cannot also be claimed by {application.id!r}"
+                    )
+                seen.add(hostname)
+                self._hosts[hostname] = application.id
         self._apps[application.id] = application
 
     def get(self, app_id: str) -> Application:
@@ -181,6 +234,12 @@ class AppRegistry:
             return self._apps[app_id]
         except KeyError as exc:
             raise KeyError(f"Unknown application: {app_id}") from exc
+
+    def app_for_host(self, hostname: str) -> Application | None:
+        app_id = self._hosts.get(hostname)
+        if app_id is None:
+            return None
+        return self._apps[app_id]
 
     def all(self) -> tuple[Application, ...]:
         return tuple(self._apps.values())

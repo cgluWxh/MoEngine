@@ -13,6 +13,7 @@ import re
 from server.app import create_app
 from server.auth import import_user, legacy_password_hash
 from server.config import EngineConfig
+from tests.helpers import HostBoundClient
 
 
 class ApiTests(unittest.TestCase):
@@ -33,7 +34,7 @@ class ApiTests(unittest.TestCase):
                 password_hash=legacy_password_hash("secret"),
                 created_at=int(time.time()),
             )
-        self.client = self.app.test_client()
+        self.client = HostBoundClient(self.app.test_client())
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
@@ -307,7 +308,11 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(payload["access_token"].startswith("ne_"))
         self.assertGreater(payload["expires_at"], int(time.time()))
         self.assertEqual(payload["bootstrap"]["user"], {"id": 1, "username": "alice"})
-        self.assertEqual(payload["bootstrap"]["engine"]["api_base_url"], "http://localhost")
+        self.assertEqual(payload["bootstrap"]["engine"]["api_base_url"], "http://app.localhost:4532")
+        self.assertEqual(
+            payload["bootstrap"]["engine"]["sso_login_url"],
+            "http://app.localhost:4532/auth/sso",
+        )
         self.assertEqual(payload["bootstrap"]["app"]["id"], "notekit")
         self.assertEqual(payload["bootstrap"]["app"]["display_name"], "Notekit")
         self.assertEqual(

@@ -1,4 +1,5 @@
 {
+  "public_origin": "https://app.831.moe",
   "vapid_private": "",
   "vapid_public": "",
   "vapid_subject": "mailto:admin@example.com",

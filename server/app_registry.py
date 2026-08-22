@@ -24,8 +24,8 @@ def _discover_apps() -> list[Application]:
     return discovered
 
 
-def build_registry() -> AppRegistry:
-    registry = AppRegistry()
+def build_registry(platform_hostname: str) -> AppRegistry:
+    registry = AppRegistry(platform_hostname=platform_hostname)
     registry.register(console_app)
     for app in _discover_apps():
         registry.register(app)
