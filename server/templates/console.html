@@ -548,7 +548,8 @@
       }
       $('#channel-dialog').addEventListener('close', resetWizard)
       const deviceDefault = () =>
-        navigator.platform +
+        (navigator?.userAgentData?.platform ||
+        navigator.platform) +
         ' · ' +
         (navigator.userAgent.match(/(Chrome|Safari|Firefox|Edg)\/?[\d.]*/)?.[0] || 'Browser')
       async function submitChannel() {

@@ -145,12 +145,30 @@ class FileServerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_data(as_text=True), "{}")
 
-    def test_missing_index_returns_404_without_fallback(self) -> None:
+    def test_directory_without_index_falls_back_only_for_navigation(self) -> None:
         self.register("spa", ("spa",), mount="/v2/", spa_fallback="index.html")
-        response = self.client.get(
+        nav = self.client.get(
             "/v2/assets/", headers={"Host": self.host("spa"), "Accept": "text/html"}
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(nav.status_code, 200)
+        self.assertEqual(nav.get_data(as_text=True), "<h1>home</h1>")
+        asset = self.client.get(
+            "/v2/assets/", headers={"Host": self.host("spa"), "Accept": "*/*"}
+        )
+        self.assertEqual(asset.status_code, 404)
+
+    def test_existing_file_is_served_even_with_html_accept(self) -> None:
+        self.register("spa", ("spa",), mount="/v2/", spa_fallback="index.html")
+        for path, expected in (
+            ("/v2/sw.js", "self.skipWaiting()"),
+            ("/v2/other.txt", "hello"),
+            ("/v2/sub/", "<h1>sub</h1>"),
+        ):
+            response = self.client.get(
+                path, headers={"Host": self.host("spa"), "Accept": "text/html"}
+            )
+            self.assertEqual(response.status_code, 200, path)
+            self.assertEqual(response.get_data(as_text=True), expected, path)
 
     def test_etag_if_none_match_returns_304(self) -> None:
         self.register("basic", ("basic",), mount="/v2/")

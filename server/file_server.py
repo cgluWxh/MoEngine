@@ -127,7 +127,7 @@ class FileServer:
             if resolved_root not in target.parents:
                 raise NotFound()
         if not target.is_file():
-            if self.spa_fallback and not directory_request and self._wants_html(request):
+            if self.spa_fallback and self._wants_html(request):
                 target = self._entry_target()
             else:
                 raise NotFound()
