@@ -1343,6 +1343,6 @@ if __name__ == "__main__":
     runtime = application.extensions["engine_runtime"]
     runtime.start()
     try:
-        application.run(host="127.0.0.1", port=4532, debug=True, use_reloader=False)
+        application.run(host="127.0.0.1", port=4532, debug=False, use_reloader=False)
     finally:
         runtime.stop()
