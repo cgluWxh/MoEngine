@@ -12,4 +12,5 @@ data_legacy_backup_*
 config.json
 
 # cloned MoEngine apps (managed as standalone repos)
-apps/
+apps/*
+!apps/.gitkeep
