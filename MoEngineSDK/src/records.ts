@@ -109,7 +109,7 @@ export class RecordsApi {
 
   async pullAll<TValue = JsonValue>(request: PullAllRequest): Promise<PullResult<TValue>> {
     let cursor = request.cursor
-    let serverTime = 0
+    let serverTime: number
     let pages = 0
     const changes: RecordChange<TValue>[] = []
 

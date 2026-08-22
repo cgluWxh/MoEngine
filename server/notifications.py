@@ -233,8 +233,15 @@ class ChannelRegistry:
         return channel
 
     def public_config(self, config: Mapping[str, Any]) -> dict[str, Any]:
+        vapid_public = str(config.get("vapid_public", ""))
+        vapid_private = str(config.get("vapid_private", ""))
+        wecom_corp_id = str(config.get("wecom_corp_id", ""))
+        wecom_corp_secret = str(config.get("wecom_corp_secret", ""))
         return {
-            "vapid_public_key": str(config.get("vapid_public", "")),
+            "vapid_public_key": vapid_public,
+            "vapid_configured": bool(vapid_public and vapid_private),
+            "wecom_configured": bool(wecom_corp_id and wecom_corp_secret and config.get("wecom_agent_id")),
+            "ilink_base_url": str(config.get("ilink_base_url", "https://ilinkai.weixin.qq.com")).rstrip("/"),
             "channels": [
                 {"name": channel.name, "capabilities": list(channel.capabilities)}
                 for channel in self._channels.values()
@@ -509,7 +516,13 @@ class NotificationService:
                     )
 
     def update_endpoint(
-        self, *, user_id: int, endpoint_id: str, device_name: str | None, enabled: bool | None
+        self,
+        *,
+        user_id: int,
+        endpoint_id: str,
+        device_name: str | None,
+        enabled: bool | None,
+        keep_alive: bool | None = None,
     ) -> dict[str, Any]:
         values: list[Any] = []
         assignments: list[str] = []
@@ -521,6 +534,9 @@ class NotificationService:
         if enabled is not None:
             assignments.append("enabled = ?")
             values.append(int(enabled))
+        if keep_alive is not None:
+            assignments.append("keep_alive = ?")
+            values.append(int(keep_alive))
         assignments.append("updated_at = ?")
         values.append(int(time.time()))
         values.extend((endpoint_id, user_id))
@@ -794,11 +810,15 @@ class NotificationService:
 
     @staticmethod
     def _endpoint(row: Any) -> dict[str, Any]:
+        endpoint = json.loads(row["endpoint_json"])
+        if row["channel"] == "ilink" and isinstance(endpoint, dict) and endpoint.get("token"):
+            endpoint = {**endpoint, "token": "••••••••"}
         return {
             "id": row["id"], "user_id": row["user_id"], "app_id": row["app_id"],
             "channel": row["channel"], "channel_instance_id": row["channel_instance_id"],
             "device_name": row["device_name"], "capabilities": json.loads(row["capabilities_json"]),
-            "endpoint": json.loads(row["endpoint_json"]), "enabled": bool(row["enabled"]),
+            "endpoint": endpoint, "enabled": bool(row["enabled"]),
+            "keep_alive": bool(row["keep_alive"]),
             "created_at": row["created_at"], "updated_at": row["updated_at"],
             "last_success_at": row["last_success_at"], "last_failure_at": row["last_failure_at"],
         }

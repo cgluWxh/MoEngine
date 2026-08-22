@@ -117,6 +117,7 @@ test('spaces list and delete use authenticated app-scoped routes', async () => {
 test('fetch implementation is invoked without HttpClient as its receiver', async () => {
   let receiver
   const detachedFetch = function () {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
     receiver = this
     return Promise.resolve(
       jsonResponse({
@@ -235,6 +236,80 @@ test('notifications and jobs use the current app and typed request shapes', asyn
     schedule_type: 'once',
     schedule: { run_at: 1234 },
     payload: { title: 'Later', body: 'Body' },
+  })
+})
+
+test('settings and ilink use typed request shapes', async () => {
+  const calls = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'moengine-console',
+    accessToken: 'token',
+    fetch: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      if (String(url).endsWith('/ilink/qr')) {
+        return jsonResponse({
+          qrcode: 'qr-1',
+          qrcode_img_content: 'https://wx.example/scan',
+          base_url: 'https://ilinkai.weixin.qq.com',
+        })
+      }
+      if (String(url).includes('/ilink/qr/')) {
+        return jsonResponse({
+          status: 'confirmed',
+          bot_token: 'tok',
+          ilink_bot_id: 'acct-1',
+          ilink_user_id: 'user-1',
+          base_url: 'https://ilinkai.weixin.qq.com',
+        })
+      }
+      if (String(url).endsWith('/user/settings') && init.method === 'PUT') {
+        return jsonResponse({ settings: { timezone: 'Asia/Shanghai' } })
+      }
+      if (String(url).endsWith('/ilink/bind')) {
+        return jsonResponse({ endpoint: { id: 'e1', channel: 'ilink' } }, 201)
+      }
+      return jsonResponse({ settings: { timezone: 'UTC' } })
+    },
+  })
+
+  const settings = await client.settings.get()
+  assert.deepEqual(settings, { timezone: 'UTC' })
+
+  const updated = await client.settings.set({ timezone: 'Asia/Shanghai' })
+  assert.deepEqual(updated, { timezone: 'Asia/Shanghai' })
+  assert.equal(
+    calls.find((call) => call.url.endsWith('/user/settings') && call.init.method === 'PUT').url,
+    'https://engine.example/api/v1/user/settings'
+  )
+
+  const qr = await client.ilink.getQr()
+  assert.equal(qr.qrcode, 'qr-1')
+  assert.equal(
+    calls[calls.length - 1].url,
+    'https://engine.example/api/v1/apps/moengine-console/ilink/qr'
+  )
+
+  const status = await client.ilink.pollQr('qr-1')
+  assert.equal(status.status, 'confirmed')
+  assert.equal(
+    calls[calls.length - 1].url,
+    'https://engine.example/api/v1/apps/moengine-console/ilink/qr/qr-1/status'
+  )
+
+  await client.ilink.bind({
+    botToken: 'tok',
+    ilinkBotId: 'acct-1',
+    ilinkUserId: 'user-1',
+    baseUrl: 'https://ilinkai.weixin.qq.com',
+  })
+  const bindCall = calls[calls.length - 1]
+  assert.equal(bindCall.url, 'https://engine.example/api/v1/apps/moengine-console/ilink/bind')
+  assert.deepEqual(JSON.parse(bindCall.init.body), {
+    bot_token: 'tok',
+    ilink_bot_id: 'acct-1',
+    ilink_user_id: 'user-1',
+    base_url: 'https://ilinkai.weixin.qq.com',
   })
 })
 

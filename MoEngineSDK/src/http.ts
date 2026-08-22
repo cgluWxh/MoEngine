@@ -131,7 +131,7 @@ export class HttpClient {
       if (!options.onProgress || response.body === null) return await response.blob()
       const total = Number(response.headers.get('Content-Length')) || 0
       const reader = response.body.getReader()
-      const chunks: Uint8Array[] = []
+      const chunks: BlobPart[] = []
       let loaded = 0
       while (true) {
         const result = await reader.read()

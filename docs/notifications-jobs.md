@@ -6,12 +6,21 @@
 
 - `vapid_private`、`vapid_public`、`vapid_subject`
 - `webpush_fcm_proxy`
-- `wecom_corp_id`、`wecom_corp_secret`、`wecom_agent_id`
-- `wechat_token`、`wechat_openId_to_user_id`
-- `ilink_bots`
+- `wecom_corp_id`、`wecom_corp_secret`、`wecom_agent_id`（企业级密钥，统一配置）
+- `wechat_token`（公众号服务器验证 token）
+- `ilink_base_url`
 - `global_api_url`、`global_api_key`、`global_api_model`（NoteKit RPost AI）
 
-数据库只保存用户 endpoint、设备名、通知、delivery、任务和 inbound 路由。
+数据库保存用户的渠道绑定、时区、endpoint、设备名、通知、delivery、任务和 inbound
+路由。用户自己的标识进库，可在控制台添加/删除：
+
+- 企业微信成员 `userid`（outbound）
+- 微信公众号 `openid`（inbound，先给公众号发消息取 openid）
+- iLink bot（inbound + outbound，网页扫码登录绑定，支持保活开关）
+- Web Push 浏览器订阅（outbound）
+
+每个用户的时区保存在 `user_settings` 表，可在控制台设置页修改；未设置时回退到
+`config.json` 的 `default_timezone`。
 
 Google FCM endpoint 投递时会通过 `webpush_fcm_proxy` 改写请求地址，但 VAPID
 `aud` 仍为 `https://fcm.googleapis.com`。数据库内的原始 PushSubscription 不会被修改。
@@ -37,7 +46,9 @@ python -m server.app
 
 - 最近100条通知及每个 endpoint 的 delivery 状态
 - 用户名和登出
-- Web Push 注册、设备命名、启用、停用与删除
+- 时区设置
+- 通知渠道向导：企业微信（userid）、微信公众号（openid）、Web Push（浏览器）、
+  iLink（扫码登录）；可启用、停用、删除，iLink 支持保活开关
 - inbound endpoint 的 prefix/fallback 路由管理
 
 Web Push 由 `/console/sw.js` 接收，通知中的 `data.url` 可以打开 NoteKit 或其他应用。
@@ -93,7 +104,8 @@ python -m server.apps.notekit.maintenance --data-dir data
 优先，命中后可剥离 prefix，再调用目标应用通过 `@app.inbound(...)` 注册的 handler。
 
 iLink 长轮询和微信公众号 callback 都会先写入 `inbound_receipts` 去重，再执行二次分发。
-微信公众号入口为 `/inbound/wechat`。
+微信公众号入口为 `/inbound/wechat`，按数据库中的 wechat endpoint（`endpoint_json.openid`）
+路由；未绑定 openid 时回复提示到控制台绑定。
 
 NoteKit 声明了固定的 `nk ` prefix。MoEngine 会为已有及之后新增的所有 Inbound endpoint
 自动补齐这条路由；消息正文去掉 prefix 后交给 NoteKit RPost AI，分类为普通笔记或提醒。

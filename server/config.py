@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 from typing import Any, Mapping
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,20 +25,6 @@ class EngineConfig:
     @property
     def database_path(self) -> Path:
         return self.data_dir / self.database_name
-
-    def timezone_for_user(self, user_id: int | None) -> ZoneInfo:
-        default_name = str(self.channel_config.get("default_timezone", "UTC"))
-        configured = self.channel_config.get("user_timezones", {})
-        timezone_name = default_name
-        if isinstance(configured, Mapping) and user_id is not None:
-            timezone_name = str(configured.get(str(user_id), default_name))
-        try:
-            return ZoneInfo(timezone_name)
-        except ZoneInfoNotFoundError:
-            try:
-                return ZoneInfo(default_name)
-            except ZoneInfoNotFoundError:
-                return ZoneInfo("UTC")
 
     @classmethod
     def for_data_dir(cls, data_dir: str | Path) -> "EngineConfig":

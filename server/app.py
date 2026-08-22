@@ -29,7 +29,7 @@ from server.db import Database
 from server.files import FileError, FileNotFound, FileStore
 from server.grants import AccessGrantStore
 from server.jobs import JobError, JobNotFound, JobStore
-from server.ilink import ILinkRuntime
+from server.ilink import DEFAULT_ILINK_BASE_URL, ILinkRuntime, fetch_ilink_qr, poll_ilink_qr
 from server.notifications import (
     ChannelRegistry,
     NotificationError,
@@ -38,6 +38,7 @@ from server.notifications import (
 )
 from server.runtime import EngineRuntime
 from server.records import AccessDenied, RecordError, RecordStore, RecordWrite, SpaceNotFound
+from server.settings import SettingError, UserSettingsStore
 from server.shares import ShareAccessDenied, ShareError, ShareNotFound, ShareStore
 from server.spaces import OwnedSpaceNotFound, SpaceError, SpaceStore
 
@@ -57,6 +58,10 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     notifications = NotificationService(database, channels, registry)
     notifications.ensure_quick_endpoints()
     jobs = JobStore(database, registry)
+    settings = UserSettingsStore(
+        database,
+        default_timezone=str(engine_config.channel_config.get("default_timezone", "UTC")),
+    )
 
     app = Flask(__name__)
     app.secret_key = engine_config.sso_secret_key or _load_or_create_sso_secret(
@@ -80,6 +85,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     app.extensions["channel_registry"] = channels
     app.extensions["notification_service"] = notifications
     app.extensions["job_store"] = jobs
+    app.extensions["user_settings"] = settings
     runtime_services = {
         "config": engine_config,
         "database": database,
@@ -90,10 +96,11 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         "grants": grants,
         "notifications": notifications,
         "jobs": jobs,
+        "user_settings": settings,
     }
     notifications.set_runtime_services(runtime_services)
     notifications.ensure_declared_inbound_routes()
-    ilink = ILinkRuntime(engine_config.channel_config, database, notifications, channels.ilink())
+    ilink = ILinkRuntime(database, notifications, channels.ilink())
     runtime = EngineRuntime(engine_config, jobs, notifications, runtime_services, ilink)
     app.extensions["engine_runtime"] = runtime
 
@@ -297,6 +304,91 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     def notification_public_config():
         return jsonify(channels.public_config(engine_config.channel_config))
 
+    @app.route("/api/v1/user/settings", methods=["GET", "PUT"])
+    def user_settings():
+        principal = _principal(auth)
+        if principal is None:
+            return jsonify(error="unauthorized"), 401
+        if request.method == "PUT":
+            payload = _json_object()
+            timezone = payload.get("timezone")
+            if not isinstance(timezone, str):
+                return jsonify(error="invalid_request", message="timezone must be a string"), 400
+            try:
+                settings.set_timezone(principal.user_id, timezone)
+            except SettingError as exc:
+                return jsonify(error="invalid_request", message=str(exc)), 400
+        return jsonify(settings={"timezone": settings.get_timezone_name(principal.user_id)})
+
+    @app.get("/api/v1/apps/<app_id>/ilink/qr")
+    def ilink_qr(app_id: str):
+        principal = _principal(auth)
+        if principal is None:
+            return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        try:
+            qr = fetch_ilink_qr(_ilink_base_url(engine_config))
+        except Exception as exc:
+            return jsonify(error="ilink_error", message=str(exc)), 502
+        return jsonify(**qr, base_url=_ilink_base_url(engine_config))
+
+    @app.get("/api/v1/apps/<app_id>/ilink/qr/<path:qrcode>/status")
+    def ilink_qr_status(app_id: str, qrcode: str):
+        principal = _principal(auth)
+        if principal is None:
+            return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        try:
+            status = poll_ilink_qr(_ilink_base_url(engine_config), qrcode)
+        except Exception as exc:
+            return jsonify(error="ilink_error", message=str(exc)), 502
+        return jsonify(**status)
+
+    @app.post("/api/v1/apps/<app_id>/ilink/bind")
+    def ilink_bind(app_id: str):
+        principal = _principal(auth)
+        if principal is None:
+            return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        payload = _json_object()
+        token = str(payload.get("bot_token", ""))
+        bot_id = str(payload.get("ilink_bot_id", ""))
+        bot_user_id = str(payload.get("ilink_user_id", ""))
+        base_url = str(payload.get("base_url", "") or _ilink_base_url(engine_config))
+        if not token or not bot_id or not bot_user_id:
+            return jsonify(error="invalid_request", message="bot credentials are incomplete"), 400
+        device_name = _optional_string(payload.get("device_name")) or f"微信 iLink · {bot_id}"
+        try:
+            ilink.add_bot(
+                bot_user_id,
+                token=token,
+                base_url=base_url,
+                account_id=bot_id,
+                user_id=principal.user_id,
+                device_name=device_name,
+                keep_alive=True,
+            )
+        except Exception as exc:
+            return jsonify(error="ilink_error", message=str(exc)), 502
+        notifications.ensure_declared_inbound_routes()
+        endpoint = next(
+            (
+                item for item in notifications.list_endpoints(user_id=principal.user_id)
+                if item["channel"] == "ilink" and item["channel_instance_id"] == bot_user_id
+            ),
+            None,
+        )
+        return jsonify(endpoint=endpoint), 201
+
     @app.route("/api/push/<token>", methods=["GET", "POST"])
     def quick_push(token: str):
         payload = _json_object() if request.is_json else request.values.to_dict()
@@ -351,17 +443,22 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             recipient = root.findtext("ToUserName") or ""
             content = root.findtext("Content") or ""
             message_id = root.findtext("MsgId") or f"wechat-{timestamp}-{sender}"
-            mapping = engine_config.channel_config.get("wechat_openId_to_user_id", {})
-            user_id = int(mapping[sender]) if isinstance(mapping, dict) and sender in mapping else None
-            if user_id is None:
-                return _wechat_text_reply(sender, recipient, f"未登记的微信账号 {sender}")
-            endpoint = notifications.register_endpoint(
-                user_id=user_id, app_id="moengine-console", channel="wechat",
-                device_name="微信公众号", endpoint={"openid": sender},
-                channel_instance_id="official-account",
-            )
+            with database.reading() as connection:
+                row = connection.execute(
+                    """
+                    SELECT id FROM notification_endpoints
+                    WHERE channel = 'wechat' AND enabled = 1
+                      AND json_extract(endpoint_json, '$.openid') = ?
+                    """,
+                    (sender,),
+                ).fetchone()
+            if row is None:
+                return _wechat_text_reply(
+                    sender, recipient,
+                    f"未登记的微信账号 {sender}，请到 MoEngine 控制台绑定该 openid",
+                )
             result = notifications.dispatch_inbound(
-                endpoint_id=endpoint["id"], channel="wechat",
+                endpoint_id=str(row["id"]), channel="wechat",
                 external_message_id=message_id, text=content, sender_id=sender,
                 raw={"openid": sender, "msg_type": "text"},
             )
@@ -512,13 +609,23 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         try:
             registry.get(app_id)
             if request.method == "DELETE":
+                with database.reading() as connection:
+                    row = connection.execute(
+                        "SELECT channel, endpoint_json FROM notification_endpoints WHERE id = ? AND user_id = ?",
+                        (endpoint_id, principal.user_id),
+                    ).fetchone()
+                if row is None:
+                    return jsonify(error="not_found", message="endpoint not found"), 404
                 notifications.delete_endpoint(user_id=principal.user_id, endpoint_id=endpoint_id)
+                if row["channel"] == "ilink":
+                    ilink.remove_bot(str(json.loads(row["endpoint_json"]).get("bot_user_id", "")))
                 return "", 204
             payload = _json_object()
             item = notifications.update_endpoint(
                 user_id=principal.user_id, endpoint_id=endpoint_id,
                 device_name=_optional_string(payload.get("device_name")),
                 enabled=payload.get("enabled") if isinstance(payload.get("enabled"), bool) else None,
+                keep_alive=payload.get("keep_alive") if isinstance(payload.get("keep_alive"), bool) else None,
             )
             return jsonify(endpoint=item)
         except (KeyError, NotificationNotFound) as exc:
@@ -907,6 +1014,10 @@ def _principal(auth: AuthService) -> Principal | None:
     if not header.startswith("Bearer "):
         return None
     return auth.authenticate(header.removeprefix("Bearer ").strip())
+
+
+def _ilink_base_url(config: EngineConfig) -> str:
+    return str(config.channel_config.get("ilink_base_url", DEFAULT_ILINK_BASE_URL)).rstrip("/")
 
 
 def _sso_user(auth: AuthService) -> UserIdentity | None:

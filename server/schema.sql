@@ -188,6 +188,7 @@ CREATE TABLE IF NOT EXISTS notification_endpoints (
     capabilities_json TEXT NOT NULL DEFAULT '["outbound"]' CHECK(json_valid(capabilities_json)),
     endpoint_json TEXT NOT NULL CHECK(json_valid(endpoint_json)),
     enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+    keep_alive INTEGER NOT NULL DEFAULT 0 CHECK(keep_alive IN (0, 1)),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL DEFAULT 0,
     last_success_at INTEGER,
@@ -209,6 +210,12 @@ CREATE TABLE IF NOT EXISTS notifications (
 
 CREATE INDEX IF NOT EXISTS idx_notifications_user
 ON notifications(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    timezone TEXT NOT NULL DEFAULT 'UTC',
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
 
 CREATE TABLE IF NOT EXISTS notification_quick_endpoints (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

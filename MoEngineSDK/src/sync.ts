@@ -156,7 +156,7 @@ export class SyncManager<TValue = JsonValue> {
     }
     this.onStateChange?.('syncing')
 
-    let cursor = 0
+    let cursor: number
     let uploaded = 0
     let downloaded = 0
     let batches = 0

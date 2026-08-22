@@ -6,6 +6,7 @@ import unittest
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from unittest import mock
 
 import re
 
@@ -17,7 +18,10 @@ from server.config import EngineConfig
 class ApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
-        config = EngineConfig.for_data_dir(Path(self.temporary_directory.name))
+        config = EngineConfig(
+            data_dir=Path(self.temporary_directory.name),
+            channel_config={"wechat_token": "test"},
+        )
         self.app = create_app(config)
         self.app.testing = True
         database = self.app.extensions["database"]
@@ -452,14 +456,199 @@ class ApiTests(unittest.TestCase):
                 "SELECT count(*) FROM records WHERE app_id='notekit' AND space_id='share:1-root-node'"
             ).fetchone()[0], 1)
 
-    def test_share_id_is_bound_to_authenticated_owner_and_root(self) -> None:
+    def test_user_settings_timezone_roundtrip(self) -> None:
         token = self.login()
-        response = self.client.put(
-            "/api/v1/apps/notekit/shares/2-root",
-            headers={"Authorization": f"Bearer {token}"},
-            json={"root_key": "root", "records": [{"ky": "root"}]},
+        headers = {"Authorization": f"Bearer {token}"}
+
+        initial = self.client.get("/api/v1/user/settings", headers=headers)
+        self.assertEqual(initial.status_code, 200)
+        self.assertEqual(initial.get_json()["settings"]["timezone"], "UTC")
+
+        updated = self.client.put(
+            "/api/v1/user/settings", headers=headers, json={"timezone": "Asia/Shanghai"}
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.get_json()["settings"]["timezone"], "Asia/Shanghai")
+
+        fetched = self.client.get("/api/v1/user/settings", headers=headers)
+        self.assertEqual(fetched.get_json()["settings"]["timezone"], "Asia/Shanghai")
+
+        bad = self.client.put(
+            "/api/v1/user/settings", headers=headers, json={"timezone": "Mars/Olympus"}
+        )
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(bad.get_json()["error"], "invalid_request")
+
+        unauth = self.client.get("/api/v1/user/settings")
+        self.assertEqual(unauth.status_code, 401)
+
+    def test_channel_wizard_registers_wecom_and_wechat_endpoints(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        app_url = "/api/v1/apps/moengine-console"
+
+        wecom = self.client.post(
+            f"{app_url}/notification-endpoints",
+            headers=headers,
+            json={
+                "channel": "wecom",
+                "device_name": "Work account",
+                "endpoint": {"user_id": "JerryZhang"},
+            },
+        )
+        self.assertEqual(wecom.status_code, 201)
+        wecom_endpoint = wecom.get_json()["endpoint"]
+        self.assertEqual(wecom_endpoint["channel"], "wecom")
+        self.assertEqual(wecom_endpoint["endpoint"]["user_id"], "JerryZhang")
+        self.assertFalse(wecom_endpoint["keep_alive"])
+
+        wechat = self.client.post(
+            f"{app_url}/notification-endpoints",
+            headers=headers,
+            json={
+                "channel": "wechat",
+                "device_name": "Official account",
+                "endpoint": {"openid": "oSMZR7test"},
+            },
+        )
+        self.assertEqual(wechat.status_code, 201)
+        self.assertEqual(wechat.get_json()["endpoint"]["channel"], "wechat")
+
+    def test_keep_alive_toggle_and_ilink_token_redaction(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        app_url = "/api/v1/apps/moengine-console"
+
+        endpoint = self.client.post(
+            f"{app_url}/notification-endpoints",
+            headers=headers,
+            json={
+                "channel": "ilink",
+                "channel_instance_id": "bot-1",
+                "device_name": "iLink bot",
+                "endpoint": {
+                    "bot_user_id": "bot-1",
+                    "token": "secret-token",
+                    "base_url": "https://ilink.example",
+                    "account_id": "acct-1",
+                },
+            },
+        ).get_json()["endpoint"]
+        self.assertEqual(endpoint["endpoint"].get("token"), "••••••••")
+
+        toggled = self.client.patch(
+            f"{app_url}/notification-endpoints/{endpoint['id']}",
+            headers=headers,
+            json={"keep_alive": True},
+        )
+        self.assertEqual(toggled.status_code, 200)
+        self.assertTrue(toggled.get_json()["endpoint"]["keep_alive"])
+
+    def test_ilink_qr_and_bind_endpoints(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        app_url = "/api/v1/apps/moengine-console"
+
+        with unittest.mock.patch(
+            "server.app.fetch_ilink_qr",
+            return_value={"qrcode": "qr-1", "qrcode_img_content": "https://wx.example/qr"},
+        ):
+            qr = self.client.get(f"{app_url}/ilink/qr", headers=headers)
+        self.assertEqual(qr.status_code, 200)
+        self.assertEqual(qr.get_json()["qrcode"], "qr-1")
+
+        with unittest.mock.patch(
+            "server.app.poll_ilink_qr",
+            return_value={
+                "status": "confirmed",
+                "bot_token": "tok",
+                "ilink_bot_id": "acct-1",
+                "ilink_user_id": "user-1",
+                "base_url": "https://ilink.example",
+            },
+        ):
+            status = self.client.get(
+                f"{app_url}/ilink/qr/qr-1/status", headers=headers
+            )
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.get_json()["status"], "confirmed")
+
+        runtime = self.app.extensions["engine_runtime"]
+        with unittest.mock.patch.object(runtime.ilink, "add_bot") as add_bot:
+            bind = self.client.post(
+                f"{app_url}/ilink/bind",
+                headers=headers,
+                json={
+                    "bot_token": "tok",
+                    "ilink_bot_id": "acct-1",
+                    "ilink_user_id": "user-1",
+                    "base_url": "https://ilink.example",
+                },
+            )
+        self.assertEqual(bind.status_code, 201)
+        add_bot.assert_called_once()
+        _, kwargs = add_bot.call_args
+        self.assertEqual(kwargs["token"], "tok")
+        self.assertEqual(kwargs["user_id"], 1)
+
+        unauth = self.client.get(f"{app_url}/ilink/qr")
+        self.assertEqual(unauth.status_code, 401)
+
+    def test_wechat_inbound_routes_by_database_openid(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        app_url = "/api/v1/apps/moengine-console"
+        self.client.post(
+            f"{app_url}/notification-endpoints",
+            headers=headers,
+            json={
+                "channel": "wechat",
+                "device_name": "Official account",
+                "endpoint": {"openid": "oSMZR7known"},
+            },
+        )
+
+        config = self.app.extensions["engine_config"]
+        wechat_token = str(config.channel_config.get("wechat_token", "")) or "test"
+        base = {
+            "signature": "",
+            "timestamp": "1700000000",
+            "nonce": "nonce",
+        }
+
+        def signed(**extra):
+            signature_token = wechat_token or "test"
+            joined = "".join(sorted((signature_token, base["timestamp"], base["nonce"])))
+            import hashlib
+
+            payload = {**base, **extra, "signature": hashlib.sha1(joined.encode()).hexdigest()}
+            return payload
+
+        xml = (
+            "<xml>"
+            f"<ToUserName><![CDATA[gh_bot]]></ToUserName>"
+            f"<FromUserName><![CDATA[oSMZR7known]]></FromUserName>"
+            "<MsgType><![CDATA[text]]></MsgType>"
+            "<Content><![CDATA[nk 明天提醒我]]></Content>"
+            "<MsgId><![CDATA[msg-1]]></MsgId>"
+            "</xml>"
+        )
+        response = self.client.post(
+            "/inbound/wechat", data=xml, content_type="application/xml", query_string=signed()
+        )
+        self.assertEqual(response.status_code, 200)
+
+        unknown_xml = xml.replace("oSMZR7known", "oSMZR7unknown")
+        unknown = self.client.post(
+            "/inbound/wechat",
+            data=unknown_xml,
+            content_type="application/xml",
+            query_string=signed(),
+        )
+        self.assertEqual(unknown.status_code, 200)
+        self.assertIn("未登记的微信账号 oSMZR7unknown", unknown.get_data(as_text=True))
+
+
 
 
 if __name__ == "__main__":

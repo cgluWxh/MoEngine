@@ -5,10 +5,12 @@ import unittest
 from unittest.mock import patch
 
 from server.app_registry import build_registry
+from server.ilink import ILinkRuntime
 from server.jobs import JobNotFound, JobStore
 from server.notifications import (
     ChannelRegistry,
     DeliveryResult,
+    ILinkChannel,
     NotificationService,
     WebPushChannel,
 )
@@ -166,6 +168,77 @@ class NotificationAndJobTests(unittest.TestCase):
         self.assertEqual(arguments["vapid_claims"]["aud"], "https://fcm.googleapis.com")
         self.assertIn('"appId": "notekit"', arguments["data"])
         self.assertEqual(subscription["endpoint"], "https://fcm.googleapis.com/fcm/send/abc")
+
+    def test_keep_alive_lifecycle_and_ilink_token_redaction(self) -> None:
+        endpoint = self.notifications.register_endpoint(
+            user_id=1,
+            app_id="moengine-console",
+            channel="ilink",
+            device_name="iLink bot",
+            endpoint={
+                "bot_user_id": "bot-1",
+                "token": "secret",
+                "base_url": "https://ilink.example",
+                "account_id": "acct-1",
+            },
+            channel_instance_id="bot-1",
+        )
+        self.assertFalse(endpoint["keep_alive"])
+        self.assertEqual(endpoint["endpoint"].get("token"), "••••••••")
+
+        updated = self.notifications.update_endpoint(
+            user_id=1, endpoint_id=endpoint["id"], device_name=None, enabled=None, keep_alive=True
+        )
+        self.assertTrue(updated["keep_alive"])
+
+        self.notifications.delete_endpoint(user_id=1, endpoint_id=endpoint["id"])
+        self.assertEqual(self.notifications.list_endpoints(user_id=1), [])
+
+    def test_ilink_runtime_loads_bots_from_database(self) -> None:
+        self.notifications.register_endpoint(
+            user_id=1,
+            app_id="moengine-console",
+            channel="ilink",
+            device_name="iLink bot",
+            endpoint={
+                "bot_user_id": "bot-1",
+                "token": "secret",
+                "base_url": "https://ilink.example",
+                "account_id": "acct-1",
+            },
+            channel_instance_id="bot-1",
+        )
+        runtime = ILinkRuntime(self.temporary.database, self.notifications, ILinkChannel())
+        with patch("server.ilink.threading.Thread"):
+            runtime.start()
+        try:
+            self.assertIn("bot-1", runtime._bots)
+            self.assertEqual(runtime._bots["bot-1"].user_id, 1)
+            self.assertTrue(runtime._bots["bot-1"].keep_alive is False)
+        finally:
+            runtime.remove_bot("bot-1")
+            self.assertNotIn("bot-1", runtime._bots)
+
+    def test_ilink_runtime_caches_outbound_without_context_when_keep_alive(self) -> None:
+        runtime = ILinkRuntime(self.temporary.database, self.notifications, ILinkChannel())
+        with patch("server.ilink.threading.Thread"):
+            runtime.add_bot(
+                "bot-2",
+                token="secret",
+                base_url="https://ilink.example",
+                account_id="acct-2",
+                user_id=1,
+                device_name="iLink bot",
+                keep_alive=True,
+            )
+        try:
+            result = runtime.send("bot-2", "delayed message")
+            self.assertEqual(result, {"cached": True})
+            with runtime._lock:
+                cache = runtime._msg_cache["bot-2"]
+            self.assertEqual(cache, ["delayed message"])
+        finally:
+            runtime.remove_bot("bot-2")
 
 
 if __name__ == "__main__":

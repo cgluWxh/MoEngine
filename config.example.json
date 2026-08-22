@@ -7,11 +7,9 @@
   "wecom_corp_secret": "",
   "wecom_agent_id": 0,
   "wechat_token": "",
-  "wechat_openId_to_user_id": {},
-  "ilink_bots": {},
+  "ilink_base_url": "https://ilinkai.weixin.qq.com",
   "global_api_url": "",
   "global_api_key": "",
   "global_api_model": "",
-  "default_timezone": "UTC",
-  "user_timezones": {}
+  "default_timezone": "UTC"
 }
