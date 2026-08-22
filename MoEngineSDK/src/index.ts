@@ -51,6 +51,8 @@ export type {
   SyncRunResult,
   SyncState,
 } from './sync'
+export { TelegramApi } from './telegram'
+export type { TelegramBindRequest, TelegramBindResult, TelegramBotInfo } from './telegram'
 export type {
   AccessTokenSource,
   AppBootstrap,

@@ -755,6 +755,74 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(unknown.status_code, 200)
         self.assertIn("未登记的微信账号 oSMZR7unknown", unknown.get_data(as_text=True))
 
+    def test_telegram_botinfo_and_bind_endpoints(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        app_url = "/api/v1/apps/moengine-console"
+        runtime = self.app.extensions["engine_runtime"]
+
+        with mock.patch.object(runtime.telegram, "get_me") as get_me:
+            get_me.return_value = {"id": 100, "username": "testbot", "first_name": "Bot"}
+            info = self.client.get(f"{app_url}/telegram/botinfo?token=tok", headers=headers)
+        self.assertEqual(info.status_code, 200)
+        self.assertEqual(info.get_json()["username"], "testbot")
+
+        with mock.patch.object(runtime.telegram, "issue_bind_code") as issue:
+            issue.return_value = {
+                "code": "123456", "expires_in": 900, "username": "testbot", "bot_id": 100,
+            }
+            bind = self.client.post(
+                f"{app_url}/telegram/bind",
+                headers=headers,
+                json={"bot_token": "tok", "device_name": "My bot"},
+            )
+        self.assertEqual(bind.status_code, 201)
+        self.assertEqual(bind.get_json()["code"], "123456")
+        issue.assert_called_once()
+        self.assertEqual(issue.call_args.args, ("tok", 1, "My bot"))
+
+        bad = self.client.post(
+            f"{app_url}/telegram/bind", headers=headers, json={"bot_token": ""}
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        unauth = self.client.get(f"{app_url}/telegram/botinfo?token=tok")
+        self.assertEqual(unauth.status_code, 401)
+
+    def test_telegram_endpoint_delete_unbinds_and_patch_syncs_runtime(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        app_url = "/api/v1/apps/moengine-console"
+        runtime = self.app.extensions["engine_runtime"]
+        database = self.app.extensions["database"]
+        now = int(time.time())
+        with database.transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO notification_endpoints(
+                    id, user_id, app_id, channel, channel_instance_id, device_name,
+                    capabilities_json, endpoint_json, enabled, keep_alive, created_at, updated_at
+                ) VALUES ('me_tg', 1, 'moengine-console', 'telegram', 'tok', 'My bot',
+                    '["outbound","inbound"]', '{"bot_token":"tok","chat_id":222}', 1, 0, ?, ?)
+                """,
+                (now, now),
+            )
+
+        with mock.patch.object(runtime.telegram, "sync_bot") as sync_bot:
+            patched = self.client.patch(
+                f"{app_url}/notification-endpoints/me_tg", headers=headers, json={"enabled": False}
+            )
+        self.assertEqual(patched.status_code, 200)
+        self.assertFalse(patched.get_json()["endpoint"]["enabled"])
+        sync_bot.assert_called_once_with("tok")
+
+        with mock.patch.object(runtime.telegram, "remove_bot_for_user") as remove:
+            response = self.client.delete(
+                f"{app_url}/notification-endpoints/me_tg", headers=headers
+            )
+        self.assertEqual(response.status_code, 204)
+        remove.assert_called_once_with(1, "tok")
+
 
 
 

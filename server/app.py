@@ -43,6 +43,7 @@ from server.records import AccessDenied, RecordError, RecordStore, RecordWrite, 
 from server.settings import SettingError, UserSettingsStore
 from server.shares import ShareAccessDenied, ShareError, ShareNotFound, ShareStore
 from server.spaces import OwnedSpaceNotFound, SpaceError, SpaceNotFound, SpaceStore
+from server.telegram import DEFAULT_TELEGRAM_API_BASE, TelegramRuntime
 
 
 def create_app(config: EngineConfig | None = None) -> Flask:
@@ -103,7 +104,15 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     notifications.set_runtime_services(runtime_services)
     notifications.ensure_declared_inbound_routes()
     ilink = ILinkRuntime(database, notifications, channels.ilink())
-    runtime = EngineRuntime(engine_config, jobs, notifications, runtime_services, ilink)
+    telegram = TelegramRuntime(
+        database,
+        notifications,
+        channels.telegram(),
+        api_base=str(
+            engine_config.channel_config.get("telegram_api_base", DEFAULT_TELEGRAM_API_BASE)
+        ),
+    )
+    runtime = EngineRuntime(engine_config, jobs, notifications, runtime_services, ilink, telegram)
     app.extensions["engine_runtime"] = runtime
 
     allowed_origins = {
@@ -429,6 +438,44 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         )
         return jsonify(endpoint=endpoint), 201
 
+    @app.get("/api/v1/apps/<app_id>/telegram/botinfo")
+    def telegram_botinfo(app_id: str):
+        principal = _principal(auth)
+        if principal is None:
+            return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        token = _optional_string(request.args.get("token"))
+        if not token:
+            return jsonify(error="invalid_request", message="bot token is required"), 400
+        try:
+            info = telegram.get_me(token)
+        except Exception as exc:
+            return jsonify(error="telegram_error", message=str(exc)), 502
+        return jsonify(**info)
+
+    @app.post("/api/v1/apps/<app_id>/telegram/bind")
+    def telegram_bind(app_id: str):
+        principal = _principal(auth)
+        if principal is None:
+            return jsonify(error="unauthorized"), 401
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        payload = _json_object()
+        token = str(payload.get("bot_token", "")).strip()
+        if not token:
+            return jsonify(error="invalid_request", message="bot token is required"), 400
+        device_name = _optional_string(payload.get("device_name")) or "Telegram Bot"
+        try:
+            result = telegram.issue_bind_code(token, principal.user_id, device_name)
+        except Exception as exc:
+            return jsonify(error="telegram_error", message=str(exc)), 502
+        return jsonify(**result), 201
+
     @app.route("/api/push/<token>", methods=["GET", "POST"])
     def quick_push(token: str):
         payload = _json_object() if request.is_json else request.values.to_dict()
@@ -699,17 +746,22 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         if principal is None: return jsonify(error="unauthorized"), 401
         try:
             registry.get(app_id)
+            with database.reading() as connection:
+                row = connection.execute(
+                    "SELECT channel, endpoint_json FROM notification_endpoints WHERE id = ? AND user_id = ?",
+                    (endpoint_id, principal.user_id),
+                ).fetchone()
+            if row is None:
+                return jsonify(error="not_found", message="endpoint not found"), 404
+            endpoint_data = json.loads(row["endpoint_json"])
             if request.method == "DELETE":
-                with database.reading() as connection:
-                    row = connection.execute(
-                        "SELECT channel, endpoint_json FROM notification_endpoints WHERE id = ? AND user_id = ?",
-                        (endpoint_id, principal.user_id),
-                    ).fetchone()
-                if row is None:
-                    return jsonify(error="not_found", message="endpoint not found"), 404
                 notifications.delete_endpoint(user_id=principal.user_id, endpoint_id=endpoint_id)
                 if row["channel"] == "ilink":
-                    ilink.remove_bot(str(json.loads(row["endpoint_json"]).get("bot_user_id", "")))
+                    ilink.remove_bot(str(endpoint_data.get("bot_user_id", "")))
+                elif row["channel"] == "telegram":
+                    telegram.remove_bot_for_user(
+                        principal.user_id, str(endpoint_data.get("bot_token", ""))
+                    )
                 return "", 204
             payload = _json_object()
             item = notifications.update_endpoint(
@@ -718,6 +770,8 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                 enabled=payload.get("enabled") if isinstance(payload.get("enabled"), bool) else None,
                 keep_alive=payload.get("keep_alive") if isinstance(payload.get("keep_alive"), bool) else None,
             )
+            if row["channel"] == "telegram":
+                telegram.sync_bot(str(endpoint_data.get("bot_token", "")))
             return jsonify(endpoint=item)
         except (KeyError, NotificationNotFound) as exc:
             return jsonify(error="not_found", message=str(exc)), 404

@@ -110,9 +110,10 @@ class RegisteredAction:
 
 @dataclass(frozen=True, slots=True)
 class InboundRouteDeclaration:
-    prefix: str
-    handler_name: str
+    prefix: str | None = None
+    handler_name: str = "message"
     strip_prefix: bool = True
+    is_fallback: bool = False
 
 
 @dataclass(slots=True)
@@ -151,18 +152,28 @@ class Application:
 
         return decorator
 
-    def inbound(self, name: str, *, prefix: str | None = None, strip_prefix: bool = True):
+    def inbound(
+        self,
+        name: str,
+        *,
+        prefix: str | None = None,
+        strip_prefix: bool = True,
+        is_fallback: bool = False,
+    ):
         def decorator(handler: InboundHandler) -> InboundHandler:
             if name in self.inbound_handlers:
                 raise ValueError(f"Inbound handler already registered: {self.id}.{name}")
             self.inbound_handlers[name] = handler
-            if prefix is not None:
-                if not prefix:
+            if prefix is not None or is_fallback:
+                if prefix is not None and not prefix:
                     raise ValueError("Inbound route prefix must not be empty")
+                if is_fallback and prefix is not None:
+                    raise ValueError("A fallback inbound route must not declare a prefix")
                 self.inbound_routes.append(InboundRouteDeclaration(
                     prefix=prefix,
                     handler_name=name,
                     strip_prefix=strip_prefix,
+                    is_fallback=is_fallback,
                 ))
             return handler
 

@@ -4,6 +4,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import requests
+
 from server.app_registry import build_registry
 from server.ilink import ILinkRuntime
 from server.jobs import JobNotFound, JobStore
@@ -12,8 +14,11 @@ from server.notifications import (
     DeliveryResult,
     ILinkChannel,
     NotificationService,
+    PermanentDeliveryError,
+    TelegramChannel,
     WebPushChannel,
 )
+from server.telegram import TelegramRuntime
 from tests.helpers import TemporaryDatabase
 
 
@@ -239,6 +244,199 @@ class NotificationAndJobTests(unittest.TestCase):
             self.assertEqual(cache, ["delayed message"])
         finally:
             runtime.remove_bot("bot-2")
+
+    def test_telegram_channel_delivery_and_redaction(self) -> None:
+        channel = TelegramChannel()
+        sent: dict[str, object] = {}
+
+        def sender(token, chat_id, text):
+            sent["token"] = token
+            sent["chat_id"] = chat_id
+            sent["text"] = text
+            return {"ok": True, "result": {"message_id": 9}}
+
+        channel.bind_sender(sender)
+        result = channel.deliver(
+            {"bot_token": "tok", "chat_id": 111},
+            {
+                "id": "n1", "app_id": "notekit", "title": "T", "body": "B",
+                "data": {"source": "notekit", "taskID": "x", "time_str": "now"},
+            },
+        )
+        self.assertIsInstance(result, DeliveryResult)
+        self.assertEqual(sent["chat_id"], 111)
+        self.assertIn("Notekit Notification ID", sent["text"])
+
+        unbound = TelegramChannel()
+        unbound.bind_sender(sender)
+        with self.assertRaises(PermanentDeliveryError):
+            unbound.deliver(
+                {"bot_token": "tok"},
+                {"id": "n1", "app_id": "default", "title": "T", "body": "B", "data": {}},
+            )
+
+    def test_telegram_channel_treats_blocked_user_as_permanent(self) -> None:
+        class FakeResponse:
+            def __init__(self, status_code, body):
+                self.status_code = status_code
+                self._body = body
+
+            def json(self):
+                return self._body
+
+        channel = TelegramChannel()
+
+        def blocked(token, chat_id, text):
+            raise requests.HTTPError(
+                response=FakeResponse(403, {"ok": False, "description": "bot was blocked by the user"})
+            )
+
+        channel.bind_sender(blocked)
+        with self.assertRaises(PermanentDeliveryError):
+            channel.deliver(
+                {"bot_token": "tok", "chat_id": 111},
+                {"id": "n1", "app_id": "default", "title": "T", "body": "B", "data": {}},
+            )
+
+    def test_telegram_bind_code_binds_user_and_creates_endpoint(self) -> None:
+        runtime = TelegramRuntime(self.temporary.database, self.notifications, TelegramChannel())
+        with patch("server.telegram.threading.Thread"), patch.object(runtime, "_api") as api:
+            api.return_value = {"ok": True, "result": {"id": 100, "username": "testbot"}}
+            result = runtime.issue_bind_code("token-1", user_id=1, device_name="My bot")
+            code = result["code"]
+            self.assertTrue(code.isdigit())
+            self.assertEqual(len(code), 6)
+            self.assertEqual(result["expires_in"], 15 * 60)
+            runtime._process_update(
+                runtime._bots["token-1"],
+                {"update_id": 1, "message": {"message_id": 11, "chat": {"id": 222}, "text": code}},
+            )
+        endpoints = [
+            item for item in self.notifications.list_endpoints(user_id=1)
+            if item["channel"] == "telegram"
+        ]
+        self.assertEqual(len(endpoints), 1)
+        self.assertEqual(endpoints[0]["endpoint"]["chat_id"], 222)
+        self.assertEqual(endpoints[0]["channel_instance_id"], "token-1")
+        self.assertEqual(endpoints[0]["endpoint"].get("bot_token"), "••••••••")
+        with runtime._lock:
+            token_runtime = runtime._bots["token-1"]
+            self.assertIn(1, token_runtime.bound_users)
+            self.assertEqual(token_runtime.chat_ids[1], 222)
+            self.assertEqual(token_runtime.pending_binds, {})
+
+    def test_telegram_expired_bind_code_does_not_bind(self) -> None:
+        runtime = TelegramRuntime(self.temporary.database, self.notifications, TelegramChannel())
+        with patch("server.telegram.threading.Thread"), patch.object(runtime, "_api") as api:
+            api.return_value = {"ok": True, "result": {"id": 1, "username": "bot"}}
+            result = runtime.issue_bind_code("tok", 1, "d")
+            token_runtime = runtime._bots["tok"]
+            with patch("server.telegram.time.time", return_value=time.time() + 15 * 60 + 1):
+                runtime._process_update(
+                    token_runtime,
+                    {"update_id": 1, "message": {"message_id": 1, "chat": {"id": 222}, "text": result["code"]}},
+                )
+        endpoints = [
+            item for item in self.notifications.list_endpoints(user_id=1)
+            if item["channel"] == "telegram"
+        ]
+        self.assertEqual(endpoints, [])
+
+    def test_telegram_two_users_share_one_bot_token(self) -> None:
+        self.temporary.add_user(user_id=2, username="bob")
+        runtime = TelegramRuntime(self.temporary.database, self.notifications, TelegramChannel())
+        with patch("server.telegram.threading.Thread"), patch.object(runtime, "_api") as api:
+            api.return_value = {"ok": True, "result": {"id": 100, "username": "shared"}}
+            for user_id in (1, 2):
+                result = runtime.issue_bind_code("shared", user_id, "d")
+                runtime._process_update(
+                    runtime._bots["shared"],
+                    {
+                        "update_id": user_id,
+                        "message": {
+                            "message_id": 10 + user_id,
+                            "chat": {"id": 200 + user_id},
+                            "text": result["code"],
+                        },
+                    },
+                )
+        endpoints = [
+            *[item for item in self.notifications.list_endpoints(user_id=1) if item["channel"] == "telegram"],
+            *[item for item in self.notifications.list_endpoints(user_id=2) if item["channel"] == "telegram"],
+        ]
+        self.assertEqual(len(endpoints), 2)
+        with runtime._lock:
+            self.assertEqual(list(runtime._bots.keys()), ["shared"])
+            self.assertEqual(runtime._bots["shared"].chat_ids, {1: 201, 2: 202})
+
+    def test_telegram_inbound_dispatches_for_bound_chat(self) -> None:
+        runtime = TelegramRuntime(self.temporary.database, self.notifications, TelegramChannel())
+        with patch("server.telegram.threading.Thread"), patch.object(runtime, "_api") as api:
+            api.return_value = {"ok": True, "result": {"id": 1, "username": "bot"}}
+            result = runtime.issue_bind_code("tok", 1, "d")
+            runtime._process_update(
+                runtime._bots["tok"],
+                {"update_id": 1, "message": {"message_id": 10, "chat": {"id": 222}, "text": result["code"]}},
+            )
+            with patch.object(runtime, "send") as send, patch.object(
+                self.notifications, "dispatch_inbound"
+            ) as dispatch:
+                runtime._process_update(
+                    runtime._bots["tok"],
+                    {"update_id": 2, "message": {"message_id": 11, "chat": {"id": 222}, "text": "hello"}},
+                )
+                kwargs = dispatch.call_args.kwargs
+                self.assertEqual(kwargs["channel"], "telegram")
+                self.assertEqual(kwargs["external_message_id"], "11")
+                self.assertEqual(kwargs["text"], "hello")
+                self.assertEqual(kwargs["sender_id"], "222")
+                kwargs["reply"]("hi back")
+                send.assert_called_once_with("tok", 222, "hi back")
+        dispatch.assert_called_once()
+
+    def test_telegram_remove_user_stops_idle_poll(self) -> None:
+        runtime = TelegramRuntime(self.temporary.database, self.notifications, TelegramChannel())
+        with patch("server.telegram.threading.Thread"), patch.object(runtime, "_api") as api:
+            api.return_value = {"ok": True, "result": {"id": 1, "username": "bot"}}
+            result = runtime.issue_bind_code("tok", 1, "d")
+            runtime._process_update(
+                runtime._bots["tok"],
+                {"update_id": 1, "message": {"message_id": 1, "chat": {"id": 222}, "text": result["code"]}},
+            )
+        runtime.remove_bot_for_user(1, "tok")
+        with runtime._lock:
+            self.assertEqual(runtime._bots, {})
+
+    def test_localtest_auto_declares_fallback_route(self) -> None:
+        endpoint = self.notifications.register_endpoint(
+            user_id=1,
+            app_id="moengine-console",
+            channel="test",
+            device_name="Test device",
+            endpoint={"address": "one"},
+        )
+        routes = self.notifications.list_routes(user_id=1, endpoint_id=endpoint["id"])
+        fallbacks = [route for route in routes if route["is_fallback"]]
+        self.assertTrue(
+            any(
+                route["target_app_id"] == "localtest" and route["handler_name"] == "all"
+                for route in fallbacks
+            )
+        )
+
+    def test_localtest_fallback_receives_unmatched_inbound(self) -> None:
+        endpoint = self.notifications.register_endpoint(
+            user_id=1,
+            app_id="moengine-console",
+            channel="test",
+            device_name="Test device",
+            endpoint={"address": "one"},
+        )
+        result = self.notifications.dispatch_inbound(
+            endpoint_id=endpoint["id"], channel="test",
+            external_message_id="m-1", text="random hello", sender_id="s-1",
+        )
+        self.assertEqual(result, "localtest · test\nrandom hello")
 
 
 if __name__ == "__main__":

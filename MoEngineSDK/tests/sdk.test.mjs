@@ -271,6 +271,12 @@ test('settings and ilink use typed request shapes', async () => {
       if (String(url).endsWith('/ilink/bind')) {
         return jsonResponse({ endpoint: { id: 'e1', channel: 'ilink' } }, 201)
       }
+      if (String(url).includes('/telegram/botinfo')) {
+        return jsonResponse({ id: 100, username: 'testbot' })
+      }
+      if (String(url).endsWith('/telegram/bind')) {
+        return jsonResponse({ code: '123456', expires_in: 900, username: 'testbot' }, 201)
+      }
       return jsonResponse({ settings: { timezone: 'UTC' } })
     },
   })
@@ -312,6 +318,22 @@ test('settings and ilink use typed request shapes', async () => {
     ilink_bot_id: 'acct-1',
     ilink_user_id: 'user-1',
     base_url: 'https://ilinkai.weixin.qq.com',
+  })
+
+  const info = await client.telegram.getBotInfo('tok')
+  assert.equal(info.username, 'testbot')
+  assert.equal(
+    calls[calls.length - 1].url,
+    'https://engine.example/api/v1/apps/moengine-console/telegram/botinfo?token=tok'
+  )
+
+  const bindResult = await client.telegram.bind({ botToken: 'tok', deviceName: 'My bot' })
+  assert.equal(bindResult.code, '123456')
+  const telegramBindCall = calls[calls.length - 1]
+  assert.equal(telegramBindCall.url, 'https://engine.example/api/v1/apps/moengine-console/telegram/bind')
+  assert.deepEqual(JSON.parse(telegramBindCall.init.body), {
+    bot_token: 'tok',
+    device_name: 'My bot',
   })
 })
 

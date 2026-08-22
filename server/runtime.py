@@ -9,6 +9,7 @@ from server.config import EngineConfig
 from server.jobs import JobStore
 from server.notifications import NotificationService
 from server.ilink import ILinkRuntime
+from server.telegram import TelegramRuntime
 
 
 class EngineRuntime:
@@ -19,12 +20,14 @@ class EngineRuntime:
         notifications: NotificationService,
         services: Mapping[str, Any],
         ilink: ILinkRuntime | None = None,
+        telegram: TelegramRuntime | None = None,
     ) -> None:
         self.config = config
         self.jobs = jobs
         self.notifications = notifications
         self.services = services
         self.ilink = ilink
+        self.telegram = telegram
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._next_file_cleanup_at = 0.0
@@ -34,6 +37,8 @@ class EngineRuntime:
             return
         if self.ilink is not None:
             self.ilink.start()
+        if self.telegram is not None:
+            self.telegram.start()
         self._threads.append(self._start_thread("moengine-scheduler", self._scheduler_loop))
         for index in range(self.config.delivery_worker_count):
             self._threads.append(
@@ -44,6 +49,8 @@ class EngineRuntime:
         self._stop.set()
         if self.ilink is not None:
             self.ilink.stop(timeout=timeout)
+        if self.telegram is not None:
+            self.telegram.stop(timeout=timeout)
         for thread in self._threads:
             thread.join(timeout=timeout)
         self._threads.clear()

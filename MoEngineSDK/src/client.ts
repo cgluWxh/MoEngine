@@ -13,6 +13,7 @@ import { SpacesApi } from './spaces'
 import type { MoEngineSpace } from './spaces'
 import { SyncManager } from './sync'
 import type { SyncAdapter, SyncManagerOptions } from './sync'
+import { TelegramApi } from './telegram'
 import type { AccessTokenSource, FetchImplementation, JsonValue } from './types'
 
 export interface MoEngineClientOptions {
@@ -42,6 +43,7 @@ export class MoEngineClient {
   readonly jobs: JobsApi
   readonly settings: SettingsApi
   readonly ilink: IlinkApi
+  readonly telegram: TelegramApi
   private readonly http: HttpClient
 
   constructor(options: MoEngineClientOptions) {
@@ -58,6 +60,7 @@ export class MoEngineClient {
     this.jobs = new JobsApi(this.http, this.appId)
     this.settings = new SettingsApi(this.http)
     this.ilink = new IlinkApi(this.http, this.appId)
+    this.telegram = new TelegramApi(this.http, this.appId)
   }
 
   setAccessToken(accessToken: AccessTokenSource): void {

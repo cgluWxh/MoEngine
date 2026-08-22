@@ -253,7 +253,7 @@
             <select id="timezone"></select
             ><span class="muted" id="timezone-saved"></span>
           </div>
-          <div class="muted" style="margin-top: 8px">用于 NoteKit 提醒与通知的时间计算。</div>
+          <div class="muted" style="margin-top: 8px">用于定时任务的时间计算。</div>
         </div>
         <div class="card">
           <div class="muted">快速通知 Endpoint</div>
@@ -283,6 +283,9 @@
           </button>
           <button class="btn" data-channel="ilink">
             微信 iLink<br /><span class="muted">双向（inbound+outbound）</span>
+          </button>
+          <button class="btn" data-channel="telegram">
+            Telegram Bot<br /><span class="muted">双向（inbound+outbound）</span>
           </button>
         </div>
         <div class="actions"><button class="btn" id="channel-close">关闭</button></div>
@@ -374,7 +377,7 @@
           })
           .join('')
       }
-      const CHANNEL_LABELS = { webpush: 'Web Push', wecom: '企业微信', wechat: '微信公众号', ilink: '微信 iLink' }
+      const CHANNEL_LABELS = { webpush: 'Web Push', wecom: '企业微信', wechat: '微信公众号', ilink: '微信 iLink', telegram: 'Telegram' }
       async function endpoints() {
         const list = await client.notifications.listEndpoints(),
           root = $('#endpoint-list')
@@ -535,10 +538,13 @@
         }
       }
       let currentChannel = null,
-        qrTimer = null
+        qrTimer = null,
+        telegramTimer = null
       function resetWizard() {
         clearInterval(qrTimer)
         qrTimer = null
+        clearInterval(telegramTimer)
+        telegramTimer = null
         $('#channel-pick').classList.remove('hidden')
         $('#channel-form').classList.add('hidden')
         $('#channel-specific').innerHTML = ''
@@ -642,11 +648,26 @@
                 hint.textContent = '注册当前浏览器接收通知（需 HTTPS）。'
                 $('#channel-device-name').value = deviceDefault()
                 $('#webpush-register').onclick = () => submitChannel()
+              } else if (currentChannel === 'telegram') {
+                specific.innerHTML =
+                  '<label for="telegram-token">Bot Token</label><input id="telegram-token" maxlength="128" placeholder="从 @BotFather 创建的 bot token"><div class="muted" id="telegram-preview"></div><button class="btn primary" id="telegram-bind" style="margin-top:10px">获取绑定码</button><div id="telegram-code-box" class="hidden" style="text-align:center"><div class="muted">请向该 bot 发送下面的 6 位绑定码：</div><div id="telegram-code" style="font-size:36px;letter-spacing:10px;margin:12px 0"></div><div class="muted">绑定码 15 分钟内有效，收到后会立即绑定并开始轮询。</div></div>'
+                hint.textContent =
+                  '在 @BotFather 创建自己的 bot 并获取 token 填入此处。同一 bot 可与熟人共用，各自绑定各自收通知。'
+                $('#telegram-token').onkeydown = (e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    startTelegramBind()
+                  }
+                }
+                $('#telegram-bind').onclick = () => startTelegramBind()
               }
             })
         )
       $('#channel-back').onclick = () => {
         clearInterval(qrTimer)
+        qrTimer = null
+        clearInterval(telegramTimer)
+        telegramTimer = null
         $('#channel-pick').classList.remove('hidden')
         $('#channel-form').classList.add('hidden')
       }
@@ -706,6 +727,45 @@
             hint.textContent = ''
           }
         }, 2000)
+      }
+      async function startTelegramBind() {
+        const token = $('#telegram-token').value.trim()
+        if (!token) {
+          alert('请填写 Bot Token')
+          return
+        }
+        let existing = 0
+        try {
+          existing = (await client.notifications.listEndpoints()).filter(
+            (e) => e.channel === 'telegram'
+          ).length
+        } catch (_) {}
+        try {
+          const result = await client.telegram.bind({ botToken: token, deviceName: 'Telegram Bot' })
+          $('#telegram-preview').textContent = `@${result.username}`
+          $('#telegram-token').disabled = true
+          $('#telegram-bind').classList.add('hidden')
+          $('#telegram-code-box').classList.remove('hidden')
+          $('#telegram-code').textContent = result.code
+        } catch (err) {
+          alert('绑定失败：' + (err?.message || err))
+          return
+        }
+        clearInterval(telegramTimer)
+        telegramTimer = setInterval(async () => {
+          let list
+          try {
+            list = await client.notifications.listEndpoints()
+          } catch (_) {
+            return
+          }
+          if (list.filter((e) => e.channel === 'telegram').length > existing) {
+            clearInterval(telegramTimer)
+            telegramTimer = null
+            $('#channel-dialog').close()
+            await endpoints()
+          }
+        }, 2500)
       }
       await Promise.all([notifications(), endpoints(), quickEndpoint(), timezoneSetting()])
     </script>

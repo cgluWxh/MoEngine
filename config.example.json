@@ -9,6 +9,7 @@
   "wecom_agent_id": 0,
   "wechat_token": "",
   "ilink_base_url": "https://ilinkai.weixin.qq.com",
+  "telegram_api_base": "https://api.telegram.org",
   "global_api_url": "",
   "global_api_key": "",
   "global_api_model": "",

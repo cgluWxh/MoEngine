@@ -191,6 +191,41 @@ class ILinkChannel:
         return DeliveryResult(response=result if isinstance(result, dict) else {})
 
 
+class TelegramChannel:
+    name = "telegram"
+    capabilities = ("outbound", "inbound")
+
+    def __init__(self) -> None:
+        self._send: Any = None
+
+    def bind_sender(self, sender: Any) -> None:
+        self._send = sender
+
+    def deliver(self, endpoint: Mapping[str, Any], notification: Mapping[str, Any]) -> DeliveryResult:
+        if self._send is None:
+            raise RuntimeError("Telegram runtime is not running")
+        token = str(endpoint.get("bot_token", ""))
+        chat_id = endpoint.get("chat_id")
+        if not token or not isinstance(chat_id, int):
+            raise PermanentDeliveryError("Telegram endpoint is not bound to a chat")
+        text = _text_message_content(notification)
+        try:
+            result = self._send(token, chat_id, text)
+        except requests.HTTPError as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            description = ""
+            response = getattr(exc, "response", None)
+            if response is not None:
+                try:
+                    description = str(response.json().get("description", ""))
+                except Exception:
+                    description = ""
+            if status == 403 or (status == 400 and "chat not found" in description):
+                raise PermanentDeliveryError(f"Telegram chat unreachable ({status})") from exc
+            raise
+        return DeliveryResult(response=result if isinstance(result, dict) else {})
+
+
 def _text_message_content(notification: Mapping[str, Any]) -> str:
     data = notification.get("data")
     if isinstance(data, Mapping) and data.get("source") == "notekit" and data.get("taskID"):
@@ -216,6 +251,7 @@ class ChannelRegistry:
         self.register(WebPushChannel(config))
         self.register(WeComChannel(config))
         self.register(ILinkChannel())
+        self.register(TelegramChannel())
         self.register(InboundOnlyChannel("wechat"))
 
     def register(self, channel: Channel) -> None:
@@ -230,6 +266,11 @@ class ChannelRegistry:
     def ilink(self) -> ILinkChannel:
         channel = self.get("ilink")
         assert isinstance(channel, ILinkChannel)
+        return channel
+
+    def telegram(self) -> TelegramChannel:
+        channel = self.get("telegram")
+        assert isinstance(channel, TelegramChannel)
         return channel
 
     def public_config(self, config: Mapping[str, Any]) -> dict[str, Any]:
@@ -439,6 +480,8 @@ class NotificationService:
         channel_instance_id: str = "default",
     ) -> dict[str, Any]:
         driver = self.channels.get(channel)
+        if channel == "telegram":
+            raise NotificationError("Telegram endpoints are bound through the bot bind flow")
         if not device_name.strip() or len(device_name) > 120:
             raise NotificationError("device_name must be between 1 and 120 characters")
         serialized = json.dumps(dict(endpoint), ensure_ascii=False, separators=(",", ":"))
@@ -482,18 +525,27 @@ class NotificationService:
                 return
             for application in self.registry.all():
                 for declaration in application.inbound_routes:
-                    exists = connection.execute(
-                        """
-                        SELECT 1 FROM inbound_routes
-                        WHERE endpoint_id=? AND prefix=? AND target_app_id=? AND handler_name=?
-                        """,
-                        (
-                            endpoint_id,
-                            declaration.prefix,
-                            application.id,
-                            declaration.handler_name,
-                        ),
-                    ).fetchone()
+                    if declaration.is_fallback:
+                        exists = connection.execute(
+                            """
+                            SELECT 1 FROM inbound_routes
+                            WHERE endpoint_id=? AND is_fallback=1
+                            """,
+                            (endpoint_id,),
+                        ).fetchone()
+                    else:
+                        exists = connection.execute(
+                            """
+                            SELECT 1 FROM inbound_routes
+                            WHERE endpoint_id=? AND prefix=? AND target_app_id=? AND handler_name=?
+                            """,
+                            (
+                                endpoint_id,
+                                declaration.prefix,
+                                application.id,
+                                declaration.handler_name,
+                            ),
+                        ).fetchone()
                     if exists is not None:
                         continue
                     connection.execute(
@@ -501,15 +553,16 @@ class NotificationService:
                         INSERT INTO inbound_routes(
                             id, endpoint_id, prefix, target_app_id, handler_name,
                             strip_prefix, is_fallback, priority, enabled, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 1, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)
                         """,
                         (
                             f"mr_{secrets.token_urlsafe(18)}",
                             endpoint_id,
-                            declaration.prefix,
+                            None if declaration.is_fallback else declaration.prefix,
                             application.id,
                             declaration.handler_name,
                             int(declaration.strip_prefix),
+                            int(declaration.is_fallback),
                             now,
                             now,
                         ),
@@ -813,6 +866,8 @@ class NotificationService:
         endpoint = json.loads(row["endpoint_json"])
         if row["channel"] == "ilink" and isinstance(endpoint, dict) and endpoint.get("token"):
             endpoint = {**endpoint, "token": "••••••••"}
+        if row["channel"] == "telegram" and isinstance(endpoint, dict) and endpoint.get("bot_token"):
+            endpoint = {**endpoint, "bot_token": "••••••••"}
         return {
             "id": row["id"], "user_id": row["user_id"], "app_id": row["app_id"],
             "channel": row["channel"], "channel_instance_id": row["channel_instance_id"],
