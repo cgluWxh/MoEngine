@@ -188,6 +188,28 @@
         margin-bottom: 8px;
       }
 
+      #routes-dialog label {
+        display: block;
+        margin: 12px 0 6px;
+        color: #6b505b;
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      #routes-dialog input,
+      #routes-dialog select {
+        width: 100%;
+        margin-bottom: 8px;
+      }
+
+      #route-list .route-tag {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 8px;
+        background: #f8dce5;
+        font-size: 12px;
+      }
+
       .qr-box {
         display: flex;
         justify-content: center;
@@ -298,10 +320,23 @@
     </dialog>
     <dialog id="routes-dialog">
       <h3>Inbound 路由</h3>
+      <div class="muted" style="margin-bottom: 8px">应用声明的前缀/兜底会作为建议自动填入；删除后不会再次出现，可自行调整路由归属。</div>
       <div id="route-list"></div>
+      <div id="route-form" class="hidden">
+        <label for="route-prefix">Prefix（消息开头，例如 nk ）</label>
+        <input id="route-prefix" maxlength="120" placeholder="例如 nk ">
+        <label for="route-app">目标应用</label>
+        <select id="route-app"></select>
+        <label for="route-handler">Inbound handler</label>
+        <select id="route-handler"></select>
+        <div class="actions">
+          <button class="btn" id="route-cancel">取消</button
+          ><button class="btn primary" id="route-confirm">添加</button>
+        </div>
+      </div>
       <div class="actions">
-        <button class="btn" id="add-prefix">添加 Prefix</button
-        ><button class="btn" id="add-fallback">添加 Fallback</button
+        <button class="btn" id="add-prefix">添加 Prefix 路由</button
+        ><button class="btn" id="add-fallback">添加 Fallback 路由</button
         ><button class="btn primary" onclick="this.closest('dialog').close()">完成</button>
       </div>
     </dialog>
@@ -427,17 +462,19 @@
       }
       async function showRoutes(endpointId) {
         const dialog = $('#routes-dialog'),
-          root = $('#route-list')
+          root = $('#route-list'),
+          form = $('#route-form')
+        const inboundHandlers = channelConfig.inbound_handlers || {}
         async function refresh() {
           const list = await client.notifications.listInboundRoutes(endpointId)
           root.innerHTML = list.length
             ? list
                 .map(
                   (r) =>
-                    `<div class="card row"><span>${r.is_fallback ? 'fallback' : `“${esc(r.prefix)}”`} → ${esc(r.target_app_id)}.${esc(r.handler_name)}</span><button class="btn" data-remove-route="${r.id}">删除</button></div>`
+                    `<div class="card row"><span>${r.is_fallback ? `<span class="route-tag">fallback</span>` : `“${esc(r.prefix)}”`} → ${esc(r.target_app_id)}.${esc(r.handler_name)}</span><button class="btn" data-remove-route="${r.id}">删除</button></div>`
                 )
                 .join('')
-            : '<div class="empty">没有路由</div>'
+            : '<div class="empty">没有路由，未匹配的消息不会派发</div>'
           root.querySelectorAll('[data-remove-route]').forEach(
             (b) =>
               (b.onclick = async () => {
@@ -446,24 +483,62 @@
               })
           )
         }
-        async function add(fallback) {
-          const prefix = fallback ? undefined : prompt('Prefix，例如 nk ')
-          if (!fallback && prefix === null) return
-          const target = prompt('目标 app id')
-          if (!target) return
-          const handler = prompt('Inbound handler', 'message')
-          if (!handler) return
-          await client.notifications.createInboundRoute(endpointId, {
-            prefix,
-            targetAppId: target,
-            handlerName: handler,
-            stripPrefix: true,
-            fallback,
-          })
+        function updateHandlers() {
+          const app = $('#route-app').value,
+            handlerSelect = $('#route-handler'),
+            handlers = inboundHandlers[app] || []
+          handlerSelect.innerHTML = handlers.length
+            ? handlers.map((h) => `<option value="${esc(h)}">${esc(h)}</option>`).join('')
+            : '<option value="">（该应用未注册 inbound handler）</option>'
+        }
+        function fillApps() {
+          const appSelect = $('#route-app'),
+            apps = Object.keys(inboundHandlers)
+          appSelect.innerHTML = apps.length
+            ? apps.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join('')
+            : '<option value="">（暂无可用应用）</option>'
+          appSelect.onchange = updateHandlers
+          updateHandlers()
+        }
+        function showForm(fallback) {
+          form.dataset.fallback = fallback ? '1' : '0'
+          $('#route-prefix').classList.toggle('hidden', fallback)
+          $('#route-prefix').value = ''
+          form.classList.remove('hidden')
+          $('#route-prefix').focus()
+        }
+        $('#add-prefix').onclick = () => showForm(false)
+        $('#add-fallback').onclick = () => showForm(true)
+        $('#route-cancel').onclick = () => form.classList.add('hidden')
+        $('#route-confirm').onclick = async () => {
+          const fallback = form.dataset.fallback === '1',
+            prefix = $('#route-prefix').value.trim()
+          if (!fallback && !prefix) {
+            alert('请填写 Prefix')
+            return
+          }
+          const targetAppId = $('#route-app').value,
+            handlerName = $('#route-handler').value
+          if (!inboundHandlers[targetAppId] || !inboundHandlers[targetAppId].includes(handlerName)) {
+            alert('请选择有效的应用与 handler')
+            return
+          }
+          try {
+            await client.notifications.createInboundRoute(endpointId, {
+              prefix: fallback ? undefined : prefix,
+              targetAppId,
+              handlerName,
+              stripPrefix: true,
+              fallback,
+            })
+          } catch (err) {
+            alert('创建失败：' + (err?.message || err))
+            return
+          }
+          form.classList.add('hidden')
           await refresh()
         }
-        $('#add-prefix').onclick = () => add(false)
-        $('#add-fallback').onclick = () => add(true)
+        fillApps()
         await refresh()
         dialog.showModal()
       }

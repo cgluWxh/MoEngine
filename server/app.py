@@ -102,7 +102,6 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         "user_settings": settings,
     }
     notifications.set_runtime_services(runtime_services)
-    notifications.ensure_declared_inbound_routes()
     ilink = ILinkRuntime(database, notifications, channels.ilink())
     telegram = TelegramRuntime(
         database,
@@ -351,7 +350,15 @@ def create_app(config: EngineConfig | None = None) -> Flask:
 
     @app.get("/api/v1/notifications/config")
     def notification_public_config():
-        return jsonify(channels.public_config(engine_config.channel_config))
+        inbound_handlers = {
+            application.id: [name for name in application.inbound_handlers]
+            for application in registry.all()
+            if application.inbound_handlers
+        }
+        return jsonify(
+            **channels.public_config(engine_config.channel_config),
+            inbound_handlers=inbound_handlers,
+        )
 
     @app.route("/api/v1/user/settings", methods=["GET", "PUT"])
     def user_settings():
@@ -417,7 +424,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             return jsonify(error="invalid_request", message="bot credentials are incomplete"), 400
         device_name = _optional_string(payload.get("device_name")) or f"微信 iLink · {bot_id}"
         try:
-            ilink.add_bot(
+            _, created = ilink.add_bot(
                 bot_user_id,
                 token=token,
                 base_url=base_url,
@@ -428,7 +435,16 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             )
         except Exception as exc:
             return jsonify(error="ilink_error", message=str(exc)), 502
-        notifications.ensure_declared_inbound_routes()
+        if created:
+            endpoint_row = next(
+                (
+                    item for item in notifications.list_endpoints(user_id=principal.user_id)
+                    if item["channel"] == "ilink" and item["channel_instance_id"] == bot_user_id
+                ),
+                None,
+            )
+            if endpoint_row is not None:
+                notifications._ensure_declared_routes_for_endpoint(str(endpoint_row["id"]))
         endpoint = next(
             (
                 item for item in notifications.list_endpoints(user_id=principal.user_id)

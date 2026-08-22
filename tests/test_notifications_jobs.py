@@ -13,6 +13,7 @@ from server.notifications import (
     ChannelRegistry,
     DeliveryResult,
     ILinkChannel,
+    NotificationError,
     NotificationService,
     PermanentDeliveryError,
     TelegramChannel,
@@ -437,6 +438,116 @@ class NotificationAndJobTests(unittest.TestCase):
             external_message_id="m-1", text="random hello", sender_id="s-1",
         )
         self.assertEqual(result, "localtest · test\nrandom hello")
+
+    def test_telegram_rebind_does_not_redeclare_deleted_routes(self) -> None:
+        runtime = TelegramRuntime(self.temporary.database, self.notifications, TelegramChannel())
+
+        def bind_once(message_id: int, update_id: int) -> None:
+            with patch("server.telegram.threading.Thread"), patch.object(runtime, "_api") as api:
+                api.return_value = {"ok": True, "result": {"id": 1, "username": "bot"}}
+                result = runtime.issue_bind_code("tok", 1, "d")
+                runtime._process_update(
+                    runtime._bots["tok"],
+                    {
+                        "update_id": update_id,
+                        "message": {"message_id": message_id, "chat": {"id": 222}, "text": result["code"]},
+                    },
+                )
+
+        bind_once(message_id=1, update_id=1)
+        endpoints = [
+            item for item in self.notifications.list_endpoints(user_id=1)
+            if item["channel"] == "telegram"
+        ]
+        self.assertEqual(len(endpoints), 1)
+        routes = self.notifications.list_routes(user_id=1, endpoint_id=endpoints[0]["id"])
+        fallback = next(route for route in routes if route["is_fallback"])
+        self.notifications.delete_route(user_id=1, route_id=fallback["id"])
+        bind_once(message_id=2, update_id=2)
+        after = self.notifications.list_routes(user_id=1, endpoint_id=endpoints[0]["id"])
+        self.assertFalse(any(route["is_fallback"] for route in after))
+
+    def test_re_registered_endpoint_keeps_custom_routes(self) -> None:
+        endpoint = self.notifications.register_endpoint(
+            user_id=1,
+            app_id="moengine-console",
+            channel="test",
+            device_name="Test device",
+            endpoint={"address": "one"},
+        )
+        routes = self.notifications.list_routes(user_id=1, endpoint_id=endpoint["id"])
+        nk = next(route for route in routes if route["prefix"] == "nk ")
+        self.notifications.delete_route(user_id=1, route_id=nk["id"])
+        self.notifications.register_endpoint(
+            user_id=1,
+            app_id="moengine-console",
+            channel="test",
+            device_name="Test device",
+            endpoint={"address": "one"},
+        )
+        after = self.notifications.list_routes(user_id=1, endpoint_id=endpoint["id"])
+        self.assertFalse(any(route["prefix"] == "nk " for route in after))
+
+    def test_create_route_rejects_duplicate_prefix_and_fallback(self) -> None:
+        endpoint = self.notifications.register_endpoint(
+            user_id=1,
+            app_id="moengine-console",
+            channel="test",
+            device_name="Test device",
+            endpoint={"address": "one"},
+        )
+        with self.assertRaises(NotificationError):
+            self.notifications.create_route(
+                user_id=1, endpoint_id=endpoint["id"], prefix="nk ",
+                target_app_id="notekit", handler_name="rpost",
+                strip_prefix=True, is_fallback=False,
+            )
+        with self.assertRaises(NotificationError):
+            self.notifications.create_route(
+                user_id=1, endpoint_id=endpoint["id"], prefix=None,
+                target_app_id="localtest", handler_name="all",
+                strip_prefix=True, is_fallback=True,
+            )
+
+
+    def test_stale_routes_do_not_crash_dispatch(self) -> None:
+        endpoint = self.notifications.register_endpoint(
+            user_id=1,
+            app_id="moengine-console",
+            channel="test",
+            device_name="Test device",
+            endpoint={"address": "one"},
+        )
+        now = int(time.time())
+        with self.temporary.database.transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO inbound_routes(id, endpoint_id, prefix, target_app_id, handler_name,
+                    strip_prefix, is_fallback, priority, enabled, created_at, updated_at)
+                VALUES (?, ?, 'stale-app ', 'removed-app', 'ghost', 1, 0, 0, 1, ?, ?)
+                """,
+                (f"mr_stale_app_{now}", endpoint["id"], now, now),
+            )
+            connection.execute(
+                """
+                INSERT INTO inbound_routes(id, endpoint_id, prefix, target_app_id, handler_name,
+                    strip_prefix, is_fallback, priority, enabled, created_at, updated_at)
+                VALUES (?, ?, 'stale-handler ', 'localtest', 'ghost', 1, 0, 0, 1, ?, ?)
+                """,
+                (f"mr_stale_handler_{now}", endpoint["id"], now, now),
+            )
+        for text, message_id in (("stale-app hello", "m-app"), ("stale-handler hello", "m-handler")):
+            result = self.notifications.dispatch_inbound(
+                endpoint_id=endpoint["id"], channel="test",
+                external_message_id=message_id, text=text, sender_id="s-1",
+            )
+            self.assertIsNone(result)
+        with self.temporary.database.reading() as connection:
+            rows = connection.execute(
+                "SELECT status, error FROM inbound_receipts WHERE external_message_id IN ('m-app', 'm-handler') ORDER BY external_message_id"
+            ).fetchall()
+        self.assertEqual([row["status"] for row in rows], ["failed", "failed"])
+        self.assertTrue(all("stale route" in (row["error"] or "") for row in rows))
 
 
 if __name__ == "__main__":

@@ -494,6 +494,7 @@ class NotificationService:
                 """,
                 (user_id, channel, serialized),
             ).fetchone()
+            is_new = existing is None
             endpoint_id = existing["id"] if existing else f"me_{secrets.token_urlsafe(18)}"
             connection.execute(
                 """
@@ -511,7 +512,8 @@ class NotificationService:
                     device_name.strip(), json.dumps(driver.capabilities), serialized, now, now,
                 ),
             )
-        self._ensure_declared_routes_for_endpoint(str(endpoint_id))
+        if is_new:
+            self._ensure_declared_routes_for_endpoint(str(endpoint_id))
         return next(item for item in self.list_endpoints(user_id=user_id) if item["id"] == endpoint_id)
 
     def _ensure_declared_routes_for_endpoint(self, endpoint_id: str) -> None:
@@ -698,6 +700,20 @@ class NotificationService:
                 raise NotificationNotFound(endpoint_id)
             if "inbound" not in json.loads(endpoint["capabilities_json"]):
                 raise NotificationError("Endpoint does not support inbound messages")
+            if is_fallback:
+                duplicate = connection.execute(
+                    "SELECT 1 FROM inbound_routes WHERE endpoint_id=? AND is_fallback=1",
+                    (endpoint_id,),
+                ).fetchone()
+                if duplicate is not None:
+                    raise NotificationError("This channel already has a fallback route")
+            else:
+                duplicate = connection.execute(
+                    "SELECT 1 FROM inbound_routes WHERE endpoint_id=? AND is_fallback=0 AND prefix=?",
+                    (endpoint_id, prefix),
+                ).fetchone()
+                if duplicate is not None:
+                    raise NotificationError(f"A route with prefix {prefix!r} already exists")
             connection.execute(
                 """
                 INSERT INTO inbound_routes(id, endpoint_id, prefix, target_app_id, handler_name,
@@ -802,8 +818,16 @@ class NotificationService:
         routed_text = text
         if route["strip_prefix"] and route["prefix"]:
             routed_text = text[len(route["prefix"]):]
-        app = self.registry.get(route["target_app_id"])
-        handler = app.inbound_handlers[route["handler_name"]]
+        try:
+            app = self.registry.get(route["target_app_id"])
+            handler = app.inbound_handlers[route["handler_name"]]
+        except KeyError as exc:
+            with self.database.transaction() as connection:
+                connection.execute(
+                    "UPDATE inbound_receipts SET status='failed', error=? WHERE id=?",
+                    (f"stale route ({exc})", receipt_id),
+                )
+            return None
         try:
             result = handler(
                 InboundContext(

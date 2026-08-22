@@ -317,7 +317,7 @@ class TelegramRuntime:
     ) -> None:
         user_id = int(pending["user_id"])
         device_name = str(pending.get("device_name", ""))
-        endpoint_id = self._ensure_endpoint(
+        endpoint_id, created = self._ensure_endpoint(
             user_id,
             runtime.token,
             username=runtime.username,
@@ -327,7 +327,8 @@ class TelegramRuntime:
         with self._lock:
             runtime.bound_users.add(user_id)
             runtime.chat_ids[user_id] = chat_id
-        self.notifications._ensure_declared_routes_for_endpoint(endpoint_id)
+        if created:
+            self.notifications._ensure_declared_routes_for_endpoint(endpoint_id)
         try:
             self.send(runtime.token, chat_id, "绑定成功,可以开始使用 Telegram 收发消息了。")
         except Exception:
@@ -337,7 +338,7 @@ class TelegramRuntime:
 
     def _ensure_endpoint(
         self, user_id: int, token: str, *, username: str, chat_id: int, device_name: str
-    ) -> str:
+    ) -> tuple[str, bool]:
         now = int(time.time())
         endpoint_json = json.dumps(
             {
@@ -363,7 +364,7 @@ class TelegramRuntime:
                     """,
                     (endpoint_json, device_name, now, row["id"]),
                 )
-                return str(row["id"])
+                return str(row["id"]), False
             endpoint_id = f"me_{secrets.token_urlsafe(18)}"
             connection.execute(
                 """
@@ -374,7 +375,7 @@ class TelegramRuntime:
                 """,
                 (endpoint_id, user_id, token, device_name, endpoint_json, now, now),
             )
-            return endpoint_id
+            return endpoint_id, True
 
     def _endpoint_id_for_user(self, token: str, user_id: int) -> str | None:
         with self.database.reading() as connection:

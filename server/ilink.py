@@ -126,7 +126,6 @@ class ILinkRuntime:
                 )
             except Exception:
                 logging.exception("Could not initialize iLink bot for endpoint %s", row["id"])
-        self.notifications.ensure_declared_inbound_routes()
         self._started = True
         self._keepalive_thread = threading.Thread(
             name="moengine-ilink-keepalive", daemon=True, target=self._keepalive_loop
@@ -162,10 +161,10 @@ class ILinkRuntime:
         device_name: str,
         keep_alive: bool,
         enabled: bool = True,
-    ) -> None:
+    ) -> tuple[str, bool]:
         if not bot_user_id or not token:
             raise RuntimeError("iLink bot_user_id and token are required")
-        endpoint_id = self._ensure_endpoint(
+        endpoint_id, created = self._ensure_endpoint(
             bot_user_id,
             token=token,
             base_url=base_url,
@@ -194,6 +193,7 @@ class ILinkRuntime:
             self._renewal_sent.discard(bot_user_id)
         if self._started and enabled:
             self._start_poll_thread(bot)
+        return endpoint_id, created
 
     def remove_bot(self, bot_user_id: str, *, stop_thread: bool = True) -> None:
         if stop_thread:
@@ -247,7 +247,7 @@ class ILinkRuntime:
         device_name: str,
         keep_alive: bool,
         enabled: bool,
-    ) -> str:
+    ) -> tuple[str, bool]:
         now = int(time.time())
         endpoint_json = json.dumps(
             {
@@ -274,7 +274,7 @@ class ILinkRuntime:
                     """,
                     (endpoint_json, device_name, int(keep_alive), int(enabled), now, row["id"]),
                 )
-                return str(row["id"])
+                return str(row["id"]), False
             endpoint_id = f"me_{secrets.token_urlsafe(18)}"
             connection.execute(
                 """
@@ -286,7 +286,7 @@ class ILinkRuntime:
                 (endpoint_id, user_id, bot_user_id, device_name, endpoint_json,
                  int(enabled), int(keep_alive), now, now),
             )
-            return endpoint_id
+            return endpoint_id, True
 
     def _start_poll_thread(self, bot: ILinkBot) -> None:
         stop = threading.Event()

@@ -682,6 +682,7 @@ class ApiTests(unittest.TestCase):
 
         runtime = self.app.extensions["engine_runtime"]
         with unittest.mock.patch.object(runtime.ilink, "add_bot") as add_bot:
+            add_bot.return_value = ("me_ilink", True)
             bind = self.client.post(
                 f"{app_url}/ilink/bind",
                 headers=headers,
