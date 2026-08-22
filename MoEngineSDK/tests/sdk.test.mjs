@@ -9,6 +9,8 @@ import {
   createMoEngineClient,
   diffLatestRecords,
   isAuthGrant,
+  NotEnumerableError,
+  ReadOnlySpaceError,
 } from '../dist/index.js'
 
 const jsonResponse = (value, status = 200) =>
@@ -562,6 +564,136 @@ test('diffLatestRecords keeps merge policy outside transport code', () => {
   assert.equal(diff.toLocal.get('a').updated, 3)
   assert.equal(diff.toLocal.has('deleted'), false)
   assert.equal(diff.toRemote.get('local').updated, 1)
+})
+
+test('KvStore over the default user space reads and writes like async localStorage', async () => {
+  const seq = { current: 0 }
+  const calls = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example/',
+    appId: 'notekit',
+    accessToken: async () => 'token-1',
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), init })
+      const body = JSON.parse(init.body)
+      const saved = (body.items ?? []).map((item) => ({
+        namespace: item.namespace,
+        collection: item.collection,
+        key: item.key,
+        server_seq: ++seq.current,
+      }))
+      return jsonResponse({
+        saved,
+        changes: [],
+        next_cursor: seq.current,
+        has_more: false,
+        server_time: 100,
+      })
+    },
+  })
+
+  const kv = await client.openKv()
+  assert.equal(kv.isEnumerable, true)
+  await kv.setItem('theme', { dark: true })
+  assert.deepEqual(await kv.getItem('theme'), { dark: true })
+  assert.deepEqual(await kv.entries(), [['theme', { dark: true }]])
+  assert.deepEqual(await kv.keys(), ['theme'])
+  assert.equal(await kv.size(), 1)
+  await kv.removeItem('theme')
+  assert.equal(await kv.getItem('theme'), null)
+  assert.deepEqual(await kv.entries(), [])
+})
+
+test('paste spaces write through and read by key without enumeration', async () => {
+  const pasteSpace = {
+    id: 'paste:abc',
+    owner_user_id: null,
+    access_mode: 'public_rw',
+    public_key: 'abc',
+    metadata: {},
+    enumerable: false,
+    record_count: 0,
+    file_grant_count: 0,
+    created_at: 1,
+    updated_at: 1,
+  }
+  const readFlags = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example/',
+    appId: 'notekit',
+    accessToken: null,
+    fetch: async (url, init) => {
+      const path = String(url)
+      if (path.endsWith('/pastes')) {
+        return jsonResponse(pasteSpace)
+      }
+      if (path.includes('/spaces/')) {
+        return jsonResponse(pasteSpace)
+      }
+      if (path.endsWith('/sync')) {
+        const body = JSON.parse(init.body)
+        readFlags.push(body.read)
+        const saved = (body.items ?? []).map((item, index) => ({
+          ...item,
+          server_seq: index + 1,
+        }))
+        return jsonResponse({ saved, changes: [], next_cursor: 1, has_more: false, server_time: 100 })
+      }
+      if (path.includes('/records/')) {
+        const key = decodeURIComponent(path.split('/').pop())
+        return jsonResponse({ record: { value: key === 'content' ? 'hello' : null } })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    },
+  })
+
+  const paste = await client.createPaste()
+  assert.equal(paste.id, 'paste:abc')
+  const kv = await client.openKv({ spaceId: paste.id })
+  assert.equal(kv.isEnumerable, false)
+  await kv.setItem('content', 'hello')
+  assert.equal(await kv.getItem('content'), 'hello')
+  assert.deepEqual(readFlags, [false])
+  await assert.rejects(() => kv.keys(), NotEnumerableError)
+  await assert.rejects(() => kv.entries(), NotEnumerableError)
+})
+
+test('public_read spaces reject writes client-side', async () => {
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example/',
+    appId: 'notekit',
+    accessToken: async () => 'token-1',
+    fetch: async (url, init) => {
+      const path = String(url)
+      if (path.includes('/spaces/')) {
+        return jsonResponse({
+          id: 'share:1',
+          owner_user_id: 1,
+          access_mode: 'public_read',
+          public_key: 'x',
+          metadata: {},
+          enumerable: true,
+          record_count: 0,
+          file_grant_count: 0,
+          created_at: 1,
+          updated_at: 1,
+        })
+      }
+      if (path.endsWith('/sync')) {
+        const body = JSON.parse(init.body)
+        const saved = (body.items ?? []).map((item, index) => ({
+          ...item,
+          server_seq: index + 1,
+        }))
+        return jsonResponse({ saved, changes: [], next_cursor: 1, has_more: false, server_time: 100 })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    },
+  })
+
+  const kv = await client.openKv({ spaceId: 'share:1' })
+  await assert.rejects(() => kv.setItem('a', 1), ReadOnlySpaceError)
+  assert.equal(await kv.getItem('a'), null)
 })
 
 test('package exposes CommonJS and a browser global bundle', async () => {

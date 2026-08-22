@@ -21,6 +21,25 @@ class AccessDenied(RecordError):
     pass
 
 
+def authorize_space(
+    *,
+    space: sqlite3.Row,
+    principal_user_id: int | None,
+    wants_write: bool,
+) -> None:
+    is_owner = (
+        principal_user_id is not None
+        and principal_user_id == space["owner_user_id"]
+    )
+    mode = space["access_mode"]
+    if mode == "private" and not is_owner:
+        raise AccessDenied("This space is private")
+    if mode == "public_read" and wants_write and not is_owner:
+        raise AccessDenied("This public space is read-only")
+    if mode not in {"private", "public_read", "public_rw"}:
+        raise AccessDenied("Unsupported space access mode")
+
+
 @dataclass(frozen=True, slots=True)
 class RecordWrite:
     namespace: str
@@ -81,6 +100,7 @@ class RecordStore:
         cursor: int,
         limit: int,
         items: Iterable[RecordWrite],
+        read: bool = True,
         projector: RecordProjector | None = None,
         projection_services: Mapping[str, Any] | None = None,
     ) -> SyncPage:
@@ -91,6 +111,8 @@ class RecordStore:
             raise RecordError(f"limit must be between 1 and {self.max_batch_size}")
         if len(writes) > self.max_batch_size:
             raise RecordError(f"items cannot exceed {self.max_batch_size}")
+        if not isinstance(read, bool):
+            raise RecordError("read must be a boolean")
 
         if space_id is None:
             if principal_user_id is None:
@@ -105,6 +127,8 @@ class RecordStore:
                 principal_user_id=principal_user_id,
                 wants_write=bool(writes),
             )
+            if read and not self._is_enumerable(space):
+                raise AccessDenied("This space does not allow enumerating its records")
             self._validate_writes(writes)
             saved = self._write_records(
                 connection,
@@ -117,17 +141,20 @@ class RecordStore:
                 projection_services=projection_services,
             )
 
-            rows = connection.execute(
-                """
-                SELECT namespace, collection, record_key, value_json,
-                       status, server_seq, synced_at
-                FROM records
-                WHERE app_id = ? AND space_id = ? AND server_seq > ?
-                ORDER BY server_seq ASC
-                LIMIT ?
-                """,
-                (app_id, space_id, cursor, limit + 1),
-            ).fetchall()
+            if read:
+                rows = connection.execute(
+                    """
+                    SELECT namespace, collection, record_key, value_json,
+                           status, server_seq, synced_at
+                    FROM records
+                    WHERE app_id = ? AND space_id = ? AND server_seq > ?
+                    ORDER BY server_seq ASC
+                    LIMIT ?
+                    """,
+                    (app_id, space_id, cursor, limit + 1),
+                ).fetchall()
+            else:
+                rows = ()
 
         has_more = len(rows) > limit
         page_rows = rows[:limit]
@@ -257,6 +284,8 @@ class RecordStore:
                 principal_user_id=principal_user_id,
                 wants_write=False,
             )
+            if not self._is_enumerable(space):
+                return False
             row = connection.execute(
                 """
                 SELECT 1
@@ -267,6 +296,35 @@ class RecordStore:
                 (app_id, space_id, cursor),
             ).fetchone()
         return row is not None
+
+    def get_record(
+        self,
+        *,
+        app_id: str,
+        principal_user_id: int | None,
+        space_id: str,
+        namespace: str,
+        collection: str,
+        key: str,
+    ) -> dict[str, Any] | None:
+        with self.database.reading() as connection:
+            space = self._get_space(connection, app_id, space_id)
+            self._authorize(
+                space=space,
+                principal_user_id=principal_user_id,
+                wants_write=False,
+            )
+            row = connection.execute(
+                """
+                SELECT value_json, status
+                FROM records
+                WHERE app_id = ? AND space_id = ? AND namespace = ? AND collection = ? AND record_key = ?
+                """,
+                (app_id, space_id, namespace, collection, key),
+            ).fetchone()
+        if row is None or int(row["status"]) == -2:
+            return None
+        return {"value": json.loads(row["value_json"])}
 
     def purge_expired_tombstones(self, *, ttl_days: int = 30, now: int | None = None) -> int:
         current_time = int(time.time()) if now is None else now
@@ -300,7 +358,7 @@ class RecordStore:
     def _get_space(connection: sqlite3.Connection, app_id: str, space_id: str) -> sqlite3.Row:
         row = connection.execute(
             """
-            SELECT app_id, id, owner_user_id, access_mode
+            SELECT app_id, id, owner_user_id, access_mode, metadata_json
             FROM spaces WHERE app_id = ? AND id = ?
             """,
             (app_id, space_id),
@@ -316,17 +374,19 @@ class RecordStore:
         principal_user_id: int | None,
         wants_write: bool,
     ) -> None:
-        is_owner = (
-            principal_user_id is not None
-            and principal_user_id == space["owner_user_id"]
+        authorize_space(
+            space=space,
+            principal_user_id=principal_user_id,
+            wants_write=wants_write,
         )
-        mode = space["access_mode"]
-        if mode == "private" and not is_owner:
-            raise AccessDenied("This space is private")
-        if mode == "public_read" and wants_write and not is_owner:
-            raise AccessDenied("This public space is read-only")
-        if mode not in {"private", "public_read", "public_rw"}:
-            raise AccessDenied("Unsupported space access mode")
+
+    @staticmethod
+    def _is_enumerable(space: sqlite3.Row) -> bool:
+        try:
+            metadata = json.loads(space["metadata_json"]) if space["metadata_json"] else {}
+        except (TypeError, ValueError):
+            metadata = {}
+        return bool(metadata.get("_moengine_enumerable", True))
 
     @staticmethod
     def _validate_writes(writes: tuple[RecordWrite, ...]) -> None:

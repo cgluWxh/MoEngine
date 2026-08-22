@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 import json
+import secrets
+import time
 from dataclasses import dataclass
 from typing import Any
 
 from server.db import Database
 from server.grants import AccessGrantStore, key_hash
+from server.records import authorize_space
 
 
 class SpaceError(ValueError):
+    pass
+
+
+class SpaceNotFound(SpaceError):
     pass
 
 
@@ -101,6 +108,55 @@ class SpaceStore:
             has_more=has_more,
         )
 
+    def get(
+        self,
+        *,
+        app_id: str,
+        principal_user_id: int | None,
+        space_id: str,
+    ) -> dict[str, Any]:
+        with self.database.reading() as connection:
+            row = connection.execute(
+                """
+                SELECT s.*,
+                    (SELECT COUNT(*) FROM records r
+                     WHERE r.app_id=s.app_id AND r.space_id=s.id AND r.status!=-2)
+                        AS record_count
+                FROM spaces s
+                WHERE s.app_id=? AND s.id=?
+                """,
+                (app_id, space_id),
+            ).fetchone()
+            if row is None:
+                raise SpaceNotFound(f"Unknown space: {app_id}/{space_id}")
+            authorize_space(
+                space=row,
+                principal_user_id=principal_user_id,
+                wants_write=False,
+            )
+            return self._serialize(connection, row)
+
+    def create_anonymous(self, *, app_id: str, kind: str = "paste") -> dict[str, Any]:
+        token = secrets.token_urlsafe(32)
+        space_id = f"{kind}:{token}"
+        now = int(time.time())
+        metadata = {"_moengine_enumerable": False, "_moengine_kind": kind}
+        with self.database.transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO spaces(
+                    app_id, id, owner_user_id, access_mode, public_key,
+                    metadata_json, created_at, updated_at
+                ) VALUES (?, ?, NULL, 'public_rw', ?, ?, ?, ?)
+                """,
+                (
+                    app_id, space_id, token,
+                    json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
+                    now, now,
+                ),
+            )
+        return self.get(app_id=app_id, principal_user_id=None, space_id=space_id)
+
     def delete_owned(self, *, app_id: str, owner_user_id: int, space_id: str) -> None:
         with self.database.transaction(immediate=True) as connection:
             row = connection.execute(
@@ -133,12 +189,14 @@ class SpaceStore:
                 (row["app_id"], key_hash(str(public_key))),
             ).fetchone()
             file_grant_count = int(count["count"])
+        metadata = json.loads(row["metadata_json"]) if row["metadata_json"] else {}
         return {
             "id": row["id"],
             "owner_user_id": row["owner_user_id"],
             "access_mode": row["access_mode"],
             "public_key": public_key,
-            "metadata": json.loads(row["metadata_json"]),
+            "metadata": metadata,
+            "enumerable": bool(metadata.get("_moengine_enumerable", True)),
             "record_count": int(row["record_count"]),
             "file_grant_count": file_grant_count,
             "created_at": row["created_at"],

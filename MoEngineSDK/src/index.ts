@@ -24,6 +24,7 @@ export { SettingsApi } from './settings'
 export type { UpdateUserSettingsRequest, UserSettings } from './settings'
 export { RecordsApi, recordIdentity, TOMBSTONE_STATUS } from './records'
 export type {
+  GetRecordRequest,
   PullAllRequest,
   PullResult,
   RecordChange,
@@ -35,6 +36,8 @@ export type {
   SyncStatus,
   SyncStatusRequest,
 } from './records'
+export { KvStore, MemoryKvStorage, IndexedDbKvStorage, NotEnumerableError, ReadOnlySpaceError } from './kv'
+export type { IndexedDbKvStorageOptions, KvChangeEvent, KvStorage, OpenKvOptions } from './kv'
 export { SpacesApi } from './spaces'
 export type { MoEngineSpace, SpaceAccessMode, SpaceListOptions, SpaceListResult } from './spaces'
 export { diffLatestRecords, MemoryPendingQueue, SyncManager } from './sync'

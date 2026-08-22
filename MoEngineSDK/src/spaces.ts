@@ -5,10 +5,11 @@ export type SpaceAccessMode = 'private' | 'public_read' | 'public_rw'
 
 export interface MoEngineSpace {
   readonly id: string
-  readonly owner_user_id: number
+  readonly owner_user_id: number | null
   readonly access_mode: SpaceAccessMode
   readonly public_key: string | null
   readonly metadata: Readonly<Record<string, JsonValue>>
+  readonly enumerable: boolean
   readonly record_count: number
   readonly file_grant_count: number
   readonly created_at: number
@@ -50,6 +51,20 @@ export class SpacesApi {
     return this.http.requestVoid(
       `${this.basePath()}/${encodeURIComponent(spaceId)}`,
       { method: 'DELETE', signal },
+    )
+  }
+
+  get(spaceId: string, signal?: AbortSignal): Promise<MoEngineSpace> {
+    return this.http.requestJson<MoEngineSpace>(
+      `${this.basePath()}/${encodeURIComponent(spaceId)}`,
+      { signal },
+    )
+  }
+
+  createPaste(signal?: AbortSignal): Promise<MoEngineSpace> {
+    return this.http.requestJson<MoEngineSpace>(
+      `/api/v1/apps/${encodeURIComponent(this.appId)}/pastes`,
+      { method: 'POST', signal },
     )
   }
 

@@ -146,6 +146,120 @@ class RecordStoreTests(unittest.TestCase):
         )
         self.assertEqual(page.changes, ())
 
+    def test_non_enumerable_space_blocks_enumeration_but_allows_point_read(self) -> None:
+        now = int(time.time())
+        with self.temporary.database.transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO spaces(
+                    app_id, id, owner_user_id, access_mode,
+                    metadata_json, created_at, updated_at
+                ) VALUES ('notekit', 'paste:abc', NULL, 'public_rw',
+                          '{"_moengine_enumerable": false}', ?, ?)
+                """,
+                (now, now),
+            )
+
+        page = self.records.sync(
+            app_id="notekit",
+            principal_user_id=None,
+            space_id="paste:abc",
+            cursor=0,
+            limit=10,
+            items=(RecordWrite("kv", "main", "a", "hello"),),
+            read=False,
+        )
+        self.assertEqual(len(page.saved), 1)
+        self.assertEqual(page.changes, ())
+        self.assertFalse(page.has_more)
+
+        with self.assertRaises(AccessDenied):
+            self.records.sync(
+                app_id="notekit",
+                principal_user_id=None,
+                space_id="paste:abc",
+                cursor=0,
+                limit=10,
+                items=(),
+            )
+
+        self.assertFalse(
+            self.records.needs_sync(
+                app_id="notekit",
+                principal_user_id=None,
+                space_id="paste:abc",
+                cursor=0,
+            )
+        )
+
+        record = self.records.get_record(
+            app_id="notekit",
+            principal_user_id=None,
+            space_id="paste:abc",
+            namespace="kv",
+            collection="main",
+            key="a",
+        )
+        self.assertEqual(record, {"value": "hello"})
+        self.assertIsNone(
+            self.records.get_record(
+                app_id="notekit",
+                principal_user_id=None,
+                space_id="paste:abc",
+                namespace="kv",
+                collection="main",
+                key="missing",
+            )
+        )
+
+    def test_point_read_requires_read_access_and_hides_tombstones(self) -> None:
+        self.records.sync(
+            app_id="notekit",
+            principal_user_id=1,
+            space_id=None,
+            cursor=0,
+            limit=10,
+            items=(RecordWrite("kv", "main", "k", {"n": 1}),),
+        )
+        record = self.records.get_record(
+            app_id="notekit",
+            principal_user_id=1,
+            space_id="user:1",
+            namespace="kv",
+            collection="main",
+            key="k",
+        )
+        self.assertEqual(record, {"value": {"n": 1}})
+
+        with self.assertRaises(AccessDenied):
+            self.records.get_record(
+                app_id="notekit",
+                principal_user_id=None,
+                space_id="user:1",
+                namespace="kv",
+                collection="main",
+                key="k",
+            )
+
+        self.records.sync(
+            app_id="notekit",
+            principal_user_id=1,
+            space_id="user:1",
+            cursor=10,
+            limit=10,
+            items=(RecordWrite("kv", "main", "k", None, status=-2),),
+        )
+        self.assertIsNone(
+            self.records.get_record(
+                app_id="notekit",
+                principal_user_id=1,
+                space_id="user:1",
+                namespace="kv",
+                collection="main",
+                key="k",
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

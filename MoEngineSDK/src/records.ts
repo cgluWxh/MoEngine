@@ -31,6 +31,7 @@ export interface SyncRequest<TValue = JsonValue> {
   readonly items?: readonly RecordWrite<TValue>[]
   readonly limit?: number
   readonly spaceId?: string
+  readonly read?: boolean
   readonly signal?: AbortSignal
 }
 
@@ -67,6 +68,14 @@ export interface PullResult<TValue = JsonValue> {
   readonly pages: number
 }
 
+export interface GetRecordRequest {
+  readonly spaceId: string
+  readonly namespace: string
+  readonly collection: string
+  readonly key: string
+  readonly signal?: AbortSignal
+}
+
 export class RecordsApi {
   constructor(
     private readonly http: HttpClient,
@@ -82,6 +91,7 @@ export class RecordsApi {
           cursor: request.cursor,
           limit: request.limit,
           space_id: request.spaceId,
+          read: request.read,
           items: request.items ?? [],
         },
         signal: request.signal,
@@ -135,6 +145,31 @@ export class RecordsApi {
     }
 
     return { changes, nextCursor: cursor, serverTime, pages }
+  }
+
+  async getRecord<TValue = JsonValue>(request: GetRecordRequest): Promise<TValue | null> {
+    const path = `/api/v1/apps/${encodeURIComponent(this.appId)}/records/${encodeURIComponent(request.spaceId)}/${encodeURIComponent(request.namespace)}/${encodeURIComponent(request.collection)}/${request.key.split('/').map(encodeURIComponent).join('/')}`
+    try {
+      const payload = await this.http.requestJson<unknown>(path, {
+        method: 'GET',
+        signal: request.signal,
+      })
+      if (
+        !isObject(payload) ||
+        !isObject(payload.record) ||
+        !('value' in payload.record)
+      ) {
+        throw new MoEngineError('MoEngine returned an invalid record', {
+          kind: 'invalid_response',
+          url: this.http.url(path),
+          details: payload,
+        })
+      }
+      return payload.record.value as TValue
+    } catch (error: unknown) {
+      if (error instanceof MoEngineError && error.status === 404) return null
+      throw error
+    }
   }
 }
 

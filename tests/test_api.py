@@ -100,6 +100,49 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(logout.status_code, 204)
         self.assertEqual(self.client.get("/api/v1/auth/me", headers=headers).status_code, 401)
 
+    def test_anonymous_paste_space_write_and_point_read(self) -> None:
+        created = self.client.post("/api/v1/apps/notekit/pastes")
+        self.assertEqual(created.status_code, 200)
+        space = created.get_json()
+        self.assertTrue(space["id"].startswith("paste:"))
+        self.assertIsNone(space["owner_user_id"])
+        self.assertEqual(space["access_mode"], "public_rw")
+        self.assertFalse(space["enumerable"])
+
+        written = self.client.post(
+            "/api/v1/apps/notekit/sync",
+            json={
+                "cursor": 0,
+                "space_id": space["id"],
+                "read": False,
+                "items": [{"namespace": "kv", "collection": "main", "key": "content", "value": "hello"}],
+            },
+        )
+        self.assertEqual(written.status_code, 200)
+        self.assertEqual(len(written.get_json()["saved"]), 1)
+        self.assertEqual(written.get_json()["changes"], [])
+
+        read = self.client.get(
+            f"/api/v1/apps/notekit/records/{space['id']}/kv/main/content"
+        )
+        self.assertEqual(read.status_code, 200)
+        self.assertEqual(read.get_json()["record"], {"value": "hello"})
+
+        missing = self.client.get(
+            f"/api/v1/apps/notekit/records/{space['id']}/kv/main/nope"
+        )
+        self.assertEqual(missing.status_code, 404)
+
+        info = self.client.get(f"/api/v1/apps/notekit/spaces/{space['id']}")
+        self.assertEqual(info.status_code, 200)
+        self.assertFalse(info.get_json()["enumerable"])
+
+        denied = self.client.post(
+            "/api/v1/apps/notekit/sync",
+            json={"cursor": 0, "space_id": space["id"]},
+        )
+        self.assertEqual(denied.status_code, 403)
+
     def sso_establish_session(self) -> None:
         params = {
             "app_id": "notekit",

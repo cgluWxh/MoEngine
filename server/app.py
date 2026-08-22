@@ -40,7 +40,7 @@ from server.runtime import EngineRuntime
 from server.records import AccessDenied, RecordError, RecordStore, RecordWrite, SpaceNotFound
 from server.settings import SettingError, UserSettingsStore
 from server.shares import ShareAccessDenied, ShareError, ShareNotFound, ShareStore
-from server.spaces import OwnedSpaceNotFound, SpaceError, SpaceStore
+from server.spaces import OwnedSpaceNotFound, SpaceError, SpaceNotFound, SpaceStore
 
 
 def create_app(config: EngineConfig | None = None) -> Flask:
@@ -509,6 +509,9 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         principal = _principal(auth)
         try:
             items = tuple(_parse_record_write(item) for item in payload.get("items", []))
+            read = payload.get("read", True)
+            if not isinstance(read, bool):
+                raise RecordError("read must be a boolean")
             page = records.sync(
                 app_id=app_id,
                 principal_user_id=principal.user_id if principal else None,
@@ -516,6 +519,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                 cursor=int(payload.get("cursor", 0)),
                 limit=int(payload.get("limit", engine_config.sync_batch_size)),
                 items=items,
+                read=read,
                 projector=application.project_record,
                 projection_services=runtime_services,
             )
@@ -526,6 +530,32 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         except (RecordError, TypeError, ValueError) as exc:
             return jsonify(error="invalid_request", message=str(exc)), 400
         return jsonify(asdict(page))
+
+    @app.get(
+        "/api/v1/apps/<app_id>/records/<space_id>/<namespace>/<collection>/<path:record_key>"
+    )
+    def record_get(app_id: str, space_id: str, namespace: str, collection: str, record_key: str):
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        principal = _principal(auth)
+        try:
+            result = records.get_record(
+                app_id=app_id,
+                principal_user_id=principal.user_id if principal else None,
+                space_id=space_id,
+                namespace=namespace,
+                collection=collection,
+                key=record_key,
+            )
+        except SpaceNotFound as exc:
+            return jsonify(error="space_not_found", message=str(exc)), 404
+        except AccessDenied as exc:
+            return jsonify(error="forbidden", message=str(exc)), 403
+        if result is None:
+            return jsonify(error="record_not_found"), 404
+        return jsonify(record=result)
 
     @app.route("/api/v1/apps/<app_id>/sync/status", methods=["POST", "OPTIONS"])
     def sync_status(app_id: str):
@@ -821,7 +851,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
 
     @app.route(
         "/api/v1/apps/<app_id>/spaces/<path:space_id>",
-        methods=["DELETE", "OPTIONS"],
+        methods=["GET", "DELETE", "OPTIONS"],
     )
     def app_space(app_id: str, space_id: str):
         if request.method == "OPTIONS":
@@ -831,6 +861,18 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         except KeyError as exc:
             return jsonify(error="unknown_app", message=str(exc)), 404
         principal = _principal(auth)
+        if request.method == "GET":
+            try:
+                item = spaces.get(
+                    app_id=app_id,
+                    principal_user_id=principal.user_id if principal else None,
+                    space_id=space_id,
+                )
+                return jsonify(item)
+            except SpaceNotFound as exc:
+                return jsonify(error="space_not_found", message=str(exc)), 404
+            except AccessDenied as exc:
+                return jsonify(error="forbidden", message=str(exc)), 403
         if principal is None:
             return jsonify(error="unauthorized"), 401
         try:
@@ -842,6 +884,14 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             return "", 204
         except OwnedSpaceNotFound as exc:
             return jsonify(error="space_not_found", message=str(exc)), 404
+
+    @app.post("/api/v1/apps/<app_id>/pastes")
+    def create_paste(app_id: str):
+        try:
+            registry.get(app_id)
+        except KeyError as exc:
+            return jsonify(error="unknown_app", message=str(exc)), 404
+        return jsonify(spaces.create_anonymous(app_id=app_id, kind="paste"))
 
     @app.route(
         "/api/v1/apps/<app_id>/shares/<share_id>",

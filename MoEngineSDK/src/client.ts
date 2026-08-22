@@ -4,10 +4,13 @@ import { HttpClient } from './http'
 import { FilesApi } from './files'
 import { IlinkApi } from './ilink'
 import { JobsApi } from './jobs'
+import { KvStore } from './kv'
+import type { OpenKvOptions } from './kv'
 import { NotificationsApi } from './notifications'
 import { RecordsApi } from './records'
 import { SettingsApi } from './settings'
 import { SpacesApi } from './spaces'
+import type { MoEngineSpace } from './spaces'
 import { SyncManager } from './sync'
 import type { SyncAdapter, SyncManagerOptions } from './sync'
 import type { AccessTokenSource, FetchImplementation, JsonValue } from './types'
@@ -70,6 +73,22 @@ export class MoEngineClient {
       records: this.records,
       adapter,
     })
+  }
+
+  async openKv<TValue = JsonValue>(
+    options: OpenKvOptions = {}
+  ): Promise<KvStore<TValue>> {
+    let space: MoEngineSpace | undefined = options.space
+    if (space === undefined && options.spaceId !== undefined) {
+      space = await this.spaces.get(options.spaceId, options.signal)
+    }
+    const store = new KvStore<TValue>(this.records, { ...options, space })
+    await store.open({ signal: options.signal })
+    return store
+  }
+
+  createPaste(signal?: AbortSignal): Promise<MoEngineSpace> {
+    return this.spaces.createPaste(signal)
   }
 }
 

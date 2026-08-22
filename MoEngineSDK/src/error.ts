@@ -3,6 +3,7 @@ export type MoEngineErrorKind =
   | 'network'
   | 'timeout'
   | 'invalid_response'
+  | 'invalid_usage'
 
 export interface MoEngineErrorOptions {
   readonly kind: MoEngineErrorKind
