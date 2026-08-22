@@ -100,6 +100,65 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(logout.status_code, 204)
         self.assertEqual(self.client.get("/api/v1/auth/me", headers=headers).status_code, 401)
 
+    def sso_establish_session(self) -> None:
+        params = {
+            "app_id": "notekit",
+            "callback_url": "http://localhost:3000/v2/bootstrap.html",
+            "state": "test-state",
+        }
+        page = self.client.get("/auth/sso", query_string=params)
+        self.assertEqual(page.status_code, 200)
+        csrf = re.search(
+            r'name="csrf_token" value="([^"]+)"', page.get_data(as_text=True)
+        ).group(1)
+        response = self.client.post(
+            "/auth/sso",
+            data={**params, "csrf_token": csrf, "username": "alice", "password": "secret"},
+        )
+        self.assertEqual(response.status_code, 303)
+        self.assertIn("code=nec_", response.headers["Location"])
+
+    def sso_shows_login_form(self) -> bool:
+        params = {
+            "app_id": "notekit",
+            "callback_url": "http://localhost:3000/v2/bootstrap.html",
+            "state": "test-state",
+        }
+        page = self.client.get("/auth/sso", query_string=params)
+        return page.status_code == 200 and "csrf_token" in page.get_data(as_text=True)
+
+    def test_sso_logout_clears_session(self) -> None:
+        self.sso_establish_session()
+        self.assertFalse(self.sso_shows_login_form())
+
+        logout = self.client.post(
+            "/api/v1/auth/logout", headers={"Authorization": f"Bearer {self.login()}"}
+        )
+        self.assertEqual(logout.status_code, 204)
+        self.assertTrue(self.sso_shows_login_form())
+
+    def test_sso_logout_endpoint_redirects_to_allowed_next(self) -> None:
+        self.sso_establish_session()
+
+        response = self.client.get(
+            "/auth/sso/logout",
+            query_string={"next": "http://localhost:3000/v2/bootstrap.html"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.headers["Location"], "http://localhost:3000/v2/bootstrap.html"
+        )
+        self.assertTrue(self.sso_shows_login_form())
+
+    def test_sso_logout_endpoint_rejects_foreign_next(self) -> None:
+        self.sso_establish_session()
+
+        response = self.client.get(
+            "/auth/sso/logout", query_string={"next": "https://evil.example.com/x"}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/console/")
+
     def test_root_redirects_to_console(self) -> None:
         response = self.client.get("/")
         self.assertEqual(response.status_code, 302)

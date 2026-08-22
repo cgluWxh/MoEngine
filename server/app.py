@@ -473,7 +473,28 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         if principal is None:
             return jsonify(error="unauthorized"), 401
         auth.revoke(principal.token_id, principal.user_id)
+        session.clear()
         return "", 204
+
+    @app.get("/auth/sso/logout")
+    def sso_logout():
+        session.clear()
+        next_url = request.args.get("next", "")
+        if next_url:
+            try:
+                parsed = urlsplit(next_url)
+            except ValueError:
+                parsed = None
+            safe = False
+            if parsed is not None:
+                if not parsed.scheme and not parsed.netloc and next_url.startswith("/"):
+                    safe = True
+                elif parsed.scheme in ("http", "https") and parsed.netloc:
+                    origin = f"{parsed.scheme}://{parsed.netloc}"
+                    safe = origin in allowed_origins or origin == request.host_url.rstrip("/")
+            if safe:
+                return redirect(next_url, code=302)
+        return redirect("/console/", code=302)
 
     @app.route("/api/v1/apps/<app_id>/sync", methods=["POST", "OPTIONS"])
     def sync(app_id: str):

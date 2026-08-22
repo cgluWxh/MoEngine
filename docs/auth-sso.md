@@ -93,7 +93,15 @@ POST /api/v1/auth/logout
 Authorization: Bearer <access_token>
 ```
 
-客户端无论 revoke 请求是否成功，都应清除本地 token 和 bootstrap。这个接口只注销当前 App token，不清除浏览器的统一 SSO session；所以再次发起 SSO 时可以免输密码。
+这个接口注销当前 App token，并同时清除浏览器的统一 SSO session。客户端无论 revoke 请求是否成功，都应清除本地 token 和 bootstrap。注销之后再次访问 SSO 需要重新输密码。
+
+同源客户端（如控制台）直接调用该接口即可完成登出。跨源客户端（如 NoteKit 前端）无法通过普通 fetch 携带 SSO cookie，应改为跳转到：
+
+```text
+GET /auth/sso/logout?next=<允许的回调地址>
+```
+
+该 GET 接口清除统一 SSO session 后 302 跳回 `next`；`next` 会被校验为注册过的 app origin 或 engine 自身地址，否则回落到 `/console/`。跳回 NoteKit 的 `bootstrap.html` 后，本地已无 grant，SSO session 也已清除，于是显示登录页。
 
 ## 服务端安全边界
 
