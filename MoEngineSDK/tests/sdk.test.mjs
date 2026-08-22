@@ -6,6 +6,7 @@ import vm from 'node:vm'
 
 import {
   MoEngineError,
+  createGmFetch,
   createMoEngineClient,
   diffLatestRecords,
   isAuthGrant,
@@ -716,6 +717,61 @@ test('public_read spaces reject writes client-side', async () => {
   const kv = await client.openKv({ spaceId: 'share:1' })
   await assert.rejects(() => kv.setItem('a', 1), ReadOnlySpaceError)
   assert.equal(await kv.getItem('a'), null)
+})
+
+test('createGmFetch adapts GM_xmlhttpRequest for network requests', async () => {
+  const calls = []
+  const gmXmlHttpRequest = (details) => {
+    calls.push(details)
+    queueMicrotask(() => {
+      details.onload?.({
+        status: 200,
+        statusText: 'OK',
+        responseHeaders: 'content-type: application/json\r\nx-test: yes',
+        responseText: JSON.stringify({
+          saved: [],
+          changes: [],
+          next_cursor: 1,
+          has_more: false,
+          server_time: 1,
+        }),
+        finalUrl: details.url,
+      })
+    })
+    return { abort() {} }
+  }
+
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'gptweb',
+    accessToken: 'tok',
+    fetch: createGmFetch(gmXmlHttpRequest),
+  })
+
+  const page = await client.records.sync({ cursor: 0 })
+  assert.equal(page.next_cursor, 1)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, 'https://engine.example/api/v1/apps/gptweb/sync')
+  assert.equal(calls[0].method, 'POST')
+  assert.equal(calls[0].headers.authorization, 'Bearer tok')
+  assert.equal(JSON.parse(calls[0].data).cursor, 0)
+})
+
+test('createGmFetch aborts the GM request when the signal aborts', async () => {
+  let aborted = false
+  const gmXmlHttpRequest = (details) => ({
+    abort() {
+      aborted = true
+      details.onabort?.()
+    },
+  })
+
+  const fetchFn = createGmFetch(gmXmlHttpRequest)
+  const controller = new AbortController()
+  const promise = fetchFn('https://engine.example/x', { signal: controller.signal })
+  controller.abort()
+  await assert.rejects(promise)
+  assert.equal(aborted, true)
 })
 
 test('package exposes CommonJS and a browser global bundle', async () => {

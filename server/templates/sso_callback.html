@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>正在登录…</title>
+  </head>
+  <body style="margin:0;font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;color:#555;background:#fff8fa">
+    <p>登录成功，正在回到应用…（可关闭此窗口）</p>
+    <script>
+      (function () {
+        var params = new URLSearchParams(location.search);
+        var payload = {
+          type: 'moengine:sso',
+          state: params.get('state'),
+          code: params.get('code'),
+        };
+        try {
+          if (window.opener && payload.code && payload.state) {
+            window.opener.postMessage(payload, '*');
+          }
+        } catch (e) {}
+        setTimeout(function () {
+          try {
+            window.close();
+          } catch (e) {}
+        }, 150);
+      })();
+    </script>
+  </body>
+</html>

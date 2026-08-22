@@ -239,6 +239,10 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             mimetype="text/javascript",
         )
 
+    @app.get("/console/sso-callback.html")
+    def sso_callback():
+        return render_template("sso_callback.html")
+
     @app.post("/api/v1/auth/login")
     def login():
         payload = _json_object()
@@ -1323,9 +1327,17 @@ def _optional_string(value: Any) -> str | None:
 def _callback_allowed(application: Application, callback_url: str, config: EngineConfig) -> bool:
     if callback_url in application.config.callback_urls:
         return True
+    parsed = urlsplit(callback_url)
+    # 用户脚本固定回调页：仅允许平台 origin 上的这一个固定路径，无任意路径/任意 origin。
+    if (
+        parsed.scheme in {"http", "https"}
+        and not parsed.fragment
+        and f"{parsed.scheme}://{parsed.netloc}" == config.public_origin
+        and parsed.path == "/console/sso-callback.html"
+    ):
+        return True
     if application.id != "moengine-console":
         return False
-    parsed = urlsplit(callback_url)
     return (
         f"{parsed.scheme}://{parsed.netloc}" == config.public_origin
         and parsed.path == "/console/"
