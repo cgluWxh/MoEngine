@@ -11,7 +11,7 @@ from werkzeug.utils import safe_join
 
 from server.app_base import HttpContext
 
-_HASHED_ASSET = re.compile(r"-[0-9a-fA-F]{8,}\.[a-zA-Z0-9]+$")
+_HASHED_ASSET = re.compile(r"[.-][0-9a-fA-F]{8,}\.[a-zA-Z0-9]+$")
 _SERVICE_WORKER_NAMES = frozenset(
     {"sw.js", "service-worker.js", "serviceworker.js"}
 )

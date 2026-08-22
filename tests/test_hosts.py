@@ -230,5 +230,46 @@ class HostDispatchTests(unittest.TestCase):
         self.assertNotIn("Domain=", set_cookie)
 
 
+class NoteKitStaticHostTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        config = EngineConfig(data_dir=Path(self.temporary_directory.name))
+        self.app = create_app(config)
+        self.app.testing = True
+        self.client = HostBoundClient(self.app.test_client())
+
+    def tearDown(self) -> None:
+        self.temporary_directory.cleanup()
+
+    def test_notekit_serves_static_site_on_claimed_hosts(self) -> None:
+        for host in ("notekit.app.localhost:4532", "n.831.moe"):
+            root = self.client.get("/", headers={"Host": host})
+            self.assertEqual(root.status_code, 308, host)
+            self.assertEqual(root.headers["Location"], "/v2/")
+            home = self.client.get("/v2/", headers={"Host": host})
+            self.assertEqual(home.status_code, 200, host)
+            self.assertIn("text/html", home.content_type)
+            api = self.client.get("/api/v1/auth/me", headers={"Host": host})
+            self.assertNotEqual(api.status_code, 401, host)
+
+    def test_notekit_legacy_share_routes_redirect_into_spa(self) -> None:
+        for host in ("notekit.app.localhost:4532", "n.831.moe"):
+            for path, expected in (
+                ("/share?shareId=1-root-node", "/v2/?share=1-root-node"),
+                ("/share/1-root-node", "/v2/?share=1-root-node"),
+            ):
+                response = self.client.get(path, headers={"Host": host})
+                self.assertEqual(response.status_code, 308, (host, path))
+                self.assertEqual(response.headers["Location"], expected)
+            self.assertEqual(
+                self.client.get("/share", headers={"Host": host}).headers["Location"],
+                "/v2/",
+            )
+            self.assertEqual(
+                self.client.get("/share-manager/", headers={"Host": host}).headers["Location"],
+                "/v2/share-manager/",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
