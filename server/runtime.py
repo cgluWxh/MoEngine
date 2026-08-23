@@ -85,6 +85,11 @@ class EngineRuntime:
             )
         except Exception:
             logging.exception("MoEngine file tombstone cleanup failed")
+        try:
+            self.notifications.purge_expired_inbound_receipts(ttl_days=3)
+            self.notifications.purge_expired_notifications(ttl_days=14)
+        except Exception:
+            logging.exception("MoEngine notification history cleanup failed")
 
     def _delivery_loop(self) -> None:
         while not self._stop.is_set():

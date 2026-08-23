@@ -469,6 +469,28 @@ class NotificationService:
             ).fetchall()
             return [self._notification(connection, row) for row in rows]
 
+    def purge_expired_inbound_receipts(
+        self, *, ttl_days: int = 3, now: int | None = None
+    ) -> int:
+        current_time = int(time.time()) if now is None else now
+        cutoff = current_time - ttl_days * 86400
+        with self.database.transaction(immediate=True) as connection:
+            cursor = connection.execute(
+                "DELETE FROM inbound_receipts WHERE received_at < ?", (cutoff,)
+            )
+            return cursor.rowcount
+
+    def purge_expired_notifications(
+        self, *, ttl_days: int = 14, now: int | None = None
+    ) -> int:
+        current_time = int(time.time()) if now is None else now
+        cutoff = current_time - ttl_days * 86400
+        with self.database.transaction(immediate=True) as connection:
+            cursor = connection.execute(
+                "DELETE FROM notifications WHERE created_at < ?", (cutoff,)
+            )
+            return cursor.rowcount
+
     def get_notification(self, *, user_id: int, notification_id: str) -> dict[str, Any]:
         with self.database.reading() as connection:
             row = connection.execute(

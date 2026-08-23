@@ -80,6 +80,52 @@ class NotificationAndJobTests(unittest.TestCase):
         self.assertEqual(latest[0]["deliveries"][0]["endpoint_id"], endpoint["id"])
         self.assertEqual(len(self.fake.delivered), 1)
 
+    def test_expired_notification_history_is_purged(self) -> None:
+        endpoint = self.notifications.register_endpoint(
+            user_id=1, app_id="notekit", channel="test",
+            device_name="Test device", endpoint={"address": "one"},
+        )
+        expired = self.notifications.send(
+            user_id=1, app_id="notekit", title="Expired", body="Body"
+        )
+        retained = self.notifications.send(
+            user_id=1, app_id="notekit", title="Retained", body="Body"
+        )
+        now = int(time.time())
+        with self.temporary.database.transaction() as connection:
+            connection.execute(
+                "UPDATE notifications SET created_at=? WHERE id=?",
+                (now - 14 * 86400 - 1, expired["id"]),
+            )
+            connection.execute(
+                "UPDATE notifications SET created_at=? WHERE id=?",
+                (now - 14 * 86400, retained["id"]),
+            )
+            connection.execute(
+                "INSERT INTO inbound_receipts(id, channel, endpoint_id, external_message_id, received_at, route_id, status) VALUES (?, ?, ?, ?, ?, NULL, ?)",
+                ("old-receipt", "test", endpoint["id"], "old", now - 3 * 86400 - 1, "handled"),
+            )
+            connection.execute(
+                "INSERT INTO inbound_receipts(id, channel, endpoint_id, external_message_id, received_at, route_id, status) VALUES (?, ?, ?, ?, ?, NULL, ?)",
+                ("current-receipt", "test", endpoint["id"], "current", now - 3 * 86400, "handled"),
+            )
+
+        self.assertEqual(self.notifications.purge_expired_inbound_receipts(now=now), 1)
+        self.assertEqual(self.notifications.purge_expired_notifications(now=now), 1)
+        with self.temporary.database.reading() as connection:
+            receipt_ids = [row["id"] for row in connection.execute(
+                "SELECT id FROM inbound_receipts ORDER BY id"
+            )]
+            notification_ids = [row["id"] for row in connection.execute(
+                "SELECT id FROM notifications ORDER BY id"
+            )]
+            delivery_ids = [row["notification_id"] for row in connection.execute(
+                "SELECT notification_id FROM notification_deliveries ORDER BY notification_id"
+            )]
+        self.assertEqual(receipt_ids, ["current-receipt"])
+        self.assertEqual(notification_ids, [retained["id"]])
+        self.assertEqual(delivery_ids, [retained["id"]])
+
     def test_other_apps_keep_notification_urls(self) -> None:
         notification = self.notifications.send(
             user_id=1,
