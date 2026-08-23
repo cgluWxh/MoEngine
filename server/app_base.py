@@ -261,6 +261,37 @@ class AppRegistry:
                 raise KeyError(f"Unknown application: {app_id}") from exc
             raise KeyError(f"Application is not reloadable: {app_id}") from exc
 
+    def reloadable_modules(self) -> Mapping[str, str]:
+        """Return a stable app-id to package-name snapshot."""
+        return self._state.modules
+
+    def apply_app_list_changes(
+        self,
+        *,
+        remove_app_ids: set[str],
+        additions: tuple[tuple[Application, str], ...],
+    ) -> Mapping[str, Application]:
+        """Atomically remove and add discovered application packages."""
+        with self._write_lock:
+            state = self._state
+            apps = dict(state.apps)
+            modules = dict(state.modules)
+            removed: dict[str, Application] = {}
+            for app_id in remove_app_ids:
+                if app_id not in modules:
+                    raise ValueError(f"Application is not reloadable: {app_id}")
+                removed[app_id] = apps.pop(app_id)
+                modules.pop(app_id)
+            for application, module_name in additions:
+                if application.id in apps:
+                    raise ValueError(
+                        f"Application already registered: {application.id}"
+                    )
+                apps[application.id] = application
+                modules[application.id] = module_name
+            self._state = self._build_state(apps, modules)
+            return MappingProxyType(removed)
+
     def is_origin_allowed(self, origin: str) -> bool:
         return origin in self._state.origins
 

@@ -102,7 +102,12 @@ class AppHotReloaderTests(unittest.TestCase):
         self.registry = AppRegistry()
         self.registry.register(module.app, module_name=self.module_name)
         self.events: list[str] = []
-        self.reloader = AppHotReloader(self.registry, {"events": self.events})
+        self.reloader = AppHotReloader(
+            self.registry,
+            {"events": self.events},
+            apps_dir=self.root / self.top_package,
+            package_root=self.top_package,
+        )
 
     def tearDown(self) -> None:
         sys.path.remove(str(self.root))
@@ -114,6 +119,7 @@ class AppHotReloaderTests(unittest.TestCase):
 
     def _write_version(self, value: str, *, broken: bool = False) -> None:
         package = self.root / self.top_package / "demo"
+        (package / "app.py").write_text("# discovery marker\n", encoding="utf-8")
         helper = "this is not valid python !" if broken else f"VALUE = {value!r}\n"
         (package / "helper.py").write_text(helper, encoding="utf-8")
         (package / "__init__.py").write_text(
@@ -158,6 +164,42 @@ class AppHotReloaderTests(unittest.TestCase):
         self.assertIs(sys.modules[self.module_name], original_module)
         self.assertEqual(original.actions["value"].handler(None, {}), "old")
         self.assertEqual(self.events, [])
+
+    def test_detect_app_list_change_adds_and_removes_without_reloading_existing(self) -> None:
+        original = self.registry.get("reloadable")
+        self._write_version("changed-but-not-reloaded")
+        unchanged = self.reloader.detect_app_list_change()
+        self.assertEqual(unchanged.unchanged, ("reloadable",))
+        self.assertIs(self.registry.get("reloadable"), original)
+        self.assertEqual(original.display_name, "old")
+
+        second = self.root / self.top_package / "second"
+        second.mkdir()
+        (second / "app.py").write_text("# discovery marker\n", encoding="utf-8")
+        (second / "__init__.py").write_text(
+            "from server.app_base import AppConfig, Application\n"
+            "def lifecycle(name):\n"
+            "    return lambda services: services['events'].append(f'{name}:second')\n"
+            "app = Application(AppConfig(id='second', display_name='Second'),\n"
+            "    prepare=lifecycle('prepare'), activate=lifecycle('activate'),\n"
+            "    deactivate=lifecycle('deactivate'))\n",
+            encoding="utf-8",
+        )
+        added = self.reloader.detect_app_list_change()
+        self.assertEqual(added.added, ("second",))
+        self.assertIs(self.registry.get("reloadable"), original)
+        self.assertEqual(self.registry.get("second").display_name, "Second")
+
+        (self.root / self.top_package / "demo" / "app.py").unlink()
+        removed = self.reloader.detect_app_list_change()
+        self.assertEqual(removed.removed, ("reloadable",))
+        with self.assertRaises(KeyError):
+            self.registry.get("reloadable")
+        self.assertNotIn(self.module_name, sys.modules)
+        self.assertEqual(
+            self.events,
+            ["prepare:second", "activate:second", "deactivate:old"],
+        )
 
 
 if __name__ == "__main__":

@@ -13,17 +13,25 @@ from server.app_base import AppRegistry, Application
 from server.console import app as console_app
 
 
-def _discover_apps() -> list[tuple[Application, str]]:
-    apps_dir = Path(__file__).resolve().parent.parent / "apps"
+DEFAULT_APPS_DIR = Path(__file__).resolve().parent.parent / "apps"
+
+
+def _discover_module_names(
+    apps_dir: Path = DEFAULT_APPS_DIR,
+    package_root: str = "apps",
+) -> tuple[str, ...]:
     if not apps_dir.is_dir():
-        return []
+        return ()
+    return tuple(
+        f"{package_root}.{entry.name}"
+        for entry in sorted(p for p in apps_dir.iterdir() if p.is_dir())
+        if not entry.name.startswith(("_", ".")) and (entry / "app.py").is_file()
+    )
+
+
+def _discover_apps() -> list[tuple[Application, str]]:
     discovered: list[tuple[Application, str]] = []
-    for entry in sorted(p for p in apps_dir.iterdir() if p.is_dir()):
-        if entry.name.startswith("_") or entry.name.startswith("."):
-            continue
-        if not (entry / "app.py").is_file():
-            continue
-        module_name = f"apps.{entry.name}"
+    for module_name in _discover_module_names():
         module = importlib.import_module(module_name)
         app = getattr(module, "app", None)
         if isinstance(app, Application):
@@ -51,12 +59,28 @@ class AppReloadResult:
     current: Application
 
 
+@dataclass(frozen=True, slots=True)
+class AppListChangeResult:
+    added: tuple[str, ...]
+    removed: tuple[str, ...]
+    unchanged: tuple[str, ...]
+
+
 class AppHotReloader:
     """Explicitly reload one registered application's complete Python package."""
 
-    def __init__(self, registry: AppRegistry, services: Mapping[str, Any]) -> None:
+    def __init__(
+        self,
+        registry: AppRegistry,
+        services: Mapping[str, Any],
+        *,
+        apps_dir: Path = DEFAULT_APPS_DIR,
+        package_root: str = "apps",
+    ) -> None:
         self.registry = registry
         self.services = services
+        self.apps_dir = apps_dir
+        self.package_root = package_root
         self._lock = threading.Lock()
 
     def reload(self, app_id: str) -> AppReloadResult:
@@ -111,6 +135,79 @@ class AppHotReloader:
                 current=new_app,
             )
 
+    def detect_app_list_change(self) -> AppListChangeResult:
+        """Apply app-package additions/removals without reloading existing packages."""
+        with self._lock:
+            registered = dict(self.registry.reloadable_modules())
+            registered_by_module = {
+                module_name: app_id for app_id, module_name in registered.items()
+            }
+            discovered = set(_discover_module_names(self.apps_dir, self.package_root))
+            known = set(registered_by_module)
+            removed_modules = known - discovered
+            added_modules = discovered - known
+            unchanged_modules = known & discovered
+            remove_app_ids = {
+                registered_by_module[module_name] for module_name in removed_modules
+            }
+
+            additions: list[tuple[Application, str]] = []
+            lifecycle_started: list[Application] = []
+            imported_modules: list[str] = []
+            try:
+                for module_name in sorted(added_modules):
+                    importlib.invalidate_caches()
+                    imported_modules.append(module_name)
+                    module = importlib.import_module(module_name)
+                    candidate = getattr(module, "app", None)
+                    if not isinstance(candidate, Application):
+                        raise AppReloadError(
+                            f"Discovered module {module_name!r} does not export "
+                            "an Application as 'app'"
+                        )
+                    lifecycle_started.append(candidate)
+                    if candidate.prepare is not None:
+                        candidate.prepare(self.services)
+                    if candidate.activate is not None:
+                        candidate.activate(self.services)
+                    additions.append((candidate, module_name))
+
+                removed = self.registry.apply_app_list_changes(
+                    remove_app_ids=remove_app_ids,
+                    additions=tuple(additions),
+                )
+            except Exception as exc:
+                for application in reversed(lifecycle_started):
+                    if application.deactivate is not None:
+                        try:
+                            application.deactivate(self.services)
+                        except Exception:
+                            logging.exception(
+                                "Failed to deactivate rejected app %s", application.id
+                            )
+                for module_name in imported_modules:
+                    self._remove_module_tree(module_name)
+                if isinstance(exc, AppReloadError):
+                    raise
+                raise AppReloadError(f"Failed to update app list: {exc}") from exc
+
+            for app_id, application in removed.items():
+                if application.deactivate is not None:
+                    try:
+                        application.deactivate(self.services)
+                    except Exception:
+                        logging.exception("Failed to deactivate removed app %s", app_id)
+            for module_name in removed_modules:
+                self._remove_module_tree(module_name)
+
+            return AppListChangeResult(
+                added=tuple(sorted(application.id for application, _ in additions)),
+                removed=tuple(sorted(remove_app_ids)),
+                unchanged=tuple(
+                    sorted(registered_by_module[name] for name in unchanged_modules)
+                ),
+            )
+
     @staticmethod
     def _remove_module_tree(module_name: str) -> dict[str, ModuleType]:
         prefix = f"{module_name}."
@@ -138,4 +235,10 @@ class AppHotReloader:
             setattr(parent, child_name, restored)
 
 
-__all__ = ["AppHotReloader", "AppReloadError", "AppReloadResult", "build_registry"]
+__all__ = [
+    "AppHotReloader",
+    "AppListChangeResult",
+    "AppReloadError",
+    "AppReloadResult",
+    "build_registry",
+]
