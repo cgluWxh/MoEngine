@@ -3,15 +3,19 @@ from __future__ import annotations
 import importlib
 import logging
 import os
+import re
+import secrets
 import selectors
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 from server.app_base import AppRegistry, AppRevision, Application
 from server.console import app as console_app
@@ -91,6 +95,14 @@ class AppReloadResult:
     module_name: str
     previous: Application
     current: Application
+
+
+@dataclass(frozen=True, slots=True)
+class AppInstallResult:
+    app_id: str
+    module_name: str
+    directory: Path
+    application: Application
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +223,149 @@ class AppHotReloader:
                 output("hook", "MoEngine_reload.sh not found; skipping build hook.\n")
             return self._reload_locked(app_id)
 
+    def install_from_github(
+        self,
+        repository_url: str,
+        output: Callable[[str, str], None],
+        *,
+        timeout: float = 600,
+        max_output_bytes: int = 5 * 1024 * 1024,
+    ) -> AppInstallResult:
+        repository_url, repository_name = self.normalize_github_url(repository_url)
+        with self._lock:
+            self.apps_dir.mkdir(parents=True, exist_ok=True)
+            temporary = Path(tempfile.mkdtemp(prefix=".install-", dir=self.apps_dir))
+            final_directory: Path | None = None
+            module_name: str | None = None
+            candidate: Application | None = None
+            lifecycle_started = False
+            deadline = time.monotonic() + timeout
+            try:
+                clone_environment = os.environ.copy()
+                clone_environment["GIT_TERMINAL_PROMPT"] = "0"
+                self._stream_command(
+                    [
+                        "git",
+                        "-c", "protocol.allow=never",
+                        "-c", "protocol.https.allow=always",
+                        "clone", "--", repository_url, str(temporary),
+                    ],
+                    self.apps_dir,
+                    lambda chunk: output("git", chunk),
+                    deadline,
+                    max_output_bytes,
+                    env=clone_environment,
+                )
+                if not (temporary / ".git").exists():
+                    raise AppReloadError("Cloned repository does not contain .git")
+                if not (temporary / "app.py").is_file() or not (
+                    temporary / "__init__.py"
+                ).is_file():
+                    raise AppReloadError(
+                        "App repository root must contain app.py and __init__.py"
+                    )
+                script = temporary / "MoEngine_reload.sh"
+                if script.is_file():
+                    self._stream_command(
+                        ["/bin/sh", str(script)],
+                        temporary,
+                        lambda chunk: output("hook", chunk),
+                        deadline,
+                        max_output_bytes,
+                    )
+                else:
+                    output("hook", "MoEngine_reload.sh not found; skipping build hook.\n")
+
+                final_directory = self._available_app_directory(repository_name)
+                os.replace(temporary, final_directory)
+                module_name = f"{self.package_root}.{final_directory.name}"
+                importlib.invalidate_caches()
+                module = importlib.import_module(module_name)
+                loaded = getattr(module, "app", None)
+                if not isinstance(loaded, Application):
+                    raise AppReloadError(
+                        f"Installed module {module_name!r} does not export "
+                        "an Application as 'app'"
+                    )
+                candidate = loaded
+                lifecycle_started = True
+                if candidate.prepare is not None:
+                    candidate.prepare(self.services)
+                if candidate.activate is not None:
+                    candidate.activate(self.services)
+                self.registry.apply_app_list_changes(
+                    remove_app_ids=set(),
+                    additions=((candidate, module_name, _read_revision(final_directory)),),
+                )
+                return AppInstallResult(
+                    app_id=candidate.id,
+                    module_name=module_name,
+                    directory=final_directory,
+                    application=candidate,
+                )
+            except Exception as exc:
+                if lifecycle_started and candidate is not None and candidate.deactivate is not None:
+                    try:
+                        candidate.deactivate(self.services)
+                    except Exception:
+                        logging.exception("Failed to deactivate rejected installed app")
+                if module_name is not None:
+                    self._remove_module_tree(module_name)
+                failed_directory = final_directory or temporary
+                if failed_directory.exists():
+                    hidden = self.apps_dir / f".failed-install-{secrets.token_hex(8)}"
+                    try:
+                        os.replace(failed_directory, hidden)
+                    except OSError:
+                        logging.exception("Failed to preserve rejected app at %s", hidden)
+                if isinstance(exc, AppReloadError):
+                    raise
+                raise AppReloadError(f"Failed to install application: {exc}") from exc
+
+    @staticmethod
+    def normalize_github_url(repository_url: str) -> tuple[str, str]:
+        raw = repository_url.strip()
+        try:
+            parsed = urlsplit(raw)
+            port = parsed.port
+        except ValueError as exc:
+            raise AppReloadError("Invalid GitHub repository URL") from exc
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname is None
+            or parsed.hostname.lower() != "github.com"
+            or port is not None
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise AppReloadError("Only public https://github.com/<owner>/<repo> URLs are supported")
+        parts = [part for part in parsed.path.split("/") if part]
+        if (
+            len(parts) != 2
+            or any(re.fullmatch(r"[A-Za-z0-9_.-]+", part) is None for part in parts)
+            or any(part in {".", ".."} for part in parts)
+        ):
+            raise AppReloadError("GitHub URL must identify one owner and repository")
+        repository_name = parts[1].removesuffix(".git")
+        if not repository_name:
+            raise AppReloadError("GitHub repository name must not be empty")
+        normalized_path = f"/{parts[0]}/{repository_name}.git"
+        return urlunsplit(("https", "github.com", normalized_path, "", "")), repository_name
+
+    def _available_app_directory(self, repository_name: str) -> Path:
+        base = re.sub(r"[^A-Za-z0-9_]", "_", repository_name).strip("_") or "app"
+        if base[0].isdigit():
+            base = f"app_{base}"
+        existing = {entry.name.casefold() for entry in self.apps_dir.iterdir()}
+        name = base
+        suffix = 2
+        while name.casefold() in existing:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        return self.apps_dir / name
+
     @staticmethod
     def _git_repository_root(app_dir: Path) -> Path:
         if not (app_dir / ".git").exists():
@@ -233,6 +388,8 @@ class AppHotReloader:
         output: Callable[[str], None],
         deadline: float,
         max_output_bytes: int,
+        *,
+        env: Mapping[str, str] | None = None,
     ) -> None:
         try:
             process = subprocess.Popen(
@@ -241,6 +398,7 @@ class AppHotReloader:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
+                env=env,
             )
         except OSError as exc:
             raise AppReloadError(f"Could not start {command[0]}: {exc}") from exc
@@ -398,6 +556,7 @@ class AppHotReloader:
 
 __all__ = [
     "AppHotReloader",
+    "AppInstallResult",
     "AppListChangeResult",
     "AppReloadError",
     "AppReloadResult",

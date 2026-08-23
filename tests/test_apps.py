@@ -209,6 +209,46 @@ class AppHotReloaderTests(unittest.TestCase):
         )
         self.assertEqual([stage for stage, _ in output], ["git", "hook"])
 
+    def test_install_from_github_renames_folder_and_registers_only_target(self) -> None:
+        output: list[tuple[str, str]] = []
+
+        def clone(command, cwd, emit, deadline, max_output_bytes, **kwargs):
+            self.assertEqual(command[0], "git")
+            self.assertIn("clone", command)
+            self.assertIn("protocol.allow=never", command)
+            destination = Path(command[-1])
+            (destination / ".git").mkdir()
+            (destination / "app.py").write_text("# discovery marker\n", encoding="utf-8")
+            (destination / "__init__.py").write_text(
+                "from server.app_base import AppConfig, Application\n"
+                "app = Application(AppConfig(id='installed', display_name='Installed'))\n",
+                encoding="utf-8",
+            )
+            emit("cloned\n")
+
+        with mock.patch.object(self.reloader, "_stream_command", side_effect=clone):
+            result = self.reloader.install_from_github(
+                "https://github.com/example/demo",
+                lambda stage, chunk: output.append((stage, chunk)),
+            )
+
+        self.assertEqual(result.directory.name, "demo_2")
+        self.assertEqual(result.module_name, f"{self.top_package}.demo_2")
+        self.assertIs(self.registry.get("installed"), result.application)
+        self.assertEqual(output[0], ("git", "cloned\n"))
+        self.assertEqual(output[1][0], "hook")
+
+    def test_install_rejects_non_github_url(self) -> None:
+        with self.assertRaises(AppReloadError):
+            self.reloader.install_from_github("file:///tmp/app", lambda *_: None)
+
+    def test_github_url_accepts_dot_git_suffix(self) -> None:
+        normalized, repository_name = self.reloader.normalize_github_url(
+            "https://github.com/example/my-app.git"
+        )
+        self.assertEqual(normalized, "https://github.com/example/my-app.git")
+        self.assertEqual(repository_name, "my-app")
+
     def test_detect_app_list_change_adds_and_removes_without_reloading_existing(self) -> None:
         original = self.registry.get("reloadable")
         self._write_version("changed-but-not-reloaded")

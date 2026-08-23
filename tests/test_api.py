@@ -917,6 +917,20 @@ class AdminApiTests(unittest.TestCase):
         self.assertEqual(detected.status_code, 200)
         self.assertIn("gptweb", detected.get_json()["changes"]["unchanged"])
 
+        invalid_install = self.client.post(
+            "/api/v1/admin/apps/install",
+            headers=self.headers,
+            json={"repository_url": "file:///tmp/app"},
+        )
+        self.assertEqual(invalid_install.status_code, 400)
+        install = self.client.post(
+            "/api/v1/admin/apps/install",
+            headers=self.headers,
+            json={"repository_url": "https://github.com/example/new-app"},
+        )
+        self.assertEqual(install.status_code, 202)
+        self.assertTrue(install.get_json()["flow_id"].startswith("install-"))
+
     def test_reload_flow_starts_from_capability_room_and_streams_result(self) -> None:
         created = self.client.post(
             "/api/v1/admin/apps/gptweb/reload/local", headers=self.headers

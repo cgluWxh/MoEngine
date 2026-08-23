@@ -321,6 +321,14 @@
           </div>
           <button class="btn primary" id="detect-apps">检测 App 变化</button>
         </div>
+        <div class="card">
+          <div><strong>从 GitHub 安装 App</strong></div>
+          <div class="row" style="margin-top: 10px; flex-wrap: wrap">
+            <input id="install-repository" style="flex: 1" placeholder="https://github.com/owner/repository" />
+            <button class="btn primary" id="install-app">安装 App</button>
+          </div>
+          <div class="muted" style="margin-top: 8px">仅支持公开 GitHub HTTPS 仓库。</div>
+        </div>
         <div id="app-change-result" class="muted" style="margin-top: 12px"></div>
         <div id="admin-app-list" class="empty">读取应用中…</div>
       </section>
@@ -478,12 +486,19 @@
           `/api/v1/admin/apps/${encodeURIComponent(appId)}/reload/${mode}`,
           { method: 'POST' }
         )
+        return openAppFlow(
+          payload.flow_id,
+          `${appId} · ${mode === 'git' ? 'Git 更新并刷新' : '本地刷新'}`
+        )
+      }
+
+      function openAppFlow(flowId, title) {
         if (activeReloadRoom) activeReloadRoom.leave()
         const dialog = $('#reload-dialog'),
           output = $('#reload-output'),
-          room = client.realtime.join(payload.flow_id, { autoConnect: false, reconnection: false })
+          room = client.realtime.join(flowId, { autoConnect: false, reconnection: false })
         activeReloadRoom = room
-        $('#reload-title').textContent = `${appId} · ${mode === 'git' ? 'Git 更新并刷新' : '本地刷新'}`
+        $('#reload-title').textContent = title
         output.textContent = '正在连接构建输出…\n'
         dialog.showModal()
         room.on('mo:ready', () => {
@@ -499,7 +514,9 @@
             room.leave()
             if (activeReloadRoom === room) activeReloadRoom = null
             if (event.type === 'done') {
-              $('#app-change-result').textContent = `${appId} 已刷新`
+              $('#app-change-result').textContent = event.mode === 'install'
+                ? `${event.app?.display_name || event.app?.id || 'App'} 已安装`
+                : `${event.app_id} 已刷新`
               await loadAdminApps()
             }
           }
@@ -508,6 +525,26 @@
       }
 
       $('#reload-close').onclick = () => $('#reload-dialog').close()
+
+      $('#install-app').onclick = async () => {
+        const button = $('#install-app'),
+          input = $('#install-repository'),
+          repositoryUrl = input.value.trim()
+        if (!repositoryUrl) return alert('请输入 GitHub 仓库地址')
+        button.disabled = true
+        try {
+          const payload = await adminRequest('/api/v1/admin/apps/install', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repository_url: repositoryUrl }),
+          })
+          openAppFlow(payload.flow_id, `安装 App · ${repositoryUrl}`)
+        } catch (err) {
+          alert('安装失败：' + (err?.message || err))
+        } finally {
+          button.disabled = false
+        }
+      }
 
       async function loadAdminApps() {
         const payload = await adminRequest('/api/v1/admin/apps')

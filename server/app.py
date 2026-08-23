@@ -417,6 +417,24 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             return jsonify(error="app_reload_flow_failed", message=str(exc)), 400
         return jsonify(flow_id=flow_id), 202
 
+    @app.post("/api/v1/admin/apps/install")
+    def admin_install_app():
+        denied = _admin_denied(auth, engine_config)
+        if denied is not None:
+            return denied
+        payload = _json_object()
+        repository_url = payload.get("repository_url")
+        if not isinstance(repository_url, str):
+            return jsonify(
+                error="invalid_repository_url",
+                message="repository_url must be a GitHub HTTPS URL",
+            ), 400
+        try:
+            flow_id = app_reload_flows.create_install(repository_url)
+        except AppReloadFlowError as exc:
+            return jsonify(error="app_install_flow_failed", message=str(exc)), 400
+        return jsonify(flow_id=flow_id), 202
+
     @app.get("/api/v1/notifications/config")
     def notification_public_config():
         inbound_handlers = {

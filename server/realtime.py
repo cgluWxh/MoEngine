@@ -226,7 +226,7 @@ class RealtimeHub:
             self._connections[request.sid] = state
         join_room(self._internal_room(app_id, room_id), namespace=NAMESPACE)
         emit("mo:ready", {"appId": app_id, "roomId": room_id, "protocolVersion": 1})
-        if app_id == "moengine-console" and room_id.startswith("reload-"):
+        if app_id == "moengine-console" and room_id.startswith(("reload-", "install-")):
             flow_manager = self.services.get("app_reload_flows")
             try:
                 if flow_manager is None:
