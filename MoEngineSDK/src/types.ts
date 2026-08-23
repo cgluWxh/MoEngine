@@ -17,6 +17,7 @@ export type FetchImplementation = typeof globalThis.fetch
 export interface UserIdentity {
   readonly id: number
   readonly username: string
+  readonly is_admin?: boolean
 }
 
 export interface EngineBootstrap {

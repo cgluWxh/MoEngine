@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from threading import Lock
 from types import MappingProxyType
@@ -217,13 +218,14 @@ class _RegistryState:
     hosts: Mapping[str, str]
     origins: frozenset[str]
     modules: Mapping[str, str]
+    loaded_at: Mapping[str, float]
 
 
 class AppRegistry:
     def __init__(self, *, platform_hostname: str | None = None) -> None:
         self._platform_hostname = platform_hostname
         self._write_lock = Lock()
-        self._state = self._new_state({}, {}, {})
+        self._state = self._new_state({}, {}, {}, {})
 
     def register(self, application: Application, *, module_name: str | None = None) -> None:
         with self._write_lock:
@@ -233,9 +235,11 @@ class AppRegistry:
             apps = dict(state.apps)
             apps[application.id] = application
             modules = dict(state.modules)
+            loaded_at = dict(state.loaded_at)
             if module_name is not None:
                 modules[application.id] = module_name
-            self._state = self._build_state(apps, modules)
+            loaded_at[application.id] = time.time()
+            self._state = self._build_state(apps, modules, loaded_at)
 
     def replace(self, app_id: str, application: Application) -> Application:
         if application.id != app_id:
@@ -249,7 +253,9 @@ class AppRegistry:
             apps = dict(state.apps)
             previous = apps[app_id]
             apps[app_id] = application
-            self._state = self._build_state(apps, dict(state.modules))
+            loaded_at = dict(state.loaded_at)
+            loaded_at[app_id] = time.time()
+            self._state = self._build_state(apps, dict(state.modules), loaded_at)
             return previous
 
     def module_name(self, app_id: str) -> str:
@@ -265,6 +271,12 @@ class AppRegistry:
         """Return a stable app-id to package-name snapshot."""
         return self._state.modules
 
+    def loaded_at(self, app_id: str) -> float:
+        try:
+            return self._state.loaded_at[app_id]
+        except KeyError as exc:
+            raise KeyError(f"Unknown application: {app_id}") from exc
+
     def apply_app_list_changes(
         self,
         *,
@@ -276,12 +288,15 @@ class AppRegistry:
             state = self._state
             apps = dict(state.apps)
             modules = dict(state.modules)
+            loaded_at = dict(state.loaded_at)
             removed: dict[str, Application] = {}
             for app_id in remove_app_ids:
                 if app_id not in modules:
                     raise ValueError(f"Application is not reloadable: {app_id}")
                 removed[app_id] = apps.pop(app_id)
                 modules.pop(app_id)
+                loaded_at.pop(app_id)
+            now = time.time()
             for application, module_name in additions:
                 if application.id in apps:
                     raise ValueError(
@@ -289,7 +304,8 @@ class AppRegistry:
                     )
                 apps[application.id] = application
                 modules[application.id] = module_name
-            self._state = self._build_state(apps, modules)
+                loaded_at[application.id] = now
+            self._state = self._build_state(apps, modules, loaded_at)
             return MappingProxyType(removed)
 
     def is_origin_allowed(self, origin: str) -> bool:
@@ -299,6 +315,7 @@ class AppRegistry:
         self,
         apps: dict[str, Application],
         modules: dict[str, str],
+        loaded_at: dict[str, float],
     ) -> _RegistryState:
         hosts: dict[str, str] = {}
         for application in apps.values():
@@ -306,7 +323,7 @@ class AppRegistry:
         origins = frozenset(
             origin for application in apps.values() for origin in application.config.origins
         )
-        return self._new_state(apps, hosts, modules, origins)
+        return self._new_state(apps, hosts, modules, loaded_at, origins)
 
     def _add_host_claims(self, hosts: dict[str, str], application: Application) -> None:
         if self._platform_hostname is None:
@@ -339,6 +356,7 @@ class AppRegistry:
         apps: dict[str, Application],
         hosts: dict[str, str],
         modules: dict[str, str],
+        loaded_at: dict[str, float],
         origins: frozenset[str] = frozenset(),
     ) -> _RegistryState:
         return _RegistryState(
@@ -346,6 +364,7 @@ class AppRegistry:
             hosts=MappingProxyType(hosts),
             origins=origins,
             modules=MappingProxyType(modules),
+            loaded_at=MappingProxyType(loaded_at),
         )
 
     def get(self, app_id: str) -> Application:

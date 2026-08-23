@@ -49,9 +49,17 @@ class EngineConfig:
     channel_config: Mapping[str, Any] = field(default_factory=dict)
     scheduler_poll_seconds: float = 1.0
     delivery_worker_count: int = 2
+    admin_user_ids: frozenset[int] = frozenset()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "public_origin", _parse_public_origin(self.public_origin))
+        try:
+            admin_user_ids = frozenset(self.admin_user_ids)
+        except TypeError as exc:
+            raise ValueError("admin_user_ids must be an array of positive integers") from exc
+        if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in admin_user_ids):
+            raise ValueError("admin_user_ids must be an array of positive integers")
+        object.__setattr__(self, "admin_user_ids", admin_user_ids)
 
     @property
     def database_path(self) -> Path:
@@ -81,9 +89,13 @@ class EngineConfig:
             values = loaded
         channel_config = dict(values)
         public_origin = channel_config.pop("public_origin", None)
+        admin_user_ids = channel_config.pop("admin_user_ids", [])
+        if not isinstance(admin_user_ids, list):
+            raise ValueError("admin_user_ids must be an array of positive integers")
         return cls(
             data_dir=resolved,
             config_path=config_path,
             public_origin=str(public_origin) if public_origin else DEFAULT_PUBLIC_ORIGIN,
             channel_config=channel_config,
+            admin_user_ids=frozenset(admin_user_ids),
         )

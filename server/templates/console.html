@@ -259,7 +259,8 @@
       </header>
       <nav class="tabs">
         <button class="btn active" data-page="notifications">通知中心</button
-        ><button class="btn" data-page="settings">设置中心</button>
+        ><button class="btn" data-page="settings">设置中心</button
+        ><button class="btn hidden" id="admin-tab" data-page="admin">系统管理</button>
       </nav>
       <section id="notifications">
         <div id="notification-list" class="empty">读取通知中…</div>
@@ -268,6 +269,7 @@
         <div class="card">
           <div class="muted">当前用户</div>
           <h2 id="username">—</h2>
+          <div class="muted" id="user-id">用户 ID：—</div>
         </div>
         <div class="card">
           <div class="muted">用户时区</div>
@@ -290,6 +292,17 @@
           <button class="btn primary" id="add-channel">添加通知渠道</button>
         </div>
         <div id="endpoint-list" class="empty">读取设备中…</div>
+      </section>
+      <section id="admin" class="hidden">
+        <div class="row">
+          <div>
+            <h2 style="margin-bottom: 4px">应用管理</h2>
+            <div class="muted">检测应用目录的增删，或重新载入单个应用包。</div>
+          </div>
+          <button class="btn primary" id="detect-apps">检测 App 变化</button>
+        </div>
+        <div id="app-change-result" class="muted" style="margin-top: 12px"></div>
+        <div id="admin-app-list" class="empty">读取应用中…</div>
       </section>
     </main>
     <dialog id="channel-dialog">
@@ -384,8 +397,81 @@
             (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
           )
       const channelConfig = await (await fetch('/api/v1/notifications/config')).json().catch(() => ({}))
-      $('#identity').textContent = grant.bootstrap.user.username
-      $('#username').textContent = grant.bootstrap.user.username
+      const currentUser = await client.auth.me()
+      $('#identity').textContent = `${currentUser.username} · 用户 ID ${currentUser.id}`
+      $('#username').textContent = currentUser.username
+      $('#user-id').textContent = `用户 ID：${currentUser.id}`
+      if (currentUser.is_admin === true) $('#admin-tab').classList.remove('hidden')
+
+      async function adminRequest(path, options = {}) {
+        const response = await fetch(path, {
+          ...options,
+          headers: {
+            Authorization: `Bearer ${read()?.access_token ?? ''}`,
+            ...(options.headers || {}),
+          },
+        })
+        const payload = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(payload.message || payload.error || `HTTP ${response.status}`)
+        return payload
+      }
+
+      function renderAdminApps(apps) {
+        const root = $('#admin-app-list')
+        if (!apps.length) {
+          root.className = 'empty'
+          root.textContent = '当前没有已载入的应用'
+          return
+        }
+        root.className = ''
+        root.innerHTML = apps
+          .map(
+            (app) =>
+              `<article class="card row"><div><strong>${esc(app.display_name)}</strong><div class="muted">${esc(app.id)} · 载入于 ${new Date(app.loaded_at * 1000).toLocaleString()}</div></div><button class="btn" data-reload-app="${esc(app.id)}">刷新 App</button></article>`
+          )
+          .join('')
+        root.querySelectorAll('[data-reload-app]').forEach(
+          (button) =>
+            (button.onclick = async () => {
+              const appId = button.dataset.reloadApp
+              button.disabled = true
+              button.textContent = '刷新中…'
+              try {
+                await adminRequest(`/api/v1/admin/apps/${encodeURIComponent(appId)}/reload`, {
+                  method: 'POST',
+                })
+                await loadAdminApps()
+                $('#app-change-result').textContent = `${appId} 已刷新`
+              } catch (err) {
+                alert('刷新失败：' + (err?.message || err))
+                button.disabled = false
+                button.textContent = '刷新 App'
+              }
+            })
+        )
+      }
+
+      async function loadAdminApps() {
+        const payload = await adminRequest('/api/v1/admin/apps')
+        renderAdminApps(payload.apps || [])
+      }
+
+      $('#detect-apps').onclick = async () => {
+        const button = $('#detect-apps')
+        button.disabled = true
+        button.textContent = '检测中…'
+        try {
+          const payload = await adminRequest('/api/v1/admin/apps/detect', { method: 'POST' })
+          renderAdminApps(payload.apps || [])
+          const changes = payload.changes || {}
+          $('#app-change-result').textContent = `新增 ${changes.added?.length || 0} · 删除 ${changes.removed?.length || 0} · 未变化 ${changes.unchanged?.length || 0}`
+        } catch (err) {
+          alert('检测失败：' + (err?.message || err))
+        } finally {
+          button.disabled = false
+          button.textContent = '检测 App 变化'
+        }
+      }
       const notificationUrl = (n) => {
         const raw = n?.data?.url
         if (typeof raw !== 'string' || !raw.trim()) return null
@@ -548,6 +634,10 @@
             document.querySelectorAll('[data-page]').forEach((x) => x.classList.toggle('active', x === b))
             $('#notifications').classList.toggle('hidden', b.dataset.page !== 'notifications')
             $('#settings').classList.toggle('hidden', b.dataset.page !== 'settings')
+            $('#admin').classList.toggle('hidden', b.dataset.page !== 'admin')
+            if (b.dataset.page === 'admin') {
+              loadAdminApps().catch((err) => alert('读取应用失败：' + (err?.message || err)))
+            }
           })
       )
       $('#logout').onclick = async () => {

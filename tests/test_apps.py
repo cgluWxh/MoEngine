@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 from server.app_base import AppConfig, AppRegistry, Application, CollectionConfig
 from server.app_registry import AppHotReloader, AppReloadError
@@ -64,11 +65,14 @@ class AppRegistryTests(unittest.TestCase):
         ))
         registry.register(original)
 
-        self.assertIs(registry.replace("notes", replacement), original)
+        original_loaded_at = registry.loaded_at("notes")
+        with mock.patch("server.app_base.time.time", return_value=original_loaded_at + 5):
+            self.assertIs(registry.replace("notes", replacement), original)
         self.assertIsNone(registry.app_for_host("old.app.localhost"))
         self.assertIs(registry.app_for_host("new.app.localhost"), replacement)
         self.assertFalse(registry.is_origin_allowed("https://old.example"))
         self.assertTrue(registry.is_origin_allowed("https://new.example"))
+        self.assertEqual(registry.loaded_at("notes"), original_loaded_at + 5)
 
     def test_failed_replace_preserves_previous_snapshot(self) -> None:
         registry = AppRegistry(platform_hostname="app.localhost")

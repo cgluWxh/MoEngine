@@ -16,7 +16,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 from werkzeug.exceptions import HTTPException
 
 from server.app_base import ActionContext, Application, HttpContext
-from server.app_registry import AppHotReloader, build_registry
+from server.app_registry import AppHotReloader, AppReloadError, build_registry
 from server.auth import (
     AuthService,
     InvalidAuthorizationCode,
@@ -355,7 +355,47 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         principal = _principal(auth)
         if principal is None:
             return jsonify(error="unauthorized"), 401
-        return jsonify(user={"id": principal.user_id, "username": principal.username})
+        return jsonify(user={
+            "id": principal.user_id,
+            "username": principal.username,
+            "is_admin": _is_admin(principal, engine_config),
+        })
+
+    @app.get("/api/v1/admin/apps")
+    def admin_apps():
+        denied = _admin_denied(auth, engine_config)
+        if denied is not None:
+            return denied
+        return jsonify(apps=_admin_app_list(registry))
+
+    @app.post("/api/v1/admin/apps/detect")
+    def admin_detect_apps():
+        denied = _admin_denied(auth, engine_config)
+        if denied is not None:
+            return denied
+        try:
+            result = app_reloader.detect_app_list_change()
+        except AppReloadError as exc:
+            return jsonify(error="app_detection_failed", message=str(exc)), 400
+        return jsonify(
+            changes={
+                "added": list(result.added),
+                "removed": list(result.removed),
+                "unchanged": list(result.unchanged),
+            },
+            apps=_admin_app_list(registry),
+        )
+
+    @app.post("/api/v1/admin/apps/<app_id>/reload")
+    def admin_reload_app(app_id: str):
+        denied = _admin_denied(auth, engine_config)
+        if denied is not None:
+            return denied
+        try:
+            result = app_reloader.reload(app_id)
+        except AppReloadError as exc:
+            return jsonify(error="app_reload_failed", message=str(exc)), 400
+        return jsonify(app=_admin_app_payload(registry, result.current))
 
     @app.get("/api/v1/notifications/config")
     def notification_public_config():
@@ -1213,6 +1253,36 @@ def _principal(auth: AuthService) -> Principal | None:
     return auth.authenticate(header.removeprefix("Bearer ").strip())
 
 
+def _is_admin(principal: Principal, config: EngineConfig) -> bool:
+    return principal.user_id in config.admin_user_ids
+
+
+def _admin_denied(auth: AuthService, config: EngineConfig):
+    principal = _principal(auth)
+    if principal is None:
+        return jsonify(error="unauthorized"), 401
+    if not _is_admin(principal, config):
+        return jsonify(error="forbidden"), 403
+    return None
+
+
+def _admin_app_payload(registry, application: Application) -> dict[str, Any]:
+    return {
+        "id": application.id,
+        "display_name": application.display_name,
+        "loaded_at": registry.loaded_at(application.id),
+    }
+
+
+def _admin_app_list(registry) -> list[dict[str, Any]]:
+    reloadable_ids = set(registry.reloadable_modules())
+    return [
+        _admin_app_payload(registry, application)
+        for application in registry.all()
+        if application.id in reloadable_ids
+    ]
+
+
 def _ilink_base_url(config: EngineConfig) -> str:
     return str(config.channel_config.get("ilink_base_url", DEFAULT_ILINK_BASE_URL)).rstrip("/")
 
@@ -1268,7 +1338,11 @@ def _grant_payload(
                 "api_base_url": config.api_base_url,
                 "sso_login_url": config.sso_login_url,
             },
-            "user": {"id": user.user_id, "username": user.username},
+            "user": {
+                "id": user.user_id,
+                "username": user.username,
+                "is_admin": user.user_id in config.admin_user_ids,
+            },
             "app": {
                 "id": application.id,
                 "display_name": application.display_name,

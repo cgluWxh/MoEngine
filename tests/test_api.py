@@ -58,7 +58,10 @@ class ApiTests(unittest.TestCase):
         headers = {"Authorization": f"Bearer {token}"}
 
         me = self.client.get("/api/v1/auth/me", headers=headers)
-        self.assertEqual(me.get_json()["user"], {"id": 1, "username": "alice"})
+        self.assertEqual(
+            me.get_json()["user"],
+            {"id": 1, "username": "alice", "is_admin": False},
+        )
 
         response = self.client.post(
             "/api/v1/apps/notekit/sync",
@@ -100,6 +103,15 @@ class ApiTests(unittest.TestCase):
         logout = self.client.post("/api/v1/auth/logout", headers=headers)
         self.assertEqual(logout.status_code, 204)
         self.assertEqual(self.client.get("/api/v1/auth/me", headers=headers).status_code, 401)
+
+    def test_admin_api_rejects_anonymous_and_non_admin(self) -> None:
+        self.assertEqual(self.client.get("/api/v1/admin/apps").status_code, 401)
+        token = self.login()
+        response = self.client.get(
+            "/api/v1/admin/apps",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(response.status_code, 403)
 
     def test_anonymous_paste_space_write_and_point_read(self) -> None:
         created = self.client.post("/api/v1/apps/notekit/pastes")
@@ -307,7 +319,10 @@ class ApiTests(unittest.TestCase):
         payload = response.get_json()
         self.assertTrue(payload["access_token"].startswith("ne_"))
         self.assertGreater(payload["expires_at"], int(time.time()))
-        self.assertEqual(payload["bootstrap"]["user"], {"id": 1, "username": "alice"})
+        self.assertEqual(
+            payload["bootstrap"]["user"],
+            {"id": 1, "username": "alice", "is_admin": False},
+        )
         self.assertEqual(payload["bootstrap"]["engine"]["api_base_url"], "http://app.localhost:4532")
         self.assertEqual(
             payload["bootstrap"]["engine"]["sso_login_url"],
@@ -823,6 +838,65 @@ class ApiTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 204)
         remove.assert_called_once_with(1, "tok")
+
+
+class AdminApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        config = EngineConfig(
+            data_dir=Path(self.temporary_directory.name),
+            admin_user_ids=frozenset({1, 9}),
+        )
+        self.app = create_app(config)
+        self.app.testing = True
+        with self.app.extensions["database"].transaction() as connection:
+            import_user(
+                connection,
+                user_id=1,
+                username="alice",
+                password_hash=legacy_password_hash("secret"),
+                created_at=int(time.time()),
+            )
+        self.client = HostBoundClient(self.app.test_client())
+        login = self.client.post(
+            "/api/v1/auth/login",
+            json={
+                "app_id": "gptweb",
+                "username": "alice",
+                "password": "secret",
+            },
+        )
+        self.token = login.get_json()["access_token"]
+        self.headers = {"Authorization": f"Bearer {self.token}"}
+
+    def tearDown(self) -> None:
+        self.temporary_directory.cleanup()
+
+    def test_admin_identity_and_app_management(self) -> None:
+        me = self.client.get("/api/v1/auth/me", headers=self.headers)
+        self.assertEqual(
+            me.get_json()["user"],
+            {"id": 1, "username": "alice", "is_admin": True},
+        )
+
+        listed = self.client.get("/api/v1/admin/apps", headers=self.headers)
+        self.assertEqual(listed.status_code, 200)
+        apps = listed.get_json()["apps"]
+        self.assertNotIn("moengine-console", {item["id"] for item in apps})
+        gptweb = next(item for item in apps if item["id"] == "gptweb")
+        self.assertEqual(set(gptweb), {"id", "display_name", "loaded_at"})
+
+        reloaded = self.client.post(
+            "/api/v1/admin/apps/gptweb/reload", headers=self.headers
+        )
+        self.assertEqual(reloaded.status_code, 200)
+        self.assertGreaterEqual(reloaded.get_json()["app"]["loaded_at"], gptweb["loaded_at"])
+
+        detected = self.client.post(
+            "/api/v1/admin/apps/detect", headers=self.headers
+        )
+        self.assertEqual(detected.status_code, 200)
+        self.assertIn("gptweb", detected.get_json()["changes"]["unchanged"])
 
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import time
 import unittest
@@ -121,6 +122,29 @@ class PublicOriginTests(unittest.TestCase):
             self.assertEqual(config.public_origin, "https://app.831.moe")
             self.assertEqual(config.channel_config.get("wechat_token"), "tok")
             self.assertNotIn("public_origin", config.channel_config)
+
+    def test_for_data_dir_reads_admin_user_id_array(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory) / "data"
+            data_dir.mkdir()
+            (data_dir.parent / "config.json").write_text(
+                '{"admin_user_ids": [1, 7], "wechat_token": "tok"}',
+                encoding="utf-8",
+            )
+            config = EngineConfig.for_data_dir(data_dir)
+            self.assertEqual(config.admin_user_ids, frozenset({1, 7}))
+            self.assertNotIn("admin_user_ids", config.channel_config)
+
+    def test_invalid_admin_user_ids_are_rejected(self) -> None:
+        for value in ("1", [0], [-1], [True], ["1"]):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                data_dir = Path(directory) / "data"
+                data_dir.mkdir()
+                (data_dir.parent / "config.json").write_text(
+                    json.dumps({"admin_user_ids": value}), encoding="utf-8"
+                )
+                with self.assertRaises(ValueError):
+                    EngineConfig.for_data_dir(data_dir)
 
 
 class HostDispatchTests(unittest.TestCase):
