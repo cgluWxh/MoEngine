@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import importlib
+import sys
+import tempfile
 import unittest
+import uuid
+from pathlib import Path
 
 from server.app_base import AppConfig, AppRegistry, Application, CollectionConfig
+from server.app_registry import AppHotReloader, AppReloadError
 
 
 class AppRegistryTests(unittest.TestCase):
@@ -45,6 +51,113 @@ class AppRegistryTests(unittest.TestCase):
                 origins=("https://app.example",),
                 callback_urls=("https://attacker.example/callback",),
             )
+
+    def test_replace_atomically_updates_hosts_and_origins(self) -> None:
+        registry = AppRegistry(platform_hostname="app.localhost")
+        original = Application(AppConfig(
+            id="notes", display_name="Notes", hosts=("old",),
+            origins=("https://old.example",),
+        ))
+        replacement = Application(AppConfig(
+            id="notes", display_name="Notes v2", hosts=("new",),
+            origins=("https://new.example",),
+        ))
+        registry.register(original)
+
+        self.assertIs(registry.replace("notes", replacement), original)
+        self.assertIsNone(registry.app_for_host("old.app.localhost"))
+        self.assertIs(registry.app_for_host("new.app.localhost"), replacement)
+        self.assertFalse(registry.is_origin_allowed("https://old.example"))
+        self.assertTrue(registry.is_origin_allowed("https://new.example"))
+
+    def test_failed_replace_preserves_previous_snapshot(self) -> None:
+        registry = AppRegistry(platform_hostname="app.localhost")
+        first = Application(AppConfig(id="first", display_name="First", hosts=("one",)))
+        second = Application(AppConfig(id="second", display_name="Second", hosts=("two",)))
+        registry.register(first)
+        registry.register(second)
+
+        with self.assertRaises(ValueError):
+            registry.replace(
+                "first",
+                Application(AppConfig(id="first", display_name="Conflict", hosts=("two",))),
+            )
+
+        self.assertIs(registry.get("first"), first)
+        self.assertIs(registry.app_for_host("one.app.localhost"), first)
+        self.assertIs(registry.app_for_host("two.app.localhost"), second)
+
+
+class AppHotReloaderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary_directory.name)
+        self.top_package = f"reload_fixture_{uuid.uuid4().hex}"
+        self.module_name = f"{self.top_package}.demo"
+        (self.root / self.top_package / "demo").mkdir(parents=True)
+        (self.root / self.top_package / "__init__.py").write_text("", encoding="utf-8")
+        self._write_version("old")
+        sys.path.insert(0, str(self.root))
+        module = importlib.import_module(self.module_name)
+        self.registry = AppRegistry()
+        self.registry.register(module.app, module_name=self.module_name)
+        self.events: list[str] = []
+        self.reloader = AppHotReloader(self.registry, {"events": self.events})
+
+    def tearDown(self) -> None:
+        sys.path.remove(str(self.root))
+        prefix = f"{self.top_package}."
+        for name in list(sys.modules):
+            if name == self.top_package or name.startswith(prefix):
+                del sys.modules[name]
+        self.temporary_directory.cleanup()
+
+    def _write_version(self, value: str, *, broken: bool = False) -> None:
+        package = self.root / self.top_package / "demo"
+        helper = "this is not valid python !" if broken else f"VALUE = {value!r}\n"
+        (package / "helper.py").write_text(helper, encoding="utf-8")
+        (package / "__init__.py").write_text(
+            "from server.app_base import AppConfig, Application\n"
+            "from .helper import VALUE\n"
+            "def lifecycle(name):\n"
+            "    return lambda services: services['events'].append(f'{name}:{VALUE}')\n"
+            "app = Application(AppConfig(id='reloadable', display_name=VALUE),\n"
+            "    prepare=lifecycle('prepare'), activate=lifecycle('activate'),\n"
+            "    deactivate=lifecycle('deactivate'))\n"
+            "@app.action('value')\n"
+            "def value(context, payload):\n"
+            "    return VALUE\n",
+            encoding="utf-8",
+        )
+
+    def test_reload_reimports_submodules_and_runs_lifecycle(self) -> None:
+        original = self.registry.get("reloadable")
+        self._write_version("new-version")
+
+        result = self.reloader.reload("reloadable")
+
+        current = self.registry.get("reloadable")
+        self.assertIs(result.previous, original)
+        self.assertIs(result.current, current)
+        self.assertEqual(current.display_name, "new-version")
+        self.assertEqual(current.actions["value"].handler(None, {}), "new-version")
+        self.assertEqual(
+            self.events,
+            ["prepare:new-version", "activate:new-version", "deactivate:old"],
+        )
+
+    def test_failed_reload_restores_modules_and_registry(self) -> None:
+        original = self.registry.get("reloadable")
+        original_module = sys.modules[self.module_name]
+        self._write_version("broken-version", broken=True)
+
+        with self.assertRaises(AppReloadError):
+            self.reloader.reload("reloadable")
+
+        self.assertIs(self.registry.get("reloadable"), original)
+        self.assertIs(sys.modules[self.module_name], original_module)
+        self.assertEqual(original.actions["value"].handler(None, {}), "old")
+        self.assertEqual(self.events, [])
 
 
 if __name__ == "__main__":

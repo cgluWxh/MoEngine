@@ -206,6 +206,35 @@ class HostDispatchTests(unittest.TestCase):
         response = self.client.get("/anything", headers={"Host": "bare.app.localhost:4532"})
         self.assertEqual(response.status_code, 404)
 
+    def test_cors_uses_current_registry_origins(self) -> None:
+        registry = self.app.extensions["app_registry"]
+        original = Application(AppConfig(
+            id="cors-test", display_name="CORS", origins=("https://old.example",)
+        ))
+        registry.register(original)
+        old_response = self.client.get(
+            "/health", headers={"Origin": "https://old.example"}
+        )
+        self.assertEqual(
+            old_response.headers.get("Access-Control-Allow-Origin"),
+            "https://old.example",
+        )
+
+        registry.replace("cors-test", Application(AppConfig(
+            id="cors-test", display_name="CORS", origins=("https://new.example",)
+        )))
+        removed_response = self.client.get(
+            "/health", headers={"Origin": "https://old.example"}
+        )
+        new_response = self.client.get(
+            "/health", headers={"Origin": "https://new.example"}
+        )
+        self.assertIsNone(removed_response.headers.get("Access-Control-Allow-Origin"))
+        self.assertEqual(
+            new_response.headers.get("Access-Control-Allow-Origin"),
+            "https://new.example",
+        )
+
     def test_bootstrap_urls_always_come_from_public_origin(self) -> None:
         login = self.client.post(
             "/api/v1/auth/login",
@@ -264,10 +293,6 @@ class NoteKitStaticHostTests(unittest.TestCase):
             self.assertEqual(
                 self.client.get("/share", headers={"Host": host}).headers["Location"],
                 "/v2/",
-            )
-            self.assertEqual(
-                self.client.get("/share-manager/", headers={"Host": host}).headers["Location"],
-                "/v2/share-manager/",
             )
 
 

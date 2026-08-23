@@ -16,7 +16,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 from werkzeug.exceptions import HTTPException
 
 from server.app_base import ActionContext, Application, HttpContext
-from server.app_registry import build_registry
+from server.app_registry import AppHotReloader, build_registry
 from server.auth import (
     AuthService,
     InvalidAuthorizationCode,
@@ -114,11 +114,9 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     runtime = EngineRuntime(engine_config, jobs, notifications, runtime_services, ilink, telegram)
     app.extensions["engine_runtime"] = runtime
 
-    allowed_origins = {
-        origin
-        for application in registry.all()
-        for origin in application.config.origins
-    }
+    app_reloader = AppHotReloader(registry, runtime_services)
+    app.extensions["app_reloader"] = app_reloader
+    runtime_services["app_reloader"] = app_reloader
     platform_hostname = engine_config.platform_hostname
 
     @app.before_request
@@ -161,7 +159,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     @app.after_request
     def apply_cors(response):
         origin = request.headers.get("Origin")
-        if origin in allowed_origins:
+        if origin is not None and registry.is_origin_allowed(origin):
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Vary"] = "Origin"
             response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
@@ -605,7 +603,10 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                     safe = True
                 elif parsed.scheme in ("http", "https") and parsed.netloc:
                     origin = f"{parsed.scheme}://{parsed.netloc}"
-                    safe = origin in allowed_origins or origin == engine_config.public_origin
+                    safe = (
+                        registry.is_origin_allowed(origin)
+                        or origin == engine_config.public_origin
+                    )
             if safe:
                 return redirect(next_url, code=302)
         return redirect("/console/", code=302)

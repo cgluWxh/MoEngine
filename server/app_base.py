@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from threading import Lock
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 from urllib.parse import urlsplit
 
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
 
 RecordProjector = Callable[["RecordProjectionContext", "RecordWrite"], None]
 HttpHandler = Callable[["HttpContext"], Any]
+AppLifecycleHandler = Callable[[Mapping[str, Any]], Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +128,9 @@ class Application:
     inbound_routes: list[InboundRouteDeclaration] = field(default_factory=list)
     record_projectors: dict[str, list[RecordProjector]] = field(default_factory=dict)
     http_handler: HttpHandler | None = None
+    prepare: AppLifecycleHandler | None = None
+    activate: AppLifecycleHandler | None = None
+    deactivate: AppLifecycleHandler | None = None
 
     @property
     def id(self) -> str:
@@ -205,15 +211,73 @@ class Application:
             handler(context, record)
 
 
+@dataclass(frozen=True, slots=True)
+class _RegistryState:
+    apps: Mapping[str, Application]
+    hosts: Mapping[str, str]
+    origins: frozenset[str]
+    modules: Mapping[str, str]
+
+
 class AppRegistry:
     def __init__(self, *, platform_hostname: str | None = None) -> None:
         self._platform_hostname = platform_hostname
-        self._apps: dict[str, Application] = {}
-        self._hosts: dict[str, str] = {}
+        self._write_lock = Lock()
+        self._state = self._new_state({}, {}, {})
 
-    def register(self, application: Application) -> None:
-        if application.id in self._apps:
-            raise ValueError(f"Application already registered: {application.id}")
+    def register(self, application: Application, *, module_name: str | None = None) -> None:
+        with self._write_lock:
+            state = self._state
+            if application.id in state.apps:
+                raise ValueError(f"Application already registered: {application.id}")
+            apps = dict(state.apps)
+            apps[application.id] = application
+            modules = dict(state.modules)
+            if module_name is not None:
+                modules[application.id] = module_name
+            self._state = self._build_state(apps, modules)
+
+    def replace(self, app_id: str, application: Application) -> Application:
+        if application.id != app_id:
+            raise ValueError(
+                f"Reloaded application id {application.id!r} does not match {app_id!r}"
+            )
+        with self._write_lock:
+            state = self._state
+            if app_id not in state.apps:
+                raise KeyError(f"Unknown application: {app_id}")
+            apps = dict(state.apps)
+            previous = apps[app_id]
+            apps[app_id] = application
+            self._state = self._build_state(apps, dict(state.modules))
+            return previous
+
+    def module_name(self, app_id: str) -> str:
+        state = self._state
+        try:
+            return state.modules[app_id]
+        except KeyError as exc:
+            if app_id not in state.apps:
+                raise KeyError(f"Unknown application: {app_id}") from exc
+            raise KeyError(f"Application is not reloadable: {app_id}") from exc
+
+    def is_origin_allowed(self, origin: str) -> bool:
+        return origin in self._state.origins
+
+    def _build_state(
+        self,
+        apps: dict[str, Application],
+        modules: dict[str, str],
+    ) -> _RegistryState:
+        hosts: dict[str, str] = {}
+        for application in apps.values():
+            self._add_host_claims(hosts, application)
+        origins = frozenset(
+            origin for application in apps.values() for origin in application.config.origins
+        )
+        return self._new_state(apps, hosts, modules, origins)
+
+    def _add_host_claims(self, hosts: dict[str, str], application: Application) -> None:
         if self._platform_hostname is None:
             if application.config.hosts:
                 raise ValueError(
@@ -230,27 +294,42 @@ class AppRegistry:
                     raise ValueError(
                         f"{application.id} cannot claim the platform hostname {hostname!r}"
                     )
-                existing = self._hosts.get(hostname)
+                existing = hosts.get(hostname)
                 if existing is not None:
                     raise ValueError(
                         f"Hostname {hostname!r} is already claimed by {existing!r} "
                         f"and cannot also be claimed by {application.id!r}"
                     )
                 seen.add(hostname)
-                self._hosts[hostname] = application.id
-        self._apps[application.id] = application
+                hosts[hostname] = application.id
+
+    @staticmethod
+    def _new_state(
+        apps: dict[str, Application],
+        hosts: dict[str, str],
+        modules: dict[str, str],
+        origins: frozenset[str] = frozenset(),
+    ) -> _RegistryState:
+        return _RegistryState(
+            apps=MappingProxyType(apps),
+            hosts=MappingProxyType(hosts),
+            origins=origins,
+            modules=MappingProxyType(modules),
+        )
 
     def get(self, app_id: str) -> Application:
+        state = self._state
         try:
-            return self._apps[app_id]
+            return state.apps[app_id]
         except KeyError as exc:
             raise KeyError(f"Unknown application: {app_id}") from exc
 
     def app_for_host(self, hostname: str) -> Application | None:
-        app_id = self._hosts.get(hostname)
+        state = self._state
+        app_id = state.hosts.get(hostname)
         if app_id is None:
             return None
-        return self._apps[app_id]
+        return state.apps[app_id]
 
     def all(self) -> tuple[Application, ...]:
-        return tuple(self._apps.values())
+        return tuple(self._state.apps.values())
