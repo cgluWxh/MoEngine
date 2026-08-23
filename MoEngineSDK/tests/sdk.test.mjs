@@ -51,6 +51,15 @@ test('records.sync uses fetch, bearer auth, and the versioned app route', async 
   })
 })
 
+test('realtime validates room ids before opening a socket', () => {
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'notekit',
+  })
+
+  assert.throws(() => client.realtime.join('room with spaces'), /roomId/)
+})
+
 test('records.syncStatus checks a cursor without transferring records', async () => {
   const calls = []
   const client = createMoEngineClient({

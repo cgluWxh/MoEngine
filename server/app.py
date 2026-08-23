@@ -40,6 +40,7 @@ from server.notifications import (
 )
 from server.runtime import EngineRuntime
 from server.records import AccessDenied, RecordError, RecordStore, RecordWrite, SpaceNotFound
+from server.realtime import RealtimeHub
 from server.settings import SettingError, UserSettingsStore
 from server.shares import ShareAccessDenied, ShareError, ShareNotFound, ShareStore
 from server.spaces import OwnedSpaceNotFound, SpaceError, SpaceNotFound, SpaceStore
@@ -101,6 +102,10 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         "jobs": jobs,
         "user_settings": settings,
     }
+    realtime = RealtimeHub(app, registry, runtime_services)
+    app.extensions["realtime_hub"] = realtime
+    app.extensions["socketio"] = realtime.socketio
+    runtime_services["realtime"] = realtime
     notifications.set_runtime_services(runtime_services)
     ilink = ILinkRuntime(database, notifications, channels.ilink())
     telegram = TelegramRuntime(
@@ -1435,8 +1440,16 @@ def _wechat_text_reply(to_user: str, from_user: str, content: str) -> str:
 if __name__ == "__main__":
     application = create_app()
     runtime = application.extensions["engine_runtime"]
+    socketio = application.extensions["socketio"]
     runtime.start()
     try:
-        application.run(host="127.0.0.1", port=4532, debug=False, use_reloader=False)
+        socketio.run(
+            application,
+            host="127.0.0.1",
+            port=4532,
+            debug=False,
+            use_reloader=False,
+            allow_unsafe_werkzeug=True,
+        )
     finally:
         runtime.stop()

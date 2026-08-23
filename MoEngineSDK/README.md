@@ -1,6 +1,6 @@
 # MoEngineSDK
 
-MoEngine 的轻量 TypeScript SDK。运行时只使用标准 Web API（主要是 `fetch`、`URL`、`Headers` 和 `AbortController`），没有第三方运行时依赖，可用于现代浏览器和 Node.js 18+。
+MoEngine 的轻量 TypeScript SDK。HTTP 能力使用标准 Web API，Realtime 能力由 `socket.io-client` 提供，可用于现代浏览器和 Node.js 18+。
 
 ## 构建产物
 
@@ -159,3 +159,21 @@ await engine.files.delete(file.id)
 - 不依赖：Axios、React、Slate、Dexie 或 NoteKit 的 UI/数据库模块。
 - 文件上传进度目前面向浏览器环境；Node 文件上传 transport 暂未实现。
 - SDK 不自动决定业务冲突。服务端和 SDK 传输的是 record 最新版本，NoteKit adapter 继续用 payload 的 `updated` 做选择。
+## Realtime rooms
+
+Applications that enable realtime support can join an app-scoped, in-memory room:
+
+```ts
+const room = client.realtime.join('meeting-123')
+const unsubscribe = room.on('message', (message) => console.log(message))
+
+room.emit('message', { text: 'hello' })
+
+unsubscribe()
+room.leave()
+```
+
+Room IDs are isolated by the client's `appId`. Messages are transient and are
+not written to MoEngine records or any other database. A successful application
+hot reload disconnects connections from the previous loaded generation; the SDK
+then reconnects them to the current application version.

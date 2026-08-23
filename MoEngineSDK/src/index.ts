@@ -25,6 +25,8 @@ export type { DeliveryStatus, InboundRoute, MoEngineNotification, NotificationDe
 export { SettingsApi } from './settings'
 export type { UpdateUserSettingsRequest, UserSettings } from './settings'
 export { RecordsApi, recordIdentity, TOMBSTONE_STATUS } from './records'
+export { RealtimeApi, RealtimeRoom } from './realtime'
+export type { RealtimeDisconnectNotice, RealtimeRoomOptions } from './realtime'
 export type {
   GetRecordRequest,
   PullAllRequest,

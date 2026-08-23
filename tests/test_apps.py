@@ -142,6 +142,9 @@ class AppHotReloaderTests(unittest.TestCase):
 
     def test_reload_reimports_submodules_and_runs_lifecycle(self) -> None:
         original = self.registry.get("reloadable")
+        original_generation = self.registry.loaded_at("reloadable")
+        realtime = mock.Mock()
+        self.reloader.services["realtime"] = realtime
         self._write_version("new-version")
 
         result = self.reloader.reload("reloadable")
@@ -154,6 +157,9 @@ class AppHotReloaderTests(unittest.TestCase):
         self.assertEqual(
             self.events,
             ["prepare:new-version", "activate:new-version", "deactivate:old"],
+        )
+        realtime.disconnect_app.assert_called_once_with(
+            "reloadable", generation=original_generation, reason="app_reload"
         )
 
     def test_failed_reload_restores_modules_and_registry(self) -> None:

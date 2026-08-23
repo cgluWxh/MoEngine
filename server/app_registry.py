@@ -90,6 +90,7 @@ class AppHotReloader:
             except KeyError as exc:
                 raise AppReloadError(str(exc)) from exc
             old_app = self.registry.get(app_id)
+            old_generation = self.registry.loaded_at(app_id)
             old_modules = self._remove_module_tree(module_name)
             importlib.invalidate_caches()
             new_app: Application | None = None
@@ -123,6 +124,14 @@ class AppHotReloader:
                     raise
                 raise AppReloadError(f"Failed to reload {app_id}: {exc}") from exc
 
+            realtime = self.services.get("realtime")
+            if realtime is not None:
+                try:
+                    realtime.disconnect_app(
+                        app_id, generation=old_generation, reason="app_reload"
+                    )
+                except Exception:
+                    logging.exception("Failed to disconnect reloaded app %s", app_id)
             if old_app.deactivate is not None:
                 try:
                     old_app.deactivate(self.services)
@@ -149,6 +158,9 @@ class AppHotReloader:
             unchanged_modules = known & discovered
             remove_app_ids = {
                 registered_by_module[module_name] for module_name in removed_modules
+            }
+            removed_generations = {
+                app_id: self.registry.loaded_at(app_id) for app_id in remove_app_ids
             }
 
             additions: list[tuple[Application, str]] = []
@@ -191,7 +203,17 @@ class AppHotReloader:
                     raise
                 raise AppReloadError(f"Failed to update app list: {exc}") from exc
 
+            realtime = self.services.get("realtime")
             for app_id, application in removed.items():
+                if realtime is not None:
+                    try:
+                        realtime.disconnect_app(
+                            app_id,
+                            generation=removed_generations[app_id],
+                            reason="app_removed",
+                        )
+                    except Exception:
+                        logging.exception("Failed to disconnect removed app %s", app_id)
                 if application.deactivate is not None:
                     try:
                         application.deactivate(self.services)

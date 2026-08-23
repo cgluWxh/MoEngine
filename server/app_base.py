@@ -11,6 +11,7 @@ from server.hosts import parse_host_claim, resolve_host_claim
 
 
 AuthMode = Literal["user", "user_or_public", "public", "system"]
+RealtimeAccessMode = Literal["public"]
 ActionHandler = Callable[["ActionContext", dict[str, Any]], Any]
 JobHandler = Callable[["JobContext", dict[str, Any]], Any]
 InboundHandler = Callable[["InboundContext", "InboundMessage"], Any]
@@ -22,6 +23,24 @@ if TYPE_CHECKING:
 RecordProjector = Callable[["RecordProjectionContext", "RecordWrite"], None]
 HttpHandler = Callable[["HttpContext"], Any]
 AppLifecycleHandler = Callable[[Mapping[str, Any]], Any]
+RealtimeHandler = Callable[["RealtimeContext", Any], Any]
+
+
+@dataclass(frozen=True, slots=True)
+class RealtimeConfig:
+    enabled: bool = False
+    access: RealtimeAccessMode = "public"
+    client_broadcast: bool = True
+    max_payload_bytes: int = 64 * 1024
+    messages_per_second: int = 30
+
+    def __post_init__(self) -> None:
+        if self.access != "public":
+            raise ValueError("Only public realtime access is supported in protocol v1")
+        if self.max_payload_bytes < 1:
+            raise ValueError("max_payload_bytes must be positive")
+        if self.messages_per_second < 1:
+            raise ValueError("messages_per_second must be positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +58,7 @@ class AppConfig:
     callback_urls: tuple[str, ...] = ()
     client_config: Mapping[str, Any] = field(default_factory=dict)
     collections: tuple[CollectionConfig, ...] = ()
+    realtime: RealtimeConfig = field(default_factory=RealtimeConfig)
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.replace("-", "").replace("_", "").isalnum():
@@ -106,6 +126,16 @@ class HttpContext:
 
 
 @dataclass(frozen=True, slots=True)
+class RealtimeContext:
+    app_id: str
+    room_id: str
+    connection_id: str
+    generation: float
+    room: Any
+    services: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
 class RegisteredAction:
     name: str
     auth: AuthMode
@@ -128,6 +158,7 @@ class Application:
     inbound_handlers: dict[str, InboundHandler] = field(default_factory=dict)
     inbound_routes: list[InboundRouteDeclaration] = field(default_factory=list)
     record_projectors: dict[str, list[RecordProjector]] = field(default_factory=dict)
+    realtime_handlers: dict[str, RealtimeHandler] = field(default_factory=dict)
     http_handler: HttpHandler | None = None
     prepare: AppLifecycleHandler | None = None
     activate: AppLifecycleHandler | None = None
@@ -199,6 +230,18 @@ class Application:
     def project_records(self, collection: str):
         def decorator(handler: RecordProjector) -> RecordProjector:
             self.record_projectors.setdefault(collection, []).append(handler)
+            return handler
+
+        return decorator
+
+    def realtime(self, event: str):
+        """Register a handler for one client-originated realtime event."""
+        def decorator(handler: RealtimeHandler) -> RealtimeHandler:
+            if not self.config.realtime.enabled:
+                raise ValueError(f"Realtime is not enabled for application {self.id!r}")
+            if event in self.realtime_handlers:
+                raise ValueError(f"Realtime event already registered: {self.id}.{event}")
+            self.realtime_handlers[event] = handler
             return handler
 
         return decorator

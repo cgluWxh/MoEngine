@@ -8,6 +8,7 @@ import { KvStore } from './kv'
 import type { OpenKvOptions } from './kv'
 import { NotificationsApi } from './notifications'
 import { RecordsApi } from './records'
+import { RealtimeApi } from './realtime'
 import { SettingsApi } from './settings'
 import { SpacesApi } from './spaces'
 import type { MoEngineSpace } from './spaces'
@@ -36,6 +37,7 @@ export class MoEngineClient {
   readonly baseUrl: string
   readonly auth: AuthApi
   readonly records: RecordsApi
+  readonly realtime: RealtimeApi
   readonly spaces: SpacesApi
   readonly actions: ActionsApi
   readonly files: FilesApi
@@ -53,6 +55,7 @@ export class MoEngineClient {
     this.baseUrl = this.http.baseUrl
     this.auth = new AuthApi(this.http, this.appId)
     this.records = new RecordsApi(this.http, this.appId)
+    this.realtime = new RealtimeApi(this.baseUrl, this.appId, options.accessToken)
     this.spaces = new SpacesApi(this.http, this.appId)
     this.actions = new ActionsApi(this.http, this.appId)
     this.files = new FilesApi(this.http, this.appId)
@@ -65,6 +68,7 @@ export class MoEngineClient {
 
   setAccessToken(accessToken: AccessTokenSource): void {
     this.http.setAccessToken(accessToken)
+    this.realtime.setAccessToken(accessToken)
   }
 
   createSync<TValue = JsonValue>(
