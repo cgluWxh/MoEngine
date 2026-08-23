@@ -54,6 +54,11 @@ python -m server.app
 Web Push 由 `/console/sw.js` 接收。通知数据由应用原样提供；`data.url` 指定点击后打开的
 HTTP(S) 地址，`data.ignoreClick` 为 `true` 时点击不跳转。
 
+通知 `title` 可选。Web Push 在应用没有提供标题时使用应用名兜底；默认来源使用
+`Notification`，不会显示 `default`。企业微信等纯文本渠道省略标题，iLink 和 Telegram
+则会分别用各自支持的 Markdown 语法加粗应用提供的完整标题。非默认来源没有标题时，
+聊天渠道仍在同一行显示来源，例如 `Notekit: 正文`；默认来源则只显示正文。
+
 每个用户还会自动获得一个 Bark 风格的快速入口：
 
 ```text

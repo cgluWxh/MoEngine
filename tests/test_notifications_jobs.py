@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 import unittest
 from unittest.mock import patch
@@ -89,6 +90,12 @@ class NotificationAndJobTests(unittest.TestCase):
         )
         self.assertEqual(notification["data"]["url"], "https://example.test/app")
         self.assertEqual(notification["title"], "MoEngine: Title")
+
+    def test_notification_title_is_optional(self) -> None:
+        notification = self.notifications.send(
+            user_id=1, app_id="notekit", title="", body="Body only"
+        )
+        self.assertEqual(notification["title"], "")
 
     def test_default_and_unknown_quick_apps_format_titles(self) -> None:
         default = self.notifications.send(
@@ -224,6 +231,21 @@ class NotificationAndJobTests(unittest.TestCase):
         self.assertIn('"appId": "notekit"', arguments["data"])
         self.assertEqual(subscription["endpoint"], "https://fcm.googleapis.com/fcm/send/abc")
 
+    def test_webpush_uses_notification_as_the_untitled_default_source(self) -> None:
+        channel = WebPushChannel({"vapid_private": "private"})
+        subscription = {
+            "endpoint": "https://push.example/subscription",
+            "keys": {"p256dh": "key", "auth": "auth"},
+        }
+        with patch("pywebpush.webpush") as webpush:
+            webpush.return_value.status_code = 201
+            channel.deliver(
+                subscription,
+                {"id": "n1", "app_id": "default", "title": "", "body": "Body", "data": {}},
+            )
+        payload = json.loads(webpush.call_args.kwargs["data"])
+        self.assertEqual(payload["title"], "Notification")
+
     def test_keep_alive_lifecycle_and_ilink_token_redaction(self) -> None:
         endpoint = self.notifications.register_endpoint(
             user_id=1,
@@ -274,6 +296,24 @@ class NotificationAndJobTests(unittest.TestCase):
             runtime.remove_bot("bot-1")
             self.assertNotIn("bot-1", runtime._bots)
 
+    def test_ilink_formats_only_present_titles_as_markdown(self) -> None:
+        channel = ILinkChannel()
+        sent: list[str] = []
+        channel.bind_sender(lambda _user_id, text: sent.append(text) or {})
+        endpoint = {"bot_user_id": "bot-1"}
+        channel.deliver(
+            endpoint,
+            {"id": "n1", "app_id": "notes", "title": "Notes: Title", "body": "Body"},
+        )
+        channel.deliver(
+            endpoint,
+            {
+                "id": "n2", "app_id": "notes", "app_name": "Notes",
+                "title": "", "body": "Body only",
+            },
+        )
+        self.assertEqual(sent, ["**Notes: Title**\n\nBody", "Notes: Body only"])
+
     def test_ilink_runtime_caches_outbound_without_context_when_keep_alive(self) -> None:
         runtime = ILinkRuntime(self.temporary.database, self.notifications, ILinkChannel())
         with patch("server.ilink.threading.Thread"):
@@ -315,7 +355,22 @@ class NotificationAndJobTests(unittest.TestCase):
         )
         self.assertIsInstance(result, DeliveryResult)
         self.assertEqual(sent["chat_id"], 111)
-        self.assertEqual(sent["text"], "T\n\nB")
+        self.assertEqual(sent["text"], "*T*\n\nB")
+
+        channel.deliver(
+            {"bot_token": "tok", "chat_id": 111},
+            {
+                "id": "n2", "app_id": "notekit", "app_name": "Notekit",
+                "title": "", "body": "Body only", "data": {},
+            },
+        )
+        self.assertEqual(sent["text"], "Notekit: Body only")
+
+        channel.deliver(
+            {"bot_token": "tok", "chat_id": 111},
+            {"id": "n3", "app_id": "default", "title": "", "body": "Default body", "data": {}},
+        )
+        self.assertEqual(sent["text"], "Default body")
 
         unbound = TelegramChannel()
         unbound.bind_sender(sender)

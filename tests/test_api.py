@@ -246,6 +246,15 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(sent.get_json()["notification"]["app_id"], "default")
         self.assertEqual(sent.get_json()["notification"]["title"], "Quick")
 
+        untitled = self.client.post(path, json={"msg": "No title"})
+        self.assertEqual(untitled.status_code, 200)
+        self.assertEqual(untitled.get_json()["notification"]["app_id"], "default")
+        self.assertEqual(untitled.get_json()["notification"]["title"], "")
+
+        untitled_get = self.client.get(path, query_string={"body": "No title either"})
+        self.assertEqual(untitled_get.status_code, 200)
+        self.assertEqual(untitled_get.get_json()["notification"]["title"], "")
+
         custom = self.client.get(
             path,
             query_string={"title": "Custom", "body": "Body", "app_id": "shortcut"},

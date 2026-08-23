@@ -160,6 +160,7 @@ class TelegramRuntime:
                 json={
                     "chat_id": chat_id,
                     "text": text[offset:offset + MAX_MESSAGE_LENGTH],
+                    "parse_mode": "Markdown",
                     "disable_web_page_preview": True,
                 },
                 timeout=20,

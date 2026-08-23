@@ -79,7 +79,7 @@ class WebPushChannel:
                         **payload_data,
                         "notificationId": notification["id"],
                         "appId": notification["app_id"],
-                        "title": notification["title"],
+                        "title": _required_notification_title(notification),
                         "body": notification["body"],
                     },
                     ensure_ascii=False,
@@ -184,7 +184,7 @@ class ILinkChannel:
     def deliver(self, endpoint: Mapping[str, Any], notification: Mapping[str, Any]) -> DeliveryResult:
         if self._send is None:
             raise RuntimeError("iLink runtime is not running")
-        text = _text_message_content(notification)
+        text = _text_message_content(notification, title_wrapper="**")
         result = self._send(str(endpoint.get("bot_user_id", "")), text)
         return DeliveryResult(response=result if isinstance(result, dict) else {})
 
@@ -206,7 +206,7 @@ class TelegramChannel:
         chat_id = endpoint.get("chat_id")
         if not token or not isinstance(chat_id, int):
             raise PermanentDeliveryError("Telegram endpoint is not bound to a chat")
-        text = _text_message_content(notification)
+        text = _text_message_content(notification, title_wrapper="*")
         try:
             result = self._send(token, chat_id, text)
         except requests.HTTPError as exc:
@@ -224,8 +224,32 @@ class TelegramChannel:
         return DeliveryResult(response=result if isinstance(result, dict) else {})
 
 
-def _text_message_content(notification: Mapping[str, Any]) -> str:
-    return f"{notification['title']}\n\n{notification['body']}"
+def _text_message_content(
+    notification: Mapping[str, Any], *, title_wrapper: str = ""
+) -> str:
+    title = str(notification.get("title", "")).strip()
+    body = str(notification["body"])
+    if not title:
+        app_id = str(notification.get("app_id", "")).strip()
+        if app_id and app_id != "default":
+            source = str(notification.get("app_name", "")).strip() or app_id
+            return f"{source}: {body}"
+        return body
+    if title_wrapper:
+        title = f"{title_wrapper}{title}{title_wrapper}"
+    return f"{title}\n\n{body}"
+
+
+def _required_notification_title(notification: Mapping[str, Any]) -> str:
+    title = str(notification.get("title", "")).strip()
+    if title:
+        return title
+    app_id = str(notification.get("app_id", "")).strip()
+    app_name = str(notification.get("app_name", "")).strip()
+    fallback = app_name or app_id
+    if not fallback or fallback.casefold() == "default":
+        return "Notification"
+    return fallback
 
 
 class ChannelRegistry:
@@ -351,7 +375,7 @@ class NotificationService:
         return self.get_quick_endpoint(user_id=user_id)
 
     def send_quick(
-        self, *, token: str, app_id: str, title: str, body: str,
+        self, *, token: str, app_id: str, title: str | None, body: str,
         data: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self.database.transaction(immediate=True) as connection:
@@ -375,19 +399,19 @@ class NotificationService:
         *,
         user_id: int,
         app_id: str,
-        title: str,
+        title: str | None,
         body: str,
         data: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        title = title.strip()
-        if app_id != "default":
+        title = title.strip() if isinstance(title, str) else ""
+        if title and app_id != "default":
             try:
                 display_name = self.registry.get(app_id).display_name
             except KeyError:
                 display_name = app_id
             title = f"{display_name}: {title}"
-        if not title or len(title) > 300:
-            raise NotificationError("title must be between 1 and 300 characters")
+        if len(title) > 300:
+            raise NotificationError("title must not exceed 300 characters")
         if not body.strip() or len(body) > 10000:
             raise NotificationError("body must be between 1 and 10000 characters")
         now = int(time.time())
@@ -771,6 +795,14 @@ class NotificationService:
             "title": delivery["title"], "body": delivery["body"],
             "data": json.loads(delivery["data_json"]),
         }
+        app_id = str(delivery["app_id"])
+        if app_id == "default":
+            notification["app_name"] = "Notification"
+        else:
+            try:
+                notification["app_name"] = self.registry.get(app_id).display_name
+            except KeyError:
+                notification["app_name"] = app_id
         endpoint = json.loads(delivery["endpoint_json"])
         try:
             result = self.channels.get(str(delivery["channel"])).deliver(endpoint, notification)

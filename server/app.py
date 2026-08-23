@@ -613,7 +613,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     @app.route("/api/push/<token>", methods=["GET", "POST"])
     def quick_push(token: str):
         payload = _json_object() if request.is_json else request.values.to_dict()
-        title = str(payload.get("title") or "Notification")
+        title = str(payload.get("title")) if payload.get("title") is not None else None
         body = str(payload.get("body") or payload.get("msg") or "")
         app_id = str(payload.get("app_id") or "default").strip() or "default"
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
