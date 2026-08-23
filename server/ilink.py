@@ -338,11 +338,13 @@ class ILinkRuntime:
                             logging.exception("iLink keep-alive reply failed for %s", bot.bot_user_id)
                         continue
                     message_id = str(message.get("message_id") or message.get("client_id") or secrets.token_urlsafe(12))
-                    self.notifications.dispatch_inbound(
+                    result = self.notifications.dispatch_inbound(
                         endpoint_id=bot.endpoint_id, channel="ilink", external_message_id=message_id,
                         text=text, sender_id=sender, raw=message,
-                        reply=lambda reply_text, bid=bot.bot_user_id: self.send(bid, reply_text),
+                        extra_reply=lambda reply_text, bid=bot.bot_user_id: self.send(bid, reply_text),
                     )
+                    if isinstance(result, str) and result:
+                        self.send(bot.bot_user_id, result)
             except Exception:
                 if not stop.is_set() and not self._stop.is_set():
                     logging.exception("iLink poll failed for %s", bot.bot_user_id)

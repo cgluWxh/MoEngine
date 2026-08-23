@@ -113,7 +113,10 @@ class InboundContext:
     user_id: int
     endpoint_id: str
     services: Any
-    reply: Callable[[str], Any] | None = None
+    # The handler's return value is the normal, cross-channel reply.  This
+    # callback is deliberately separate: it is only available on channels
+    # that can send an additional reply after the handler has returned.
+    extra_reply: Callable[[str], Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

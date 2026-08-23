@@ -960,7 +960,7 @@ class NotificationService:
     def dispatch_inbound(
         self, *, endpoint_id: str, channel: str, external_message_id: str,
         text: str, sender_id: str | None = None, raw: Mapping[str, Any] | None = None,
-        reply: Any = None,
+        extra_reply: Any = None,
     ) -> Any:
         with self.database.transaction(immediate=True) as connection:
             endpoint = connection.execute(
@@ -1005,7 +1005,7 @@ class NotificationService:
             result = handler(
                 InboundContext(
                     app_id=app.id, user_id=int(endpoint["user_id"]), endpoint_id=endpoint_id,
-                    services=self.runtime_services, reply=reply,
+                    services=self.runtime_services, extra_reply=extra_reply,
                 ),
                 InboundMessage(
                     text=routed_text, channel=channel, endpoint_id=endpoint_id,

@@ -289,17 +289,19 @@ class TelegramRuntime:
         endpoint_id = self._endpoint_id_for_user(runtime.token, user_id)
         if endpoint_id is None:
             return
-        self.notifications.dispatch_inbound(
+        result = self.notifications.dispatch_inbound(
             endpoint_id=endpoint_id,
             channel="telegram",
             external_message_id=external_id,
             text=text,
             sender_id=str(chat_id),
             raw=dict(message),
-            reply=lambda reply_text, token=runtime.token, cid=chat_id: self.send(
+            extra_reply=lambda reply_text, token=runtime.token, cid=chat_id: self.send(
                 token, cid, reply_text
             ),
         )
+        if isinstance(result, str) and result:
+            self.send(runtime.token, chat_id, result)
 
     def _pop_pending_code(
         self, runtime: TokenRuntime, text: str

@@ -532,6 +532,7 @@ class NotificationAndJobTests(unittest.TestCase):
             with patch.object(runtime, "send") as send, patch.object(
                 self.notifications, "dispatch_inbound"
             ) as dispatch:
+                dispatch.return_value = "normal reply"
                 runtime._process_update(
                     runtime._bots["tok"],
                     {"update_id": 2, "message": {"message_id": 11, "chat": {"id": 222}, "text": "hello"}},
@@ -541,8 +542,10 @@ class NotificationAndJobTests(unittest.TestCase):
                 self.assertEqual(kwargs["external_message_id"], "11")
                 self.assertEqual(kwargs["text"], "hello")
                 self.assertEqual(kwargs["sender_id"], "222")
-                kwargs["reply"]("hi back")
-                send.assert_called_once_with("tok", 222, "hi back")
+                send.assert_called_once_with("tok", 222, "normal reply")
+                kwargs["extra_reply"]("hi back")
+                send.assert_called_with("tok", 222, "hi back")
+                self.assertEqual(send.call_count, 2)
         dispatch.assert_called_once()
 
     def test_telegram_remove_user_stops_idle_poll(self) -> None:
