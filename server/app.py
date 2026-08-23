@@ -231,7 +231,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     @app.get("/console/moengine-sdk.js")
     def console_sdk():
         return send_file(
-            Path(__file__).resolve().parents[1] / "MoEngineSDK" / "dist" / "index.js",
+            Path(__file__).resolve().parents[1] / "MoEngineSDK" / "dist" / "index.min.js",
             mimetype="text/javascript",
         )
 

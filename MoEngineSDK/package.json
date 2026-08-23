@@ -23,7 +23,7 @@
   "scripts": {
     "build": "npm run build:types && npm run build:js",
     "build:types": "tsc -p tsconfig.json",
-    "build:js": "esbuild src/index.ts --bundle --format=esm --target=es2020 --outfile=dist/index.js && esbuild src/index.ts --bundle --format=cjs --platform=node --target=node18 --outfile=dist/index.cjs && esbuild src/index.ts --bundle --format=iife --global-name=MoEngine --target=es2020 --minify --outfile=dist/moengine.min.js",
+    "build:js": "esbuild src/index.ts --bundle --format=esm --target=es2020 --outfile=dist/index.js && esbuild src/index.ts --bundle --format=esm --target=es2020 --minify --outfile=dist/index.min.js && esbuild src/index.ts --bundle --format=cjs --platform=node --target=node18 --outfile=dist/index.cjs && esbuild src/index.ts --bundle --format=iife --global-name=MoEngine --target=es2020 --minify --outfile=dist/moengine.min.js",
     "test": "node --test tests/*.test.mjs",
     "lint": "eslint src tests",
     "check": "npm run build && npm test"

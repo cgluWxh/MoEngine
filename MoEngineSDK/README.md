@@ -6,9 +6,17 @@ MoEngine 的轻量 TypeScript SDK。HTTP 能力使用标准 Web API，Realtime �
 
 ```text
 dist/index.js          ESM
+dist/index.min.js      压缩 ESM
 dist/index.cjs         CommonJS
 dist/index.d.ts        TypeScript declarations
 dist/moengine.min.js   浏览器 IIFE，暴露全局变量 MoEngine
+```
+
+服务端控制台同时提供以下 SDK 地址：
+
+```text
+/console/moengine-sdk.js             ESM
+/console/moengine-sdk.global.js      全局 IIFE
 ```
 
 安装依赖后运行：
