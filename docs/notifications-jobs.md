@@ -51,7 +51,8 @@ python -m server.app
   iLink（扫码登录）；可启用、停用、删除，iLink 支持保活开关
 - inbound endpoint 的 prefix/fallback 路由管理
 
-Web Push 由 `/console/sw.js` 接收，通知中的 `data.url` 可以打开 NoteKit 或其他应用。
+Web Push 由 `/console/sw.js` 接收。通知数据由应用原样提供；`data.url` 指定点击后打开的
+HTTP(S) 地址，`data.ignoreClick` 为 `true` 时点击不跳转。
 
 每个用户还会自动获得一个 Bark 风格的快速入口：
 

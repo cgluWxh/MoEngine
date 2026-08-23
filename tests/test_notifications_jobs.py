@@ -65,7 +65,7 @@ class NotificationAndJobTests(unittest.TestCase):
             body="Body",
             data={"url": "https://example.test/note"},
         )
-        self.assertNotIn("url", notification["data"])
+        self.assertEqual(notification["data"]["url"], "https://example.test/note")
         self.assertEqual(notification["title"], "Notekit: Title")
         self.assertEqual(notification["deliveries"][0]["status"], "pending")
 
@@ -315,7 +315,7 @@ class NotificationAndJobTests(unittest.TestCase):
         )
         self.assertIsInstance(result, DeliveryResult)
         self.assertEqual(sent["chat_id"], 111)
-        self.assertIn("Notekit Notification ID", sent["text"])
+        self.assertEqual(sent["text"], "T\n\nB")
 
         unbound = TelegramChannel()
         unbound.bind_sender(sender)
