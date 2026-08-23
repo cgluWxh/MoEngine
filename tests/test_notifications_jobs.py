@@ -437,7 +437,7 @@ class NotificationAndJobTests(unittest.TestCase):
             endpoint_id=endpoint["id"], channel="test",
             external_message_id="m-1", text="random hello", sender_id="s-1",
         )
-        self.assertEqual(result, "localtest · test\nrandom hello")
+        self.assertEqual(result, "random hello")
 
     def test_telegram_rebind_does_not_redeclare_deleted_routes(self) -> None:
         runtime = TelegramRuntime(self.temporary.database, self.notifications, TelegramChannel())

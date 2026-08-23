@@ -17,6 +17,7 @@ from werkzeug.exceptions import HTTPException
 
 from server.app_base import ActionContext, Application, HttpContext
 from server.app_registry import AppHotReloader, AppReloadError, build_registry
+from server.app_reload_flows import AppReloadFlowError, AppReloadFlowManager
 from server.auth import (
     AuthService,
     InvalidAuthorizationCode,
@@ -122,6 +123,9 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     app_reloader = AppHotReloader(registry, runtime_services)
     app.extensions["app_reloader"] = app_reloader
     runtime_services["app_reloader"] = app_reloader
+    app_reload_flows = AppReloadFlowManager(app_reloader)
+    app.extensions["app_reload_flows"] = app_reload_flows
+    runtime_services["app_reload_flows"] = app_reload_flows
     platform_hostname = engine_config.platform_hostname
 
     @app.before_request
@@ -401,6 +405,17 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         except AppReloadError as exc:
             return jsonify(error="app_reload_failed", message=str(exc)), 400
         return jsonify(app=_admin_app_payload(registry, result.current))
+
+    @app.post("/api/v1/admin/apps/<app_id>/reload/<mode>")
+    def admin_start_app_reload(app_id: str, mode: str):
+        denied = _admin_denied(auth, engine_config)
+        if denied is not None:
+            return denied
+        try:
+            flow_id = app_reload_flows.create(app_id, mode)
+        except AppReloadFlowError as exc:
+            return jsonify(error="app_reload_flow_failed", message=str(exc)), 400
+        return jsonify(flow_id=flow_id), 202
 
     @app.get("/api/v1/notifications/config")
     def notification_public_config():
@@ -1272,10 +1287,13 @@ def _admin_denied(auth: AuthService, config: EngineConfig):
 
 
 def _admin_app_payload(registry, application: Application) -> dict[str, Any]:
+    revision = registry.revision(application.id)
     return {
         "id": application.id,
         "display_name": application.display_name,
         "loaded_at": registry.loaded_at(application.id),
+        "commit_id": revision.commit_id if revision is not None else None,
+        "commit_message": revision.commit_message if revision is not None else None,
     }
 
 

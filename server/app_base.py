@@ -262,15 +262,28 @@ class _RegistryState:
     origins: frozenset[str]
     modules: Mapping[str, str]
     loaded_at: Mapping[str, float]
+    revisions: Mapping[str, "AppRevision | None"]
+
+
+@dataclass(frozen=True, slots=True)
+class AppRevision:
+    commit_id: str
+    commit_message: str
 
 
 class AppRegistry:
     def __init__(self, *, platform_hostname: str | None = None) -> None:
         self._platform_hostname = platform_hostname
         self._write_lock = Lock()
-        self._state = self._new_state({}, {}, {}, {})
+        self._state = self._new_state({}, {}, {}, {}, {})
 
-    def register(self, application: Application, *, module_name: str | None = None) -> None:
+    def register(
+        self,
+        application: Application,
+        *,
+        module_name: str | None = None,
+        revision: AppRevision | None = None,
+    ) -> None:
         with self._write_lock:
             state = self._state
             if application.id in state.apps:
@@ -279,12 +292,20 @@ class AppRegistry:
             apps[application.id] = application
             modules = dict(state.modules)
             loaded_at = dict(state.loaded_at)
+            revisions = dict(state.revisions)
             if module_name is not None:
                 modules[application.id] = module_name
             loaded_at[application.id] = time.time()
-            self._state = self._build_state(apps, modules, loaded_at)
+            revisions[application.id] = revision
+            self._state = self._build_state(apps, modules, loaded_at, revisions)
 
-    def replace(self, app_id: str, application: Application) -> Application:
+    def replace(
+        self,
+        app_id: str,
+        application: Application,
+        *,
+        revision: AppRevision | None = None,
+    ) -> Application:
         if application.id != app_id:
             raise ValueError(
                 f"Reloaded application id {application.id!r} does not match {app_id!r}"
@@ -297,8 +318,12 @@ class AppRegistry:
             previous = apps[app_id]
             apps[app_id] = application
             loaded_at = dict(state.loaded_at)
+            revisions = dict(state.revisions)
             loaded_at[app_id] = time.time()
-            self._state = self._build_state(apps, dict(state.modules), loaded_at)
+            revisions[app_id] = revision
+            self._state = self._build_state(
+                apps, dict(state.modules), loaded_at, revisions
+            )
             return previous
 
     def module_name(self, app_id: str) -> str:
@@ -320,11 +345,16 @@ class AppRegistry:
         except KeyError as exc:
             raise KeyError(f"Unknown application: {app_id}") from exc
 
+    def revision(self, app_id: str) -> AppRevision | None:
+        if app_id not in self._state.apps:
+            raise KeyError(f"Unknown application: {app_id}")
+        return self._state.revisions.get(app_id)
+
     def apply_app_list_changes(
         self,
         *,
         remove_app_ids: set[str],
-        additions: tuple[tuple[Application, str], ...],
+        additions: tuple[tuple[Application, str, AppRevision | None], ...],
     ) -> Mapping[str, Application]:
         """Atomically remove and add discovered application packages."""
         with self._write_lock:
@@ -332,6 +362,7 @@ class AppRegistry:
             apps = dict(state.apps)
             modules = dict(state.modules)
             loaded_at = dict(state.loaded_at)
+            revisions = dict(state.revisions)
             removed: dict[str, Application] = {}
             for app_id in remove_app_ids:
                 if app_id not in modules:
@@ -339,8 +370,9 @@ class AppRegistry:
                 removed[app_id] = apps.pop(app_id)
                 modules.pop(app_id)
                 loaded_at.pop(app_id)
+                revisions.pop(app_id, None)
             now = time.time()
-            for application, module_name in additions:
+            for application, module_name, revision in additions:
                 if application.id in apps:
                     raise ValueError(
                         f"Application already registered: {application.id}"
@@ -348,7 +380,8 @@ class AppRegistry:
                 apps[application.id] = application
                 modules[application.id] = module_name
                 loaded_at[application.id] = now
-            self._state = self._build_state(apps, modules, loaded_at)
+                revisions[application.id] = revision
+            self._state = self._build_state(apps, modules, loaded_at, revisions)
             return MappingProxyType(removed)
 
     def is_origin_allowed(self, origin: str) -> bool:
@@ -359,6 +392,7 @@ class AppRegistry:
         apps: dict[str, Application],
         modules: dict[str, str],
         loaded_at: dict[str, float],
+        revisions: dict[str, AppRevision | None],
     ) -> _RegistryState:
         hosts: dict[str, str] = {}
         for application in apps.values():
@@ -366,7 +400,7 @@ class AppRegistry:
         origins = frozenset(
             origin for application in apps.values() for origin in application.config.origins
         )
-        return self._new_state(apps, hosts, modules, loaded_at, origins)
+        return self._new_state(apps, hosts, modules, loaded_at, revisions, origins)
 
     def _add_host_claims(self, hosts: dict[str, str], application: Application) -> None:
         if self._platform_hostname is None:
@@ -400,6 +434,7 @@ class AppRegistry:
         hosts: dict[str, str],
         modules: dict[str, str],
         loaded_at: dict[str, float],
+        revisions: dict[str, AppRevision | None],
         origins: frozenset[str] = frozenset(),
     ) -> _RegistryState:
         return _RegistryState(
@@ -408,6 +443,7 @@ class AppRegistry:
             origins=origins,
             modules=MappingProxyType(modules),
             loaded_at=MappingProxyType(loaded_at),
+            revisions=MappingProxyType(revisions),
         )
 
     def get(self, app_id: str) -> Application:

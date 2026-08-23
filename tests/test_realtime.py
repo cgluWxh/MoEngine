@@ -25,6 +25,9 @@ class RealtimeTests(unittest.TestCase):
         ))
         self.registry.register(self.application)
 
+    def test_event_handlers_use_synchronous_dispatch(self) -> None:
+        self.assertFalse(self.hub.socketio.server.async_handlers)
+
     def tearDown(self) -> None:
         self.temporary.cleanup()
 

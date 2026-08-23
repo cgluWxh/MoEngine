@@ -1,6 +1,4 @@
-from __future__ import annotations
-
-from server.app_base import AppConfig, Application
+from server.app_base import AppConfig, Application, RealtimeConfig
 
 
 app = Application(
@@ -12,5 +10,6 @@ app = Application(
             "http://app.localhost:4532/console/",
             "https://app.831.moe/console/",
         ),
+        realtime=RealtimeConfig(enabled=True, client_broadcast=False),
     )
 )

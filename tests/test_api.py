@@ -106,12 +106,23 @@ class ApiTests(unittest.TestCase):
 
     def test_admin_api_rejects_anonymous_and_non_admin(self) -> None:
         self.assertEqual(self.client.get("/api/v1/admin/apps").status_code, 401)
+        self.assertEqual(
+            self.client.post("/api/v1/admin/apps/notekit/reload/git").status_code,
+            401,
+        )
         token = self.login()
         response = self.client.get(
             "/api/v1/admin/apps",
             headers={"Authorization": f"Bearer {token}"},
         )
         self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/admin/apps/notekit/reload/local",
+                headers={"Authorization": f"Bearer {token}"},
+            ).status_code,
+            403,
+        )
 
     def test_anonymous_paste_space_write_and_point_read(self) -> None:
         created = self.client.post("/api/v1/apps/notekit/pastes")
@@ -884,7 +895,15 @@ class AdminApiTests(unittest.TestCase):
         apps = listed.get_json()["apps"]
         self.assertNotIn("moengine-console", {item["id"] for item in apps})
         gptweb = next(item for item in apps if item["id"] == "gptweb")
-        self.assertEqual(set(gptweb), {"id", "display_name", "loaded_at"})
+        self.assertEqual(
+            set(gptweb),
+            {"id", "display_name", "loaded_at", "commit_id", "commit_message"},
+        )
+        self.assertIsInstance(gptweb["commit_id"], str)
+        self.assertIsInstance(gptweb["commit_message"], str)
+        localtest = next(item for item in apps if item["id"] == "localtest")
+        self.assertIsNone(localtest["commit_id"])
+        self.assertIsNone(localtest["commit_message"])
 
         reloaded = self.client.post(
             "/api/v1/admin/apps/gptweb/reload", headers=self.headers
@@ -897,6 +916,37 @@ class AdminApiTests(unittest.TestCase):
         )
         self.assertEqual(detected.status_code, 200)
         self.assertIn("gptweb", detected.get_json()["changes"]["unchanged"])
+
+    def test_reload_flow_starts_from_capability_room_and_streams_result(self) -> None:
+        created = self.client.post(
+            "/api/v1/admin/apps/gptweb/reload/local", headers=self.headers
+        )
+        self.assertEqual(created.status_code, 202)
+        flow_id = created.get_json()["flow_id"]
+        socket = self.app.extensions["socketio"].test_client(
+            self.app,
+            namespace="/realtime",
+            auth={
+                "appId": "moengine-console",
+                "roomId": flow_id,
+                "protocolVersion": 1,
+            },
+        )
+        self.assertTrue(socket.is_connected("/realtime"))
+        deadline = time.time() + 3
+        events = socket.get_received("/realtime")
+        while time.time() < deadline:
+            events.extend(socket.get_received("/realtime"))
+            if any(
+                item["name"] == "app-reload"
+                and item["args"][0].get("type") in {"done", "error"}
+                for item in events
+            ):
+                break
+            time.sleep(0.01)
+        payloads = [item["args"][0] for item in events if item["name"] == "app-reload"]
+        self.assertTrue(any(item["type"] == "stage" for item in payloads))
+        self.assertTrue(any(item["type"] == "done" for item in payloads))
 
 
 

@@ -231,6 +231,26 @@
         color: #49353c;
       }
 
+      .app-actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+
+      #reload-output {
+        width: min(760px, 82vw);
+        height: min(480px, 58vh);
+        overflow: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        border-radius: 12px;
+        padding: 14px;
+        background: #291f23;
+        color: #f9e9ee;
+        font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+
       @media (max-width: 600px) {
         .delivery {
           grid-template-columns: 1fr;
@@ -353,6 +373,11 @@
         ><button class="btn primary" onclick="this.closest('dialog').close()">完成</button>
       </div>
     </dialog>
+    <dialog id="reload-dialog">
+      <h3 id="reload-title">刷新 App</h3>
+      <pre id="reload-output"></pre>
+      <div class="actions"><button class="btn" id="reload-close">关闭</button></div>
+    </dialog>
     <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
     <script type="module">
       import { createMoEngineClient, isAuthGrant } from '/console/moengine-sdk.js'
@@ -427,29 +452,62 @@
         root.innerHTML = apps
           .map(
             (app) =>
-              `<article class="card row"><div><strong>${esc(app.display_name)}</strong><div class="muted">${esc(app.id)} · 载入于 ${new Date(app.loaded_at * 1000).toLocaleString()}</div></div><button class="btn" data-reload-app="${esc(app.id)}">刷新 App</button></article>`
+              `<article class="card row"><div><strong>${esc(app.display_name)}</strong><div class="muted">${esc(app.id)} · 载入于 ${new Date(app.loaded_at * 1000).toLocaleString()}</div><div class="muted">${app.commit_id ? `${esc(app.commit_id.slice(0, 10))} · ${esc(app.commit_message || '')}` : '未检测到独立 Git 仓库'}</div></div><div class="app-actions"><button class="btn" data-reload-mode="local" data-reload-app="${esc(app.id)}">本地刷新</button>${app.commit_id ? `<button class="btn primary" data-reload-mode="git" data-reload-app="${esc(app.id)}">Git 更新并刷新</button>` : ''}</div></article>`
           )
           .join('')
         root.querySelectorAll('[data-reload-app]').forEach(
           (button) =>
             (button.onclick = async () => {
               const appId = button.dataset.reloadApp
+              const mode = button.dataset.reloadMode
               button.disabled = true
-              button.textContent = '刷新中…'
               try {
-                await adminRequest(`/api/v1/admin/apps/${encodeURIComponent(appId)}/reload`, {
-                  method: 'POST',
-                })
-                await loadAdminApps()
-                $('#app-change-result').textContent = `${appId} 已刷新`
+                await runAppReload(appId, mode)
               } catch (err) {
                 alert('刷新失败：' + (err?.message || err))
+              } finally {
                 button.disabled = false
-                button.textContent = '刷新 App'
               }
             })
         )
       }
+
+      let activeReloadRoom = null
+      async function runAppReload(appId, mode) {
+        const payload = await adminRequest(
+          `/api/v1/admin/apps/${encodeURIComponent(appId)}/reload/${mode}`,
+          { method: 'POST' }
+        )
+        if (activeReloadRoom) activeReloadRoom.leave()
+        const dialog = $('#reload-dialog'),
+          output = $('#reload-output'),
+          room = client.realtime.join(payload.flow_id, { autoConnect: false, reconnection: false })
+        activeReloadRoom = room
+        $('#reload-title').textContent = `${appId} · ${mode === 'git' ? 'Git 更新并刷新' : '本地刷新'}`
+        output.textContent = '正在连接构建输出…\n'
+        dialog.showModal()
+        room.on('mo:ready', () => {
+          output.textContent += '已连接，等待执行输出。\n'
+        })
+        room.on('app-reload', async (event) => {
+          if (event.type === 'output') output.textContent += event.chunk || ''
+          else if (event.type === 'revision') {
+            output.textContent += `\n[${event.stage}] ${event.commit_id} ${event.commit_message || ''}\n`
+          } else output.textContent += `\n[${event.stage}] ${event.message || event.type}\n`
+          output.scrollTop = output.scrollHeight
+          if (event.type === 'done' || event.type === 'error') {
+            room.leave()
+            if (activeReloadRoom === room) activeReloadRoom = null
+            if (event.type === 'done') {
+              $('#app-change-result').textContent = `${appId} 已刷新`
+              await loadAdminApps()
+            }
+          }
+        })
+        room.connect()
+      }
+
+      $('#reload-close').onclick = () => $('#reload-dialog').close()
 
       async function loadAdminApps() {
         const payload = await adminRequest('/api/v1/admin/apps')

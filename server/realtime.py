@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
@@ -18,6 +19,7 @@ from server.app_base import AppRegistry, RealtimeContext
 NAMESPACE = "/realtime"
 _ROOM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _EVENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -87,7 +89,13 @@ class RealtimeHub:
         self.services = services
         # Socket.IO's coarse CORS gate is open because app-specific origins are
         # enforced during our connect handshake below.
-        self.socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
+        self.socketio = SocketIO(
+            app,
+            cors_allowed_origins="*",
+            async_mode="threading",
+            async_handlers=False,
+            always_connect=True,
+        )
         self._connections: dict[str, ConnectionState] = {}
         self._lock = threading.RLock()
         self.socketio.on_event("connect", self._connect, namespace=NAMESPACE)
@@ -175,17 +183,38 @@ class RealtimeHub:
 
     def _connect(self, auth: Any) -> bool:
         if not isinstance(auth, dict):
+            logger.warning("Realtime connect rejected sid=%s reason=invalid_auth", request.sid)
             return False
         app_id = auth.get("appId")
         room_id = auth.get("roomId")
+        room_label = room_id[:15] if isinstance(room_id, str) else None
+        logger.info(
+            "Realtime connect received sid=%s app=%s room=%s protocol=%s origin=%s",
+            request.sid, app_id, room_label, auth.get("protocolVersion"),
+            request.headers.get("Origin"),
+        )
         if auth.get("protocolVersion") != 1 or not isinstance(app_id, str):
+            logger.warning(
+                "Realtime connect rejected sid=%s app=%s room=%s reason=invalid_protocol",
+                request.sid, app_id, room_label,
+            )
             return False
         try:
             self.validate_room_id(room_id)
             application = self.registry.get(app_id)
-        except (KeyError, ValueError):
+        except (KeyError, ValueError) as exc:
+            logger.warning(
+                "Realtime connect rejected sid=%s app=%s room=%s reason=%s",
+                request.sid, app_id, room_label, exc,
+            )
             return False
-        if not application.config.realtime.enabled or not self._origin_allowed(application):
+        origin_allowed = self._origin_allowed(application)
+        if not application.config.realtime.enabled or not origin_allowed:
+            logger.warning(
+                "Realtime connect rejected sid=%s app=%s room=%s enabled=%s origin_allowed=%s",
+                request.sid, app_id, room_label,
+                application.config.realtime.enabled, origin_allowed,
+            )
             return False
         state = ConnectionState(
             sid=request.sid,
@@ -197,6 +226,24 @@ class RealtimeHub:
             self._connections[request.sid] = state
         join_room(self._internal_room(app_id, room_id), namespace=NAMESPACE)
         emit("mo:ready", {"appId": app_id, "roomId": room_id, "protocolVersion": 1})
+        if app_id == "moengine-console" and room_id.startswith("reload-"):
+            flow_manager = self.services.get("app_reload_flows")
+            try:
+                if flow_manager is None:
+                    raise RuntimeError("App reload flow manager is unavailable")
+                flow_manager.start(room_id, Room(self, app_id, room_id))
+            except Exception as exc:
+                with self._lock:
+                    self._connections.pop(request.sid, None)
+                logger.warning(
+                    "Realtime reload room rejected sid=%s room=%s reason=%s",
+                    request.sid, room_label, exc,
+                )
+                return False
+        logger.info(
+            "Realtime connect accepted sid=%s app=%s room=%s generation=%s",
+            request.sid, app_id, room_label, state.generation,
+        )
         return True
 
     def _disconnect(self, reason: str | None = None) -> None:
@@ -207,7 +254,15 @@ class RealtimeHub:
         with self._lock:
             state = self._connections.get(request.sid)
         if state is None:
+            logger.warning(
+                "Realtime event ignored sid=%s event=%s reason=missing_connection_state",
+                request.sid, event,
+            )
             return
+        logger.info(
+            "Realtime event received sid=%s app=%s room=%s event=%s",
+            request.sid, state.app_id, state.room_id[:15], event,
+        )
         try:
             self.validate_event(event)
             application = self.registry.get(state.app_id)

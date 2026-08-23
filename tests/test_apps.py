@@ -9,10 +9,17 @@ from pathlib import Path
 from unittest import mock
 
 from server.app_base import AppConfig, AppRegistry, Application, CollectionConfig
-from server.app_registry import AppHotReloader, AppReloadError
+from server.app_registry import AppHotReloader, AppReloadError, _read_revision
 
 
 class AppRegistryTests(unittest.TestCase):
+    def test_revision_does_not_inherit_parent_git_repository(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            app_dir = Path(directory)
+            with mock.patch("server.app_registry.subprocess.run") as run:
+                self.assertIsNone(_read_revision(app_dir))
+            run.assert_not_called()
+
     def test_python_only_application_can_have_config_without_functions(self) -> None:
         application = Application(
             AppConfig(
@@ -174,6 +181,33 @@ class AppHotReloaderTests(unittest.TestCase):
         self.assertIs(sys.modules[self.module_name], original_module)
         self.assertEqual(original.actions["value"].handler(None, {}), "old")
         self.assertEqual(self.events, [])
+
+    def test_git_reload_pulls_runs_optional_hook_then_reloads(self) -> None:
+        package = self.root / self.top_package / "demo"
+        (package / "MoEngine_reload.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        commands: list[tuple[tuple[str, ...], Path]] = []
+        output: list[tuple[str, str]] = []
+
+        def run(command, cwd, emit, deadline, max_output_bytes):
+            commands.append((tuple(command), cwd))
+            emit(f"ran {' '.join(command)}\n")
+
+        with (
+            mock.patch.object(
+                self.reloader, "_git_repository_root", return_value=package.resolve()
+            ),
+            mock.patch.object(self.reloader, "_stream_command", side_effect=run),
+        ):
+            result = self.reloader.reload_from_git(
+                "reloadable", lambda stage, chunk: output.append((stage, chunk))
+            )
+
+        self.assertEqual(result.current.id, "reloadable")
+        self.assertEqual(commands[0][0], ("git", "pull", "--ff-only"))
+        self.assertEqual(
+            commands[1][0], ("/bin/sh", str(package.resolve() / "MoEngine_reload.sh"))
+        )
+        self.assertEqual([stage for stage, _ in output], ["git", "hook"])
 
     def test_detect_app_list_change_adds_and_removes_without_reloading_existing(self) -> None:
         original = self.registry.get("reloadable")
