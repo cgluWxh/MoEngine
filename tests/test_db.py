@@ -23,6 +23,12 @@ class DatabaseSchemaTests(unittest.TestCase):
                 file_indexes = {
                     row["name"] for row in connection.execute("PRAGMA index_list(files)")
                 }
+                preference_columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA table_info(notification_endpoint_preferences)"
+                    )
+                }
 
         self.assertIn("object_id", file_columns)
         self.assertIn("legacy_path", file_columns)
@@ -33,6 +39,10 @@ class DatabaseSchemaTests(unittest.TestCase):
         self.assertNotIn("owner_user_id", object_columns)
         self.assertIn("idx_files_object", file_indexes)
         self.assertIn("idx_files_deleted", file_indexes)
+        self.assertEqual(
+            preference_columns,
+            {"user_id", "app_id", "endpoint_id", "enabled", "updated_at"},
+        )
 
 
 if __name__ == "__main__":

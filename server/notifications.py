@@ -423,11 +423,22 @@ class NotificationService:
             )
             endpoints = connection.execute(
                 """
-                SELECT id FROM notification_endpoints
-                WHERE user_id = ? AND enabled = 1
-                  AND EXISTS (SELECT 1 FROM json_each(capabilities_json) WHERE value = 'outbound')
+                SELECT e.id FROM notification_endpoints e
+                LEFT JOIN notification_endpoint_preferences exact_pref
+                  ON exact_pref.user_id = e.user_id
+                 AND exact_pref.endpoint_id = e.id
+                 AND exact_pref.app_id = ?
+                LEFT JOIN notification_endpoint_preferences default_pref
+                  ON default_pref.user_id = e.user_id
+                 AND default_pref.endpoint_id = e.id
+                 AND default_pref.app_id = 'default'
+                WHERE e.user_id = ? AND e.enabled = 1
+                  AND EXISTS (
+                    SELECT 1 FROM json_each(e.capabilities_json) WHERE value = 'outbound'
+                  )
+                  AND COALESCE(exact_pref.enabled, default_pref.enabled, 1) = 1
                 """,
-                (user_id,),
+                (app_id, user_id),
             ).fetchall()
             for endpoint in endpoints:
                 connection.execute(
@@ -468,6 +479,133 @@ class NotificationService:
                 (user_id,),
             ).fetchall()
         return [self._endpoint(row) for row in rows]
+
+    def list_delivery_settings(self, *, user_id: int) -> dict[str, Any]:
+        endpoints = [
+            item for item in self.list_endpoints(user_id=user_id)
+            if "outbound" in item["capabilities"]
+        ]
+        endpoint_ids = {str(item["id"]) for item in endpoints}
+        installed = {application.id: application for application in self.registry.all()}
+        with self.database.reading() as connection:
+            rows = connection.execute(
+                """
+                SELECT app_id, endpoint_id, enabled
+                FROM notification_endpoint_preferences
+                WHERE user_id=? ORDER BY app_id, endpoint_id
+                """,
+                (user_id,),
+            ).fetchall()
+        preferences: dict[str, dict[str, bool]] = {}
+        for row in rows:
+            endpoint_id = str(row["endpoint_id"])
+            if endpoint_id in endpoint_ids:
+                preferences.setdefault(str(row["app_id"]), {})[endpoint_id] = bool(row["enabled"])
+        default_preferences = preferences.get("default", {})
+        app_ids = {"default", *installed, *preferences}
+        sources = []
+        for app_id in app_ids:
+            exact = preferences.get(app_id, {})
+            effective = {
+                endpoint_id: exact.get(endpoint_id, default_preferences.get(endpoint_id, True))
+                for endpoint_id in endpoint_ids
+            }
+            application = installed.get(app_id)
+            sources.append({
+                "app_id": app_id,
+                "display_name": (
+                    "默认来源" if app_id == "default"
+                    else application.display_name if application is not None else app_id
+                ),
+                "installed": application is not None,
+                "configured": bool(exact),
+                "deletable": app_id != "default" and application is None,
+                "endpoints": effective,
+            })
+        sources.sort(key=lambda item: (
+            item["app_id"] != "default", not item["installed"], item["display_name"].lower()
+        ))
+        return {
+            "endpoints": [
+                {
+                    "id": item["id"], "channel": item["channel"],
+                    "device_name": item["device_name"], "enabled": item["enabled"],
+                }
+                for item in endpoints
+            ],
+            "sources": sources,
+        }
+
+    def replace_delivery_preferences(
+        self, *, user_id: int, app_id: str, endpoints: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        app_id = self._validate_preference_app_id(app_id)
+        if not isinstance(endpoints, Mapping) or not all(
+            isinstance(endpoint_id, str) and isinstance(enabled, bool)
+            for endpoint_id, enabled in endpoints.items()
+        ):
+            raise NotificationError("endpoints must map endpoint ids to booleans")
+        now = int(time.time())
+        with self.database.transaction(immediate=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT id, capabilities_json FROM notification_endpoints
+                WHERE user_id=?
+                """,
+                (user_id,),
+            ).fetchall()
+            outbound_ids = {
+                str(row["id"]) for row in rows
+                if "outbound" in json.loads(row["capabilities_json"])
+            }
+            if not outbound_ids:
+                raise NotificationError("register an outbound endpoint before adding a source")
+            if set(endpoints) != outbound_ids:
+                raise NotificationError("endpoints must include every outbound endpoint")
+            connection.execute(
+                "DELETE FROM notification_endpoint_preferences WHERE user_id=? AND app_id=?",
+                (user_id, app_id),
+            )
+            connection.executemany(
+                """
+                INSERT INTO notification_endpoint_preferences(
+                    user_id, app_id, endpoint_id, enabled, updated_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                [
+                    (user_id, app_id, endpoint_id, int(bool(enabled)), now)
+                    for endpoint_id, enabled in endpoints.items()
+                ],
+            )
+        return next(
+            source for source in self.list_delivery_settings(user_id=user_id)["sources"]
+            if source["app_id"] == app_id
+        )
+
+    def delete_delivery_preferences(self, *, user_id: int, app_id: str) -> None:
+        app_id = self._validate_preference_app_id(app_id)
+        if app_id == "default":
+            raise NotificationError("default preferences cannot be deleted")
+        try:
+            self.registry.get(app_id)
+        except KeyError:
+            pass
+        else:
+            raise NotificationError("installed app preferences cannot be deleted")
+        with self.database.transaction() as connection:
+            cursor = connection.execute(
+                "DELETE FROM notification_endpoint_preferences WHERE user_id=? AND app_id=?",
+                (user_id, app_id),
+            )
+            if cursor.rowcount == 0:
+                raise NotificationNotFound(app_id)
+
+    @staticmethod
+    def _validate_preference_app_id(app_id: str) -> str:
+        app_id = app_id.strip()
+        if not app_id or len(app_id) > 120:
+            raise NotificationError("app_id must be between 1 and 120 characters")
+        return app_id
 
     def register_endpoint(
         self,

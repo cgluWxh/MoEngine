@@ -198,6 +198,18 @@ CREATE TABLE IF NOT EXISTS notification_endpoints (
 CREATE INDEX IF NOT EXISTS idx_notification_endpoints_user
 ON notification_endpoints(user_id, enabled, channel);
 
+CREATE TABLE IF NOT EXISTS notification_endpoint_preferences (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id TEXT NOT NULL,
+    endpoint_id TEXT NOT NULL REFERENCES notification_endpoints(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, app_id, endpoint_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_notification_endpoint_preferences_source
+ON notification_endpoint_preferences(user_id, app_id);
+
 CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

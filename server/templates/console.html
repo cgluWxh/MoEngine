@@ -238,6 +238,26 @@
         justify-content: flex-end;
       }
 
+      .preference-source {
+        margin-top: 12px;
+      }
+
+      .preference-grid {
+        display: grid;
+        gap: 8px;
+        margin-top: 12px;
+      }
+
+      .preference-row {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+
+      .preference-row input {
+        width: auto;
+      }
+
       #reload-output {
         width: min(760px, 82vw);
         height: min(480px, 58vh);
@@ -312,6 +332,14 @@
           <button class="btn primary" id="add-channel">添加通知渠道</button>
         </div>
         <div id="endpoint-list" class="empty">读取设备中…</div>
+        <div class="row">
+          <div>
+            <h2 style="margin-bottom: 4px">通知分配</h2>
+            <div class="muted">为每个来源选择接收通知的具体设备；未配置来源使用 default。</div>
+          </div>
+          <button class="btn" id="add-notification-source">添加外部来源</button>
+        </div>
+        <div id="notification-preferences" class="empty">读取通知分配中…</div>
       </section>
       <section id="admin" class="hidden">
         <div class="row">
@@ -391,6 +419,7 @@
       import { createMoEngineClient, isAuthGrant } from '/console/moengine-sdk.js'
       const APP = 'moengine-console',
         KEY = 'moengine.console.auth.v1',
+        TAB_KEY = 'moengine.console.tab.v1',
         callback = location.origin + '/console/'
       const read = () => {
         try {
@@ -410,11 +439,14 @@
         grant = await anonymous.auth.exchangeCode({ code, callbackUrl: callback, deviceName: 'MoEngine Console' })
         localStorage.setItem(KEY, JSON.stringify(grant))
         sessionStorage.removeItem('moengine.console.state')
-        history.replaceState({}, '', callback)
+        const tab = sessionStorage.getItem(TAB_KEY)
+        sessionStorage.removeItem(TAB_KEY)
+        history.replaceState({}, '', callback + (tab || ''))
       }
       if (!isAuthGrant(grant, { appId: APP })) {
         const state = crypto.randomUUID()
         sessionStorage.setItem('moengine.console.state', state)
+        sessionStorage.setItem(TAB_KEY, location.hash)
         location.replace(anonymous.auth.buildSsoLoginUrl(callback, state))
         throw new Error('Redirecting to SSO')
       }
@@ -617,14 +649,14 @@
           (b) =>
             (b.onclick = async () => {
               await client.notifications.updateEndpoint(b.dataset.toggle, { enabled: b.dataset.enabled !== 'true' })
-              await endpoints()
+              await Promise.all([endpoints(), deliverySettings()])
             })
         )
         root.querySelectorAll('[data-keepalive]').forEach(
           (b) =>
             (b.onclick = async () => {
               await client.notifications.updateEndpoint(b.dataset.keepalive, { keepAlive: b.dataset.on !== 'true' })
-              await endpoints()
+              await Promise.all([endpoints(), deliverySettings()])
             })
         )
         root.querySelectorAll('[data-delete]').forEach(
@@ -632,7 +664,7 @@
             (b.onclick = async () => {
               if (confirm('删除这个通知渠道？')) {
                 await client.notifications.deleteEndpoint(b.dataset.delete)
-                await endpoints()
+                await Promise.all([endpoints(), deliverySettings()])
               }
             })
         )
@@ -640,6 +672,72 @@
       async function quickEndpoint() {
         const endpoint = await client.notifications.getQuickEndpoint()
         $('#quick-endpoint').value = client.notifications.quickEndpointUrl(endpoint)
+      }
+      let currentDeliverySettings = null
+      async function deliverySettings() {
+        const settings = await client.notifications.listDeliverySettings(),
+          root = $('#notification-preferences')
+        currentDeliverySettings = settings
+        if (!settings.endpoints.length) {
+          root.className = 'empty'
+          root.textContent = '请先添加一个支持发送通知的渠道'
+          return
+        }
+        root.className = ''
+        root.innerHTML = settings.sources
+          .map(
+            (source) =>
+              `<article class="card preference-source"><div class="row"><div><strong>${esc(source.display_name)}</strong><div class="muted">${esc(source.app_id)}${source.app_id === 'default' ? ' · 未配置来源的默认设置' : source.installed ? ' · 已安装 App' : ' · 外部来源'}</div></div>${source.deletable ? `<button class="btn" data-delete-source="${esc(source.app_id)}">删除外部来源</button>` : ''}</div><div class="preference-grid">${settings.endpoints.map((endpoint) => `<label class="preference-row"><input type="checkbox" data-source="${esc(source.app_id)}" data-endpoint="${esc(endpoint.id)}" ${source.endpoints[endpoint.id] ? 'checked' : ''} ${endpoint.enabled ? '' : 'disabled'}><span>${esc(endpoint.device_name)} · ${esc(CHANNEL_LABELS[endpoint.channel] || endpoint.channel)}${endpoint.enabled ? '' : '（总开关已关闭）'}</span></label>`).join('')}</div></article>`
+          )
+          .join('')
+        root.querySelectorAll('[data-source]').forEach(
+          (input) =>
+            (input.onchange = async () => {
+              const appId = input.dataset.source,
+                values = {}
+              root.querySelectorAll(`[data-source="${CSS.escape(appId)}"]`).forEach(
+                (item) => (values[item.dataset.endpoint] = item.checked)
+              )
+              root.querySelectorAll('input').forEach((item) => (item.disabled = true))
+              try {
+                await client.notifications.replaceDeliveryPreferences(appId, values)
+                await deliverySettings()
+              } catch (err) {
+                alert('保存失败：' + (err?.message || err))
+                await deliverySettings()
+              }
+            })
+        )
+        root.querySelectorAll('[data-delete-source]').forEach(
+          (button) =>
+            (button.onclick = async () => {
+              const appId = button.dataset.deleteSource
+              if (!confirm(`删除外部来源 ${appId} 的独立通知分配？之后会改用 default。`)) return
+              try {
+                await client.notifications.deleteDeliveryPreferences(appId)
+                await deliverySettings()
+              } catch (err) {
+                alert('删除失败：' + (err?.message || err))
+              }
+            })
+        )
+      }
+      $('#add-notification-source').onclick = async () => {
+        const appId = prompt('输入外部 app_id')?.trim()
+        if (!appId) return
+        const settings = currentDeliverySettings || await client.notifications.listDeliverySettings()
+        if (!settings.endpoints.length) return alert('请先添加一个支持发送通知的渠道')
+        if (settings.sources.some((source) => source.app_id === appId)) return alert('这个来源已经存在')
+        const fallback = settings.sources.find((source) => source.app_id === 'default'),
+          values = Object.fromEntries(
+            settings.endpoints.map((endpoint) => [endpoint.id, fallback?.endpoints[endpoint.id] ?? true])
+          )
+        try {
+          await client.notifications.replaceDeliveryPreferences(appId, values)
+          await deliverySettings()
+        } catch (err) {
+          alert('添加失败：' + (err?.message || err))
+        }
       }
       async function showRoutes(endpointId) {
         const dialog = $('#routes-dialog'),
@@ -723,18 +821,40 @@
         await refresh()
         dialog.showModal()
       }
+      const PAGES = ['notifications', 'settings', 'admin']
+      function pageFromHash() {
+        const page = location.hash.slice(1)
+        return PAGES.includes(page) && (page !== 'admin' || currentUser.is_admin === true)
+          ? page
+          : 'notifications'
+      }
+      async function activatePage(page) {
+        document.querySelectorAll('[data-page]').forEach((button) =>
+          button.classList.toggle('active', button.dataset.page === page)
+        )
+        PAGES.forEach((name) => $(`#${name}`).classList.toggle('hidden', name !== page))
+        try {
+          if (page === 'notifications') await notifications()
+          else if (page === 'settings') await Promise.all([endpoints(), quickEndpoint(), timezoneSetting(), deliverySettings()])
+          else await loadAdminApps()
+        } catch (err) {
+          alert('读取页面失败：' + (err?.message || err))
+        }
+      }
+      function syncPageFromHash() {
+        const page = pageFromHash()
+        if (location.hash !== `#${page}`) history.replaceState({}, '', `#${page}`)
+        activatePage(page)
+      }
       document.querySelectorAll('[data-page]').forEach(
-        (b) =>
-          (b.onclick = () => {
-            document.querySelectorAll('[data-page]').forEach((x) => x.classList.toggle('active', x === b))
-            $('#notifications').classList.toggle('hidden', b.dataset.page !== 'notifications')
-            $('#settings').classList.toggle('hidden', b.dataset.page !== 'settings')
-            $('#admin').classList.toggle('hidden', b.dataset.page !== 'admin')
-            if (b.dataset.page === 'admin') {
-              loadAdminApps().catch((err) => alert('读取应用失败：' + (err?.message || err)))
-            }
+        (button) =>
+          (button.onclick = () => {
+            const page = button.dataset.page
+            if (location.hash === `#${page}`) syncPageFromHash()
+            else location.hash = page
           })
       )
+      window.addEventListener('hashchange', syncPageFromHash)
       $('#logout').onclick = async () => {
         try {
           await client.auth.logout()
@@ -820,31 +940,41 @@
         (navigator.userAgent.match(/(Chrome|Safari|Firefox|Edg)\/?[\d.]*/)?.[0] || 'Browser')
       async function submitChannel() {
         if (currentChannel === 'wecom') {
-          const userId = $('#wecom-user-id').value.trim()
+          const userId = $('#wecom-user-id').value.trim(),
+            deviceName = $('#wecom-device-name').value.trim()
+          if (!deviceName) {
+            alert('请填写渠道名称')
+            return
+          }
           if (!userId) {
             alert('请填写企业微信成员 userid')
             return
           }
           await client.notifications.registerEndpoint({
             channel: 'wecom',
-            deviceName: '企业微信',
+            deviceName,
             endpoint: { user_id: userId },
           })
         } else if (currentChannel === 'wechat') {
-          const openid = $('#wechat-openid').value.trim()
+          const openid = $('#wechat-openid').value.trim(),
+            deviceName = $('#wechat-device-name').value.trim()
+          if (!deviceName) {
+            alert('请填写渠道名称')
+            return
+          }
           if (!openid) {
             alert('请填写 openid')
             return
           }
           await client.notifications.registerEndpoint({
             channel: 'wechat',
-            deviceName: '微信公众号',
+            deviceName,
             endpoint: { openid },
           })
         } else if (currentChannel === 'webpush') {
           const deviceName = $('#channel-device-name').value.trim()
           if (!deviceName) {
-            alert('请填写设备名称')
+            alert('请填写渠道名称')
             return
           }
           if (!channelConfig.vapid_public_key) {
@@ -863,7 +993,7 @@
           await client.notifications.registerWebPush(subscription.toJSON(), deviceName)
         }
         $('#channel-dialog').close()
-        await endpoints()
+        await Promise.all([endpoints(), deliverySettings()])
       }
       $('#channel-pick')
         .querySelectorAll('[data-channel]')
@@ -877,11 +1007,11 @@
                 hint = $('#channel-form-hint')
               if (currentChannel === 'ilink') {
                 specific.innerHTML =
-                  '<div class="qr-box" id="ilink-qr-box"></div><div class="hint" id="ilink-qr-hint">正在获取二维码…</div>'
+                  '<label for="ilink-device-name">渠道名称</label><input id="ilink-device-name" maxlength="120" value="微信 iLink"><div class="qr-box" id="ilink-qr-box"></div><div class="hint" id="ilink-qr-hint">正在获取二维码…</div>'
                 startIlinkQr()
               } else if (currentChannel === 'wecom') {
                 specific.innerHTML =
-                  '<label for="wecom-user-id">企业微信成员 userid</label><input id="wecom-user-id" maxlength="64" placeholder="如 JerryZhang，输入后回车添加">'
+                  '<label for="wecom-device-name">渠道名称</label><input id="wecom-device-name" maxlength="120" value="企业微信"><label for="wecom-user-id">企业微信成员 userid</label><input id="wecom-user-id" maxlength="64" placeholder="如 JerryZhang，输入后回车添加">'
                 hint.textContent = channelConfig.wecom_configured
                   ? '企业微信密钥已配置，填写你的成员 userid 即可收通知。'
                   : '服务器未配置企业微信密钥，添加后无法送达。'
@@ -893,7 +1023,7 @@
                 }
               } else if (currentChannel === 'wechat') {
                 specific.innerHTML =
-                  '<label for="wechat-openid">openid</label><input id="wechat-openid" maxlength="128" placeholder="先给公众号发消息取 openid，输入后回车添加">'
+                  '<label for="wechat-device-name">渠道名称</label><input id="wechat-device-name" maxlength="120" value="微信公众号"><label for="wechat-openid">openid</label><input id="wechat-openid" maxlength="128" placeholder="先给公众号发消息取 openid，输入后回车添加">'
                 hint.textContent =
                   '先给公众号发送任意消息，回复会包含你的 openid，填到此处即可绑定，用于把消息路由进来。'
                 $('#wechat-openid').onkeydown = (e) => {
@@ -904,13 +1034,13 @@
                 }
               } else if (currentChannel === 'webpush') {
                 specific.innerHTML =
-                  '<label for="channel-device-name">设备名称</label><input id="channel-device-name" maxlength="120"><button class="btn primary" id="webpush-register" style="margin-top:10px">注册并订阅</button>'
+                  '<label for="channel-device-name">渠道名称</label><input id="channel-device-name" maxlength="120"><button class="btn primary" id="webpush-register" style="margin-top:10px">注册并订阅</button>'
                 hint.textContent = '注册当前浏览器接收通知（需 HTTPS）。'
                 $('#channel-device-name').value = deviceDefault()
                 $('#webpush-register').onclick = () => submitChannel()
               } else if (currentChannel === 'telegram') {
                 specific.innerHTML =
-                  '<label for="telegram-token">Bot Token</label><input id="telegram-token" maxlength="128" placeholder="从 @BotFather 创建的 bot token"><div class="muted" id="telegram-preview"></div><button class="btn primary" id="telegram-bind" style="margin-top:10px">获取绑定码</button><div id="telegram-code-box" class="hidden" style="text-align:center"><div class="muted">请向该 bot 发送下面的 6 位绑定码：</div><div id="telegram-code" style="font-size:36px;letter-spacing:10px;margin:12px 0"></div><div class="muted">绑定码 15 分钟内有效，收到后会立即绑定并开始轮询。</div></div>'
+                  '<label for="telegram-device-name">渠道名称</label><input id="telegram-device-name" maxlength="120" value="Telegram Bot"><label for="telegram-token">Bot Token</label><input id="telegram-token" maxlength="128" placeholder="从 @BotFather 创建的 bot token"><div class="muted" id="telegram-preview"></div><button class="btn primary" id="telegram-bind" style="margin-top:10px">获取绑定码</button><div id="telegram-code-box" class="hidden" style="text-align:center"><div class="muted">请向该 bot 发送下面的 6 位绑定码：</div><div id="telegram-code" style="font-size:36px;letter-spacing:10px;margin:12px 0"></div><div class="muted">绑定码 15 分钟内有效，收到后会立即绑定并开始轮询。</div></div>'
                 hint.textContent =
                   '在 @BotFather 创建自己的 bot 并获取 token 填入此处。同一 bot 可与熟人共用，各自绑定各自收通知。'
                 $('#telegram-token').onkeydown = (e) => {
@@ -975,9 +1105,10 @@
                 ilinkBotId: status.ilink_bot_id,
                 ilinkUserId: status.ilink_user_id,
                 baseUrl: status.base_url,
+                deviceName: $('#ilink-device-name').value.trim() || '微信 iLink',
               })
               $('#channel-dialog').close()
-              await endpoints()
+              await Promise.all([endpoints(), deliverySettings()])
             } catch (err) {
               hint.textContent = '绑定失败：' + (err?.message || err)
             }
@@ -989,7 +1120,12 @@
         }, 2000)
       }
       async function startTelegramBind() {
-        const token = $('#telegram-token').value.trim()
+        const token = $('#telegram-token').value.trim(),
+          deviceName = $('#telegram-device-name').value.trim()
+        if (!deviceName) {
+          alert('请填写渠道名称')
+          return
+        }
         if (!token) {
           alert('请填写 Bot Token')
           return
@@ -1001,7 +1137,7 @@
           ).length
         } catch (_) {}
         try {
-          const result = await client.telegram.bind({ botToken: token, deviceName: 'Telegram Bot' })
+          const result = await client.telegram.bind({ botToken: token, deviceName })
           $('#telegram-preview').textContent = `@${result.username}`
           $('#telegram-token').disabled = true
           $('#telegram-bind').classList.add('hidden')
@@ -1023,11 +1159,11 @@
             clearInterval(telegramTimer)
             telegramTimer = null
             $('#channel-dialog').close()
-            await endpoints()
+            await Promise.all([endpoints(), deliverySettings()])
           }
         }, 2500)
       }
-      await Promise.all([notifications(), endpoints(), quickEndpoint(), timezoneSetting()])
+      syncPageFromHash()
     </script>
   </body>
 </html>

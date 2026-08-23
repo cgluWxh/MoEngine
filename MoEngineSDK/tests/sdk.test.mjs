@@ -251,6 +251,35 @@ test('notifications and jobs use the current app and typed request shapes', asyn
   })
 })
 
+test('notification delivery settings use user-level whole-source routes', async () => {
+  const calls = []
+  const client = createMoEngineClient({
+    baseUrl: 'https://engine.example',
+    appId: 'moengine-console',
+    accessToken: 'token',
+    fetch: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      if (init.method === 'DELETE') return new Response(null, { status: 204 })
+      if (init.method === 'PUT') {
+        return jsonResponse({ source: { app_id: 'external', endpoints: { me_one: false } } })
+      }
+      return jsonResponse({ endpoints: [], sources: [] })
+    },
+  })
+
+  await client.notifications.listDeliverySettings()
+  await client.notifications.replaceDeliveryPreferences('external', { me_one: false })
+  await client.notifications.deleteDeliveryPreferences('external')
+
+  assert.equal(calls[0].url, 'https://engine.example/api/v1/notification-delivery-settings')
+  assert.equal(calls[1].init.method, 'PUT')
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    app_id: 'external', endpoints: { me_one: false },
+  })
+  assert.equal(calls[2].init.method, 'DELETE')
+  assert.deepEqual(JSON.parse(calls[2].init.body), { app_id: 'external' })
+})
+
 test('settings and ilink use typed request shapes', async () => {
   const calls = []
   const client = createMoEngineClient({

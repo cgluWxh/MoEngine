@@ -463,6 +463,33 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                 return jsonify(error="invalid_request", message=str(exc)), 400
         return jsonify(settings={"timezone": settings.get_timezone_name(principal.user_id)})
 
+    @app.route("/api/v1/notification-delivery-settings", methods=["GET", "PUT", "DELETE"])
+    def notification_delivery_settings():
+        principal = _principal(auth)
+        if principal is None:
+            return jsonify(error="unauthorized"), 401
+        try:
+            if request.method == "PUT":
+                payload = _json_object()
+                source = notifications.replace_delivery_preferences(
+                    user_id=principal.user_id,
+                    app_id=str(payload.get("app_id", "")),
+                    endpoints=payload.get("endpoints") if isinstance(payload.get("endpoints"), dict) else {},
+                )
+                return jsonify(source=source)
+            if request.method == "DELETE":
+                payload = _json_object()
+                notifications.delete_delivery_preferences(
+                    user_id=principal.user_id,
+                    app_id=str(payload.get("app_id", "")),
+                )
+                return "", 204
+            return jsonify(**notifications.list_delivery_settings(user_id=principal.user_id))
+        except NotificationNotFound as exc:
+            return jsonify(error="not_found", message=str(exc)), 404
+        except NotificationError as exc:
+            return jsonify(error="invalid_request", message=str(exc)), 400
+
     @app.get("/api/v1/apps/<app_id>/ilink/qr")
     def ilink_qr(app_id: str):
         principal = _principal(auth)
@@ -510,6 +537,8 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         if not token or not bot_id or not bot_user_id:
             return jsonify(error="invalid_request", message="bot credentials are incomplete"), 400
         device_name = _optional_string(payload.get("device_name")) or f"微信 iLink · {bot_id}"
+        if len(device_name) > 120:
+            return jsonify(error="invalid_request", message="device_name is too long"), 400
         try:
             _, created = ilink.add_bot(
                 bot_user_id,
@@ -573,6 +602,8 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         if not token:
             return jsonify(error="invalid_request", message="bot token is required"), 400
         device_name = _optional_string(payload.get("device_name")) or "Telegram Bot"
+        if len(device_name) > 120:
+            return jsonify(error="invalid_request", message="device_name is too long"), 400
         try:
             result = telegram.issue_bind_code(token, principal.user_id, device_name)
         except Exception as exc:

@@ -100,6 +100,55 @@ class NotificationAndJobTests(unittest.TestCase):
         self.assertEqual(default["title"], "Title")
         self.assertEqual(unknown["title"], "My Shortcut: Title")
 
+    def test_delivery_preferences_route_each_app_to_specific_endpoints(self) -> None:
+        first = self.notifications.register_endpoint(
+            user_id=1, app_id="moengine-console", channel="test",
+            device_name="First", endpoint={"address": "one"},
+        )
+        second = self.notifications.register_endpoint(
+            user_id=1, app_id="moengine-console", channel="test",
+            device_name="Second", endpoint={"address": "two"},
+        )
+        self.notifications.replace_delivery_preferences(
+            user_id=1, app_id="default",
+            endpoints={first["id"]: True, second["id"]: False},
+        )
+        inherited = self.notifications.send(
+            user_id=1, app_id="external", title="Inherited", body="Body"
+        )
+        self.assertEqual(
+            [item["endpoint_id"] for item in inherited["deliveries"]], [first["id"]]
+        )
+
+        self.notifications.replace_delivery_preferences(
+            user_id=1, app_id="external",
+            endpoints={first["id"]: False, second["id"]: True},
+        )
+        exact = self.notifications.send(
+            user_id=1, app_id="external", title="Exact", body="Body"
+        )
+        self.assertEqual(
+            [item["endpoint_id"] for item in exact["deliveries"]], [second["id"]]
+        )
+
+    def test_only_external_delivery_preferences_can_be_deleted(self) -> None:
+        endpoint = self.notifications.register_endpoint(
+            user_id=1, app_id="moengine-console", channel="test",
+            device_name="Device", endpoint={"address": "one"},
+        )
+        values = {endpoint["id"]: False}
+        for app_id in ("default", "notekit", "external"):
+            self.notifications.replace_delivery_preferences(
+                user_id=1, app_id=app_id, endpoints=values
+            )
+        with self.assertRaises(NotificationError):
+            self.notifications.delete_delivery_preferences(user_id=1, app_id="default")
+        with self.assertRaises(NotificationError):
+            self.notifications.delete_delivery_preferences(user_id=1, app_id="notekit")
+        self.notifications.delete_delivery_preferences(user_id=1, app_id="external")
+        sources = self.notifications.list_delivery_settings(user_id=1)["sources"]
+        self.assertNotIn("external", {item["app_id"] for item in sources})
+
     def test_existing_users_receive_quick_endpoints(self) -> None:
         self.assertEqual(self.notifications.ensure_quick_endpoints(), 1)
         endpoint = self.notifications.get_quick_endpoint(user_id=1)

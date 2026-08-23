@@ -9,6 +9,9 @@ export interface InboundRoute { readonly id: string; readonly endpoint_id: strin
 export interface SendNotificationRequest { readonly title: string; readonly body: string; readonly data?: Readonly<Record<string, JsonValue>> }
 export interface RegisterEndpointRequest { readonly channel: string; readonly deviceName: string; readonly endpoint: Readonly<Record<string, JsonValue>>; readonly channelInstanceId?: string }
 export interface QuickNotificationEndpoint { readonly token: string; readonly path: string; readonly created_at: number; readonly updated_at: number; readonly last_used_at: number | null }
+export interface NotificationDeliveryEndpointSetting { readonly id: string; readonly channel: string; readonly device_name: string; readonly enabled: boolean }
+export interface NotificationDeliverySource { readonly app_id: string; readonly display_name: string; readonly installed: boolean; readonly configured: boolean; readonly deletable: boolean; readonly endpoints: Readonly<Record<string, boolean>> }
+export interface NotificationDeliverySettings { readonly endpoints: readonly NotificationDeliveryEndpointSetting[]; readonly sources: readonly NotificationDeliverySource[] }
 
 export class NotificationsApi {
   constructor(private readonly http: HttpClient, private readonly appId: string) {}
@@ -26,6 +29,9 @@ export class NotificationsApi {
   async getQuickEndpoint(): Promise<QuickNotificationEndpoint> { const result = await this.http.requestJson<{ endpoint: QuickNotificationEndpoint }>('/api/v1/notification-quick-endpoint'); return result.endpoint }
   async rotateQuickEndpoint(): Promise<QuickNotificationEndpoint> { const result = await this.http.requestJson<{ endpoint: QuickNotificationEndpoint }>('/api/v1/notification-quick-endpoint', { method: 'POST' }); return result.endpoint }
   quickEndpointUrl(endpoint: Pick<QuickNotificationEndpoint, 'path'>): string { return this.http.url(endpoint.path) }
+  listDeliverySettings(): Promise<NotificationDeliverySettings> { return this.http.requestJson<NotificationDeliverySettings>('/api/v1/notification-delivery-settings') }
+  async replaceDeliveryPreferences(appId: string, endpoints: Readonly<Record<string, boolean>>): Promise<NotificationDeliverySource> { const result = await this.http.requestJson<{ source: NotificationDeliverySource }>('/api/v1/notification-delivery-settings', { method: 'PUT', body: { app_id: appId, endpoints } }); return result.source }
+  deleteDeliveryPreferences(appId: string): Promise<void> { return this.http.requestVoid('/api/v1/notification-delivery-settings', { method: 'DELETE', body: { app_id: appId } }) }
   private basePath(): string { return `/api/v1/apps/${encodeURIComponent(this.appId)}/notifications` }
   private endpointsPath(): string { return `/api/v1/apps/${encodeURIComponent(this.appId)}/notification-endpoints` }
   private routesPath(): string { return `/api/v1/apps/${encodeURIComponent(this.appId)}/inbound-routes` }

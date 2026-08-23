@@ -259,6 +259,49 @@ class ApiTests(unittest.TestCase):
         self.assertNotEqual(rotated.get_json()["endpoint"]["path"], path)
         self.assertEqual(self.client.post(path, json={"msg": "old"}).status_code, 404)
 
+    def test_notification_delivery_settings_replace_and_delete_external_sources(self) -> None:
+        token = self.login()
+        headers = {"Authorization": f"Bearer {token}"}
+        endpoint = self.client.post(
+            "/api/v1/apps/moengine-console/notification-endpoints",
+            headers=headers,
+            json={
+                "channel": "wecom", "device_name": "Work",
+                "endpoint": {"user_id": "alice"},
+            },
+        ).get_json()["endpoint"]
+        settings_url = "/api/v1/notification-delivery-settings"
+
+        saved = self.client.put(
+            settings_url, headers=headers,
+            json={"app_id": "external-build", "endpoints": {endpoint["id"]: False}},
+        )
+        self.assertEqual(saved.status_code, 200)
+        self.assertTrue(saved.get_json()["source"]["deletable"])
+        listed = self.client.get(settings_url, headers=headers).get_json()
+        external = next(
+            source for source in listed["sources"] if source["app_id"] == "external-build"
+        )
+        self.assertFalse(external["endpoints"][endpoint["id"]])
+
+        installed = self.client.put(
+            settings_url, headers=headers,
+            json={"app_id": "notekit", "endpoints": {endpoint["id"]: True}},
+        )
+        self.assertEqual(installed.status_code, 200)
+        denied = self.client.delete(
+            settings_url, headers=headers, json={"app_id": "notekit"}
+        )
+        self.assertEqual(denied.status_code, 400)
+
+        deleted = self.client.delete(
+            settings_url, headers=headers, json={"app_id": "external-build"}
+        )
+        self.assertEqual(deleted.status_code, 204)
+        sources = self.client.get(settings_url, headers=headers).get_json()["sources"]
+        self.assertNotIn("external-build", {source["app_id"] for source in sources})
+        self.assertEqual(self.client.get(settings_url).status_code, 401)
+
     def test_owned_spaces_list_and_delete_manage_share_lifecycle(self) -> None:
         share_store = self.app.extensions["share_store"]
         share_store.replace(
