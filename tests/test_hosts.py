@@ -19,9 +19,13 @@ from tests.helpers import HostBoundClient, PLATFORM_BASE_URL
 
 
 class HostClaimTests(unittest.TestCase):
-    def test_bare_prefix_resolves_against_platform_hostname(self) -> None:
-        self.assertEqual(resolve_host_claim("notekit", "app.831.moe"), "notekit.app.831.moe")
-        self.assertEqual(resolve_host_claim("notekit", "app.localhost"), "notekit.app.localhost")
+    def test_app_config_normalizes_single_host_string(self) -> None:
+        config = AppConfig(id="notekit", display_name="Notekit", hosts="notekit")
+        self.assertEqual(config.hosts, ("notekit",))
+
+    def test_bare_prefix_resolves_against_app_hostname_suffix(self) -> None:
+        self.assertEqual(resolve_host_claim("notekit", "831.moe"), "notekit.831.moe")
+        self.assertEqual(resolve_host_claim("notekit", "localhost"), "notekit.localhost")
 
     def test_full_hostname_is_kept_unchanged(self) -> None:
         self.assertEqual(resolve_host_claim("notes.example.com", "app.localhost"), "notes.example.com")
@@ -56,6 +60,27 @@ class HostClaimTests(unittest.TestCase):
 
 
 class HostRegistryTests(unittest.TestCase):
+    def test_registry_accepts_single_host_string(self) -> None:
+        registry = AppRegistry(
+            platform_hostname="app.831.moe",
+            app_hostname_suffix="831.moe",
+        )
+        application = Application(
+            AppConfig(id="notes", display_name="Notes", hosts="notes")
+        )
+        registry.register(application)
+        self.assertIs(registry.app_for_host("notes.831.moe"), application)
+
+    def test_registry_separates_platform_host_from_app_suffix(self) -> None:
+        registry = AppRegistry(
+            platform_hostname="app.831.moe",
+            app_hostname_suffix="831.moe",
+        )
+        application = Application(AppConfig(id="notes", display_name="Notes", hosts=("notes",)))
+        registry.register(application)
+        self.assertIs(registry.app_for_host("notes.831.moe"), application)
+        self.assertIsNone(registry.app_for_host("notes.app.831.moe"))
+
     def test_registry_indexes_hosts_by_app(self) -> None:
         registry = AppRegistry(platform_hostname="app.localhost")
         first = Application(AppConfig(id="a", display_name="A", hosts=("a",)))
@@ -74,6 +99,16 @@ class HostRegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.register(Application(
                 AppConfig(id="evil", display_name="Evil", hosts=("app.localhost",))
+            ))
+
+    def test_bare_app_claim_cannot_take_platform_hostname(self) -> None:
+        registry = AppRegistry(
+            platform_hostname="app.831.moe",
+            app_hostname_suffix="831.moe",
+        )
+        with self.assertRaises(ValueError):
+            registry.register(Application(
+                AppConfig(id="evil", display_name="Evil", hosts=("app",))
             ))
 
     def test_duplicate_within_same_app_is_deduplicated(self) -> None:
@@ -95,6 +130,7 @@ class PublicOriginTests(unittest.TestCase):
         config = EngineConfig(data_dir=Path("data"), public_origin="http://app.localhost:4532")
         self.assertEqual(config.public_origin, "http://app.localhost:4532")
         self.assertEqual(config.platform_hostname, "app.localhost")
+        self.assertEqual(config.app_hostname_suffix, "localhost")
         self.assertEqual(config.api_base_url, "http://app.localhost:4532")
         self.assertEqual(config.sso_login_url, "http://app.localhost:4532/auth/sso")
 
@@ -102,6 +138,7 @@ class PublicOriginTests(unittest.TestCase):
         config = EngineConfig(data_dir=Path("data"), public_origin="https://app.831.moe/")
         self.assertEqual(config.public_origin, "https://app.831.moe")
         self.assertEqual(config.platform_hostname, "app.831.moe")
+        self.assertEqual(config.app_hostname_suffix, "831.moe")
 
     def test_invalid_origins_are_rejected(self) -> None:
         for raw in ("", "app.831.moe", "ftp://app.831.moe", "http://app.831.moe",
@@ -115,13 +152,15 @@ class PublicOriginTests(unittest.TestCase):
             data_dir = Path(directory) / "data"
             data_dir.mkdir()
             (data_dir.parent / "config.json").write_text(
-                '{"public_origin": "https://app.831.moe", "wechat_token": "tok"}',
+                '{"public_origin": "https://app.831.moe", "app_hostname_suffix": "apps.example", "wechat_token": "tok"}',
                 encoding="utf-8",
             )
             config = EngineConfig.for_data_dir(data_dir)
             self.assertEqual(config.public_origin, "https://app.831.moe")
+            self.assertEqual(config.app_hostname_suffix, "apps.example")
             self.assertEqual(config.channel_config.get("wechat_token"), "tok")
             self.assertNotIn("public_origin", config.channel_config)
+            self.assertNotIn("app_hostname_suffix", config.channel_config)
 
     def test_for_data_dir_reads_admin_user_id_array(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -190,12 +229,12 @@ class HostDispatchTests(unittest.TestCase):
         self.register_handler_app("static-app", ("static-app",))
         response = self.client.get(
             "/v2/index.html",
-            headers={"Host": "static-app.app.localhost:4532"},
+            headers={"Host": "static-app.localhost:4532"},
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.get_data(as_text=True),
-            "handler-static-app:static-app.app.localhost:/v2/index.html",
+            "handler-static-app:static-app.localhost:/v2/index.html",
         )
 
     def test_claimed_full_hostname_routes_to_handler(self) -> None:
@@ -215,7 +254,7 @@ class HostDispatchTests(unittest.TestCase):
         self.register_handler_app("static-app", ("static-app",))
         response = self.client.get(
             "/api/v1/auth/me",
-            headers={"Host": "static-app.app.localhost:4532"},
+            headers={"Host": "static-app.localhost:4532"},
         )
         self.assertNotEqual(response.status_code, 401)
         self.assertIn(
@@ -227,7 +266,7 @@ class HostDispatchTests(unittest.TestCase):
             AppConfig(id="bare", display_name="Bare", hosts=("bare",))
         )
         self.app.extensions["app_registry"].register(application)
-        response = self.client.get("/anything", headers={"Host": "bare.app.localhost:4532"})
+        response = self.client.get("/anything", headers={"Host": "bare.localhost:4532"})
         self.assertEqual(response.status_code, 404)
 
     def test_cors_uses_current_registry_origins(self) -> None:
@@ -295,7 +334,7 @@ class NoteKitStaticHostTests(unittest.TestCase):
         self.temporary_directory.cleanup()
 
     def test_notekit_serves_static_site_on_claimed_hosts(self) -> None:
-        for host in ("notekit.app.localhost:4532", "n.831.moe"):
+        for host in ("notekit.localhost:4532", "n.831.moe"):
             root = self.client.get("/", headers={"Host": host})
             self.assertEqual(root.status_code, 308, host)
             self.assertEqual(root.headers["Location"], "/v2/")
@@ -306,7 +345,7 @@ class NoteKitStaticHostTests(unittest.TestCase):
             self.assertNotEqual(api.status_code, 401, host)
 
     def test_notekit_legacy_share_routes_redirect_into_spa(self) -> None:
-        for host in ("notekit.app.localhost:4532", "n.831.moe"):
+        for host in ("notekit.localhost:4532", "n.831.moe"):
             for path, expected in (
                 ("/share?shareId=1-root-node", "/v2/?share=1-root-node"),
                 ("/share/1-root-node", "/v2/?share=1-root-node"),

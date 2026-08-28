@@ -52,7 +52,10 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     engine_config = config or EngineConfig.for_data_dir(Path.cwd() / "data")
     database = Database(engine_config.database_path)
     database.initialize()
-    registry = build_registry(engine_config.platform_hostname)
+    registry = build_registry(
+        engine_config.platform_hostname,
+        engine_config.app_hostname_suffix,
+    )
     auth = AuthService(database, token_ttl_days=engine_config.token_ttl_days)
     records = RecordStore(database, max_batch_size=engine_config.sync_max_batch_size)
     files = FileStore(database, engine_config.data_dir, records)

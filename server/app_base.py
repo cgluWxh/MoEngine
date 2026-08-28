@@ -53,7 +53,7 @@ class CollectionConfig:
 class AppConfig:
     id: str
     display_name: str
-    hosts: tuple[str, ...] = ()
+    hosts: tuple[str, ...] | str = ()
     origins: tuple[str, ...] = ()
     callback_urls: tuple[str, ...] = ()
     client_config: Mapping[str, Any] = field(default_factory=dict)
@@ -65,6 +65,8 @@ class AppConfig:
             raise ValueError(f"Invalid app id: {self.id!r}")
         if not self.display_name.strip() or len(self.display_name.strip()) > 120:
             raise ValueError("App display name must be between 1 and 120 characters")
+        if isinstance(self.hosts, str):
+            object.__setattr__(self, "hosts", (self.hosts,))
         for raw_claim in self.hosts:
             parse_host_claim(raw_claim)
         for callback_url in self.callback_urls:
@@ -275,8 +277,14 @@ class AppRevision:
 
 
 class AppRegistry:
-    def __init__(self, *, platform_hostname: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        platform_hostname: str | None = None,
+        app_hostname_suffix: str | None = None,
+    ) -> None:
         self._platform_hostname = platform_hostname
+        self._app_hostname_suffix = app_hostname_suffix or platform_hostname
         self._write_lock = Lock()
         self._state = self._new_state({}, {}, {}, {}, {})
 
@@ -415,7 +423,7 @@ class AppRegistry:
         else:
             seen: set[str] = set()
             for raw_claim in application.config.hosts:
-                hostname = resolve_host_claim(raw_claim, self._platform_hostname)
+                hostname = resolve_host_claim(raw_claim, self._app_hostname_suffix)
                 if hostname in seen:
                     continue
                 if hostname == self._platform_hostname:

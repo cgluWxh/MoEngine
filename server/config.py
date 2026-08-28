@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
-from server.hosts import normalize_hostname
+from server.hosts import normalize_hostname, parse_host_claim
 
 DEFAULT_PUBLIC_ORIGIN = "http://app.localhost:4532"
 
@@ -37,6 +37,7 @@ def _parse_public_origin(value: str) -> str:
 class EngineConfig:
     data_dir: Path
     public_origin: str = DEFAULT_PUBLIC_ORIGIN
+    app_hostname_suffix: str | None = None
     database_name: str = "engine.db"
     token_ttl_days: int = 365
     authorization_code_ttl_seconds: int = 120
@@ -53,6 +54,12 @@ class EngineConfig:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "public_origin", _parse_public_origin(self.public_origin))
+        suffix = self.app_hostname_suffix
+        if suffix is None:
+            platform_hostname = self.platform_hostname
+            suffix = platform_hostname.removeprefix("app.")
+        claim = parse_host_claim(suffix)
+        object.__setattr__(self, "app_hostname_suffix", claim.hostname)
         try:
             admin_user_ids = frozenset(self.admin_user_ids)
         except TypeError as exc:
@@ -89,6 +96,7 @@ class EngineConfig:
             values = loaded
         channel_config = dict(values)
         public_origin = channel_config.pop("public_origin", None)
+        app_hostname_suffix = channel_config.pop("app_hostname_suffix", None)
         admin_user_ids = channel_config.pop("admin_user_ids", [])
         if not isinstance(admin_user_ids, list):
             raise ValueError("admin_user_ids must be an array of positive integers")
@@ -96,6 +104,9 @@ class EngineConfig:
             data_dir=resolved,
             config_path=config_path,
             public_origin=str(public_origin) if public_origin else DEFAULT_PUBLIC_ORIGIN,
+            app_hostname_suffix=(
+                str(app_hostname_suffix) if app_hostname_suffix else None
+            ),
             channel_config=channel_config,
             admin_user_ids=frozenset(admin_user_ids),
         )

@@ -77,8 +77,14 @@ def _discover_apps() -> list[tuple[Application, str, AppRevision | None]]:
     return discovered
 
 
-def build_registry(platform_hostname: str) -> AppRegistry:
-    registry = AppRegistry(platform_hostname=platform_hostname)
+def build_registry(
+    platform_hostname: str,
+    app_hostname_suffix: str | None = None,
+) -> AppRegistry:
+    registry = AppRegistry(
+        platform_hostname=platform_hostname,
+        app_hostname_suffix=app_hostname_suffix,
+    )
     registry.register(console_app)
     for app, module_name, revision in _discover_apps():
         registry.register(app, module_name=module_name, revision=revision)

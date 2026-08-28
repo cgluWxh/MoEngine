@@ -46,7 +46,7 @@ class FileServerTests(unittest.TestCase):
         self.registry.register(application)
 
     def host(self, app_id: str) -> str:
-        return f"{app_id}.app.localhost:4532"
+        return f"{app_id}.localhost:4532"
 
     def test_get_index_and_head(self) -> None:
         self.register("basic", ("basic",), mount="/v2/", index="index.html")

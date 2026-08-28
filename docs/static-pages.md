@@ -9,7 +9,7 @@ MoEngine 从“带若干通用 API 的 NoteKit 后端”继续收敛成一套单
 - 每个应用可在 Python 配置中申领一个或多个 hostname claim。
 - 应用 hostname 上的所有请求交给该应用唯一的 HTTP handler；平台 API 不在应用 hostname 暴露。
 - 提供一个安全、无目录浏览的 `file_server` handler，用于托管已经构建好的静态站点和 SPA。
-- 本地使用 `app.localhost` 和 `*.app.localhost`，仍由同一个 `4532` 端口提供服务。
+- 本地平台使用 `app.localhost`，应用使用 `*.localhost`，仍由同一个 `4532` 端口提供服务。
 - 继续保留外部静态托管模式：应用可以放在 GitHub Pages、Cloudflare Pages 等平台，只把 MoEngine 当 API/SSO 后端。
 
 第一版不做多租户隔离、在线构建、静态文件上传、域名所有权验证、自动签发证书或在线修改应用配置。应用仍由 Python 文件注册，修改配置后重启单个 MoEngine 服务即可。
@@ -20,7 +20,7 @@ MoEngine 从“带若干通用 API 的 NoteKit 后端”继续收敛成一套单
 
 `AppConfig` 当前包含 `id`、`display_name`、CORS origins、SSO callback URLs、client config 和 collections，但没有 hostname、HTTP handler 或静态站点配置。`AppRegistry` 也只按 App ID 索引。
 
-SSO/bootstrap 生成平台 URL 的部分目前会使用请求自身的 host。引入应用域名后，这一点必须改掉：从 `notes.app.831.moe` 发起的应用请求不能让 bootstrap 错误地把它当成 MoEngine API 根地址。所有平台绝对 URL 必须来自一个可信的 canonical platform origin，而不是 Host header。
+SSO/bootstrap 生成平台 URL 的部分目前会使用请求自身的 host。引入应用域名后，这一点必须改掉：从 `notes.831.moe` 发起的应用请求不能让 bootstrap 错误地把它当成 MoEngine API 根地址。所有平台绝对 URL 必须来自一个可信的 canonical platform origin，而不是 Host header。
 
 NoteKit 的 Vite 构建目前以 `/v2/` 为 base，并包含主页面、bootstrap 和 share manager 多入口。内置静态托管必须支持把一个 dist 根目录挂载到 `/v2/`，不能假设所有应用都部署在 `/`。
 
@@ -37,19 +37,21 @@ public_origin: str
 生产配置：
 
 ```text
-https://app.831.moe
+public_origin = https://app.831.moe
+app_hostname_suffix = 831.moe
 ```
 
 本地配置：
 
 ```text
-http://app.localhost:4532
+public_origin = http://app.localhost:4532
+app_hostname_suffix = localhost
 ```
 
 从 `public_origin` 派生：
 
 - platform hostname：忽略端口后的 hostname，例如 `app.localhost`。
-- bare app claim suffix：同一个 hostname，例如 `app.831.moe` 或 `app.localhost`。
+- bare app claim suffix：独立的 `app_hostname_suffix`，例如 `831.moe` 或 `localhost`。
 - SSO URL、API base URL、Console URL 等平台绝对地址。
 
 `public_origin` 必须包含 `http` 或 `https` scheme，不得包含 path、query、fragment 或用户信息。生产配置不允许 `http`，本地 `.localhost` 允许。
@@ -67,8 +69,8 @@ hosts: tuple[str, ...] = ()
 1. 解析并丢弃端口，匹配只使用 hostname。
 2. hostname 转小写、去掉末尾的点，并做 IDNA 归一化。
 3. claim 不含点时视为 prefix：
-   - 生产 `notekit` -> `notekit.app.831.moe`
-   - 本地 `notekit` -> `notekit.app.localhost`
+   - 生产 `notekit` -> `notekit.831.moe`
+   - 本地 `notekit` -> `notekit.localhost`
 4. claim 含点时视为完整 hostname，直接使用：
    - `notes.example.com` -> `notes.example.com`
 5. 不检查 DNS 所有权，也不建立业务 allowlist；但仍拒绝无效 hostname 语法、scheme/path、空值、通配符、平台 hostname 和重复申领。
@@ -86,12 +88,12 @@ app = Application(AppConfig(
     display_name="Notekit",
     hosts=("notekit",),
     origins=(
-        "http://notekit.app.localhost:4532",
-        "https://notekit.app.831.moe",
+        "http://notekit.localhost:4532",
+        "https://notekit.831.moe",
     ),
     callback_urls=(
-        "http://notekit.app.localhost:4532/v2/bootstrap.html",
-        "https://notekit.app.831.moe/v2/bootstrap.html",
+        "http://notekit.localhost:4532/v2/bootstrap.html",
+        "https://notekit.831.moe/v2/bootstrap.html",
     ),
     ...,
 ))
@@ -226,12 +228,12 @@ app.http(file_server(
 - SDK 的 base URL 固定指向 `https://app.831.moe`。
 - SSO 在 `app.831.moe` 完成，authorization code callback 回外部站点，再由站点向 `app.831.moe` exchange。
 
-内置静态托管也仍是跨 origin API：`notekit.app.831.moe` 与 `app.831.moe` 是两个浏览器 origin。平台可从应用 host claims 派生生产 CORS origin，但本地带端口 origin 和 callback path 仍需显式配置，不能把任意端口自动加入生产 allowlist。
+内置静态托管也仍是跨 origin API：`notekit.831.moe` 与 `app.831.moe` 是两个浏览器 origin。平台可从应用 host claims 派生生产 CORS origin，但本地带端口 origin 和 callback path 仍需显式配置，不能把任意端口自动加入生产 allowlist。
 
 ## 8. SSO、cookie 与 token
 
 - SSO session cookie 必须保持 host-only，只属于 `app.831.moe` / `app.localhost`。
-- 不设置 `Domain=.app.831.moe`。否则任一应用子域的漏洞都可能扩大到统一登录态。
+- 不设置共享的 `Domain=.831.moe`。否则任一应用子域的漏洞都可能扩大到统一登录态。
 - 应用子域拿不到 SSO cookie；它通过跳转到平台 SSO、接收 code、exchange token 的现有流程登录。
 - exchange 返回的 token/bootstrap 存在应用自己的 localStorage，因此不同 app hostname 的存储天然分开。
 - bootstrap 中 `engine.api_base_url` 和 `engine.sso_login_url` 从 `public_origin` 生成，不使用 `request.host_url`。
@@ -253,7 +255,7 @@ app.http(file_server(
 代码内不应再保留 production `engine.831.moe` fallback。切换顺序：
 
 1. 部署支持 `app.831.moe` 的新版本，但保持旧进程可回滚。
-2. 配置证书、`app.831.moe` 和 `*.app.831.moe` DNS。
+2. 配置证书、`app.831.moe` 和 `*.831.moe` DNS。
 3. 更新所有前端/bootstrap/webhook 到新平台 origin。
 4. 验证登录、exchange、同步、文件、通知、quick push 和 inbound。
 5. 在边缘对旧域名保留短期 308 只用于人工访问，API 客户端必须直接更新；确认无流量后删除旧 DNS。
@@ -265,9 +267,9 @@ app.http(file_server(
 生产：
 
 - `app.831.moe` 指向 MoEngine 入口。
-- `*.app.831.moe` 指向同一入口。
+- `*.831.moe` 指向同一入口。
 - 自定义完整域名由用户自行解析到同一入口。
-- wildcard 证书覆盖 `*.app.831.moe`，注意它只覆盖一层子域。
+- wildcard 证书覆盖 `*.831.moe`，注意它只覆盖一层子域。
 - 自定义域名证书由反向代理/Cloudflare 管理，MoEngine 不负责 ACME。
 - 反向代理把所有这些域名送往同一个 `127.0.0.1:4532`，并保留 `Host`。
 - 可以在边缘先拒绝完全未知的域名，但应用层仍必须重复验证。
@@ -275,9 +277,9 @@ app.http(file_server(
 本地：
 
 - 监听 `127.0.0.1:4532`，不要默认对局域网开放。
-- 使用 `http://app.localhost:4532` 和 `http://notekit.app.localhost:4532`。
-- 浏览器/系统若不支持 wildcard `.localhost`，使用 dnsmasq 将 `*.app.localhost` 指向 `127.0.0.1`；`/etc/hosts` 本身不支持 wildcard。
-- Vite 若仍在独立端口运行，可用 `http://notekit.app.localhost:3000`，同时将它精确加入 origins 和 callback URLs；Host dispatcher 忽略端口不等于浏览器同源。
+- 使用 `http://app.localhost:4532` 和 `http://notekit.localhost:4532`。
+- 浏览器/系统若不支持 wildcard `.localhost`，使用 dnsmasq 将 `*.localhost` 指向 `127.0.0.1`；`/etc/hosts` 本身不支持 wildcard。
+- Vite 若仍在独立端口运行，可用 `http://notekit.localhost:3000`，同时将它精确加入 origins 和 callback URLs；Host dispatcher 忽略端口不等于浏览器同源。
 
 ## 11. 进程与运行时
 
@@ -320,7 +322,7 @@ app.http(file_server(
 ### Phase 5：首个内置应用
 
 - 先用简单测试应用验证根路径托管。
-- 再决定 NoteKit 是继续 GitHub Pages，还是把现有 Vite dist 挂到 `notekit.app.831.moe/v2/`。
+- 再决定 NoteKit 是继续 GitHub Pages，还是把现有 Vite dist 挂到 `notekit.831.moe/v2/`。
 - 如果内置 NoteKit，更新 SSO callback、CORS、manifest、service worker scope 和分享链接。
 
 ### Phase 6：生产切换
@@ -343,7 +345,7 @@ app.http(file_server(
 ### 平台隔离
 
 - `Host: app.localhost:4532` 可访问 `/api/v1/auth/*`。
-- `Host: notekit.app.localhost:4532` 访问同一路径不会进入平台 API。
+- `Host: notekit.localhost:4532` 访问同一路径不会进入平台 API。
 - 自定义完整域名进入正确 app handler。
 - bootstrap 中的平台 URL 永远是 configured public origin。
 - SSO cookie 没有父域 `Domain` 属性。

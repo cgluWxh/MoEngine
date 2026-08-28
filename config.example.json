@@ -1,5 +1,6 @@
 {
   "public_origin": "https://app.831.moe",
+  "app_hostname_suffix": "831.moe",
   "admin_user_ids": [],
   "vapid_private": "",
   "vapid_public": "",
