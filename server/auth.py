@@ -46,6 +46,10 @@ class InvalidAuthorizationCode(ValueError):
     pass
 
 
+class InvalidAccountAuthCode(ValueError):
+    pass
+
+
 class AuthService:
     def __init__(self, database: Database, *, token_ttl_days: int = 365) -> None:
         self.database = database
@@ -82,6 +86,14 @@ class AuthService:
             return None
         return UserIdentity(user_id=int(row["id"]), username=row["username"])
 
+    def get_sso_version(self, user_id: int) -> int:
+        with self.database.reading() as connection:
+            row = connection.execute(
+                "SELECT version FROM user_sso_versions WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+        return int(row["version"]) if row is not None else 1
+
     def issue_authorization_code(
         self,
         *,
@@ -106,6 +118,96 @@ class AuthService:
                 (token_hash(code), user_id, app_id, callback_url, now, now + ttl_seconds),
             )
         return code
+
+    def create_account_auth_code(self) -> tuple[str, int]:
+        now = int(time.time())
+        expires_at = now + 86400
+        code = f"nea_{secrets.token_urlsafe(32)}"
+        with self.database.transaction(immediate=True) as connection:
+            connection.execute(
+                "DELETE FROM account_auth_codes WHERE expires_at <= ?",
+                (now,),
+            )
+            connection.execute(
+                "INSERT INTO account_auth_codes(code_hash, created_at, expires_at) VALUES (?, ?, ?)",
+                (token_hash(code), now, expires_at),
+            )
+        return code, expires_at
+
+    def account_auth_code_user_exists(self, code: str, username: str) -> bool:
+        username = self._validate_account_input(username, password=None)
+        now = int(time.time())
+        with self.database.reading() as connection:
+            valid = connection.execute(
+                "SELECT 1 FROM account_auth_codes WHERE code_hash = ? AND expires_at > ?",
+                (token_hash(code), now),
+            ).fetchone()
+            if valid is None:
+                raise InvalidAccountAuthCode("Invalid or expired account auth code")
+            return connection.execute(
+                "SELECT 1 FROM users WHERE username = ?", (username,)
+            ).fetchone() is not None
+
+    def consume_account_auth_code(self, code: str, username: str, password: str) -> str:
+        username = self._validate_account_input(username, password=password)
+        now = int(time.time())
+        with self.database.transaction(immediate=True) as connection:
+            valid = connection.execute(
+                "SELECT 1 FROM account_auth_codes WHERE code_hash = ? AND expires_at > ?",
+                (token_hash(code), now),
+            ).fetchone()
+            if valid is None:
+                raise InvalidAccountAuthCode("Invalid or expired account auth code")
+            user = connection.execute(
+                "SELECT id FROM users WHERE username = ?", (username,)
+            ).fetchone()
+            password_hash = legacy_password_hash(password)
+            if user is None:
+                cursor = connection.execute(
+                    "INSERT INTO users(username, password_hash, created_at) VALUES (?, ?, ?)",
+                    (username, password_hash, now),
+                )
+                operation = "registered"
+                user_id = int(cursor.lastrowid)
+            else:
+                user_id = int(user["id"])
+                connection.execute(
+                    "UPDATE users SET password_hash = ? WHERE id = ?",
+                    (password_hash, user_id),
+                )
+                connection.execute("DELETE FROM access_tokens WHERE user_id = ?", (user_id,))
+                connection.execute(
+                    """
+                    INSERT INTO user_sso_versions(user_id, version) VALUES (?, 2)
+                    ON CONFLICT(user_id) DO UPDATE SET version = version + 1
+                    """,
+                    (user_id,),
+                )
+                operation = "password_changed"
+            deleted = connection.execute(
+                "DELETE FROM account_auth_codes WHERE code_hash = ?",
+                (token_hash(code),),
+            )
+            if deleted.rowcount != 1:
+                raise InvalidAccountAuthCode("Account auth code was already used")
+        return operation
+
+    def purge_expired_account_auth_codes(self, *, now: int | None = None) -> int:
+        cutoff = int(time.time()) if now is None else now
+        with self.database.transaction() as connection:
+            cursor = connection.execute(
+                "DELETE FROM account_auth_codes WHERE expires_at <= ?", (cutoff,)
+            )
+            return cursor.rowcount
+
+    @staticmethod
+    def _validate_account_input(username: str, *, password: str | None) -> str:
+        normalized = username.strip()
+        if not normalized or len(normalized) > 64 or any(ord(char) < 32 for char in normalized):
+            raise ValueError("Username must be 1 to 64 characters without control characters")
+        if password is not None and (len(password) < 8 or len(password) > 1024):
+            raise ValueError("Password must be 8 to 1024 characters")
+        return normalized
 
     def exchange_authorization_code(
         self,

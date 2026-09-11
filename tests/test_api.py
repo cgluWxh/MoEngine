@@ -194,6 +194,14 @@ class ApiTests(unittest.TestCase):
         self.assertIn("Expires=", set_cookie)
         self.assertEqual(self.app.config["PERMANENT_SESSION_LIFETIME"], timedelta(days=31))
 
+    def test_password_change_invalidates_existing_sso_session(self) -> None:
+        self.sso_establish_session()
+        self.assertFalse(self.sso_shows_login_form())
+        auth = self.app.extensions["auth_service"]
+        code, _ = auth.create_account_auth_code()
+        auth.consume_account_auth_code(code, "alice", "new-secret")
+        self.assertTrue(self.sso_shows_login_form())
+
     def sso_shows_login_form(self) -> bool:
         params = {
             "app_id": "notekit",
@@ -991,6 +999,42 @@ class AdminApiTests(unittest.TestCase):
         )
         self.assertEqual(install.status_code, 202)
         self.assertTrue(install.get_json()["flow_id"].startswith("install-"))
+
+    def test_admin_account_auth_link_registers_or_changes_password(self) -> None:
+        self.assertEqual(
+            self.client.post("/api/v1/admin/account-auth-codes").status_code, 401
+        )
+        created = self.client.post(
+            "/api/v1/admin/account-auth-codes", headers=self.headers
+        )
+        self.assertEqual(created.status_code, 200)
+        payload = created.get_json()
+        self.assertTrue(payload["url"].startswith("http://app.localhost:4532/auth/account#code=nea_"))
+        code = payload["url"].split("#code=", 1)[1]
+
+        checked = self.client.post(
+            "/api/v1/auth/account-auth-code/check",
+            json={"code": code, "username": "bob"},
+        )
+        self.assertEqual(checked.get_json(), {"user_exists": False})
+        consumed = self.client.post(
+            "/api/v1/auth/account-auth-code/consume",
+            json={"code": code, "username": "bob", "password": "new-secret"},
+        )
+        self.assertEqual(consumed.get_json(), {"operation": "registered"})
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/auth/account-auth-code/consume",
+                json={"code": code, "username": "carol", "password": "new-secret"},
+            ).get_json(),
+            {"error": "invalid_code"},
+        )
+
+    def test_account_auth_page_does_not_cache_or_refer(self) -> None:
+        response = self.client.get("/auth/account")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
 
     def test_reload_flow_starts_from_capability_room_and_streams_result(self) -> None:
         created = self.client.post(

@@ -90,6 +90,10 @@ class EngineRuntime:
             self.notifications.purge_expired_notifications(ttl_days=14)
         except Exception:
             logging.exception("MoEngine notification history cleanup failed")
+        try:
+            self.services["auth"].purge_expired_account_auth_codes()
+        except Exception:
+            logging.exception("MoEngine account auth code cleanup failed")
 
     def _delivery_loop(self) -> None:
         while not self._stop.is_set():

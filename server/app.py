@@ -21,6 +21,7 @@ from server.app_registry import AppHotReloader, AppReloadError, build_registry
 from server.app_reload_flows import AppReloadFlowError, AppReloadFlowManager
 from server.auth import (
     AuthService,
+    InvalidAccountAuthCode,
     InvalidAuthorizationCode,
     InvalidCredentials,
     Principal,
@@ -98,6 +99,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
     app.extensions["user_settings"] = settings
     runtime_services = {
         "config": engine_config,
+        "auth": auth,
         "database": database,
         "records": records,
         "files": files,
@@ -272,6 +274,45 @@ def create_app(config: EngineConfig | None = None) -> Flask:
             return jsonify(error="invalid_credentials", message=str(exc)), 401
         return jsonify(_grant_payload(user, grant, application, engine_config))
 
+    @app.get("/auth/account")
+    def account_auth_page():
+        response = app.make_response(render_template("account_auth.html"))
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.post("/api/v1/auth/account-auth-code/check")
+    def check_account_auth_code():
+        payload = _json_object()
+        try:
+            exists = auth.account_auth_code_user_exists(
+                str(payload.get("code", "")), str(payload.get("username", ""))
+            )
+        except InvalidAccountAuthCode:
+            return jsonify(error="invalid_code"), 400
+        except ValueError as exc:
+            return jsonify(error="invalid_input", message=str(exc)), 400
+        response = jsonify(user_exists=exists)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/api/v1/auth/account-auth-code/consume")
+    def consume_account_auth_code():
+        payload = _json_object()
+        try:
+            operation = auth.consume_account_auth_code(
+                str(payload.get("code", "")),
+                str(payload.get("username", "")),
+                str(payload.get("password", "")),
+            )
+        except InvalidAccountAuthCode:
+            return jsonify(error="invalid_code"), 400
+        except ValueError as exc:
+            return jsonify(error="invalid_input", message=str(exc)), 400
+        response = jsonify(operation=operation)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.route("/auth/sso", methods=["GET", "POST"])
     def sso_login():
         app_id = request.values.get("app_id", "")
@@ -334,6 +375,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         session.pop("sso_csrf", None)
         session.permanent = True
         session["sso_user_id"] = user.user_id
+        session["sso_version"] = auth.get_sso_version(user.user_id)
         return _authorization_redirect(
             auth,
             engine_config,
@@ -382,6 +424,17 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         if denied is not None:
             return denied
         return jsonify(apps=_admin_app_list(registry))
+
+    @app.post("/api/v1/admin/account-auth-codes")
+    def admin_create_account_auth_code():
+        denied = _admin_denied(auth, engine_config)
+        if denied is not None:
+            return denied
+        code, expires_at = auth.create_account_auth_code()
+        return jsonify(
+            url=f"{engine_config.public_origin}/auth/account#code={code}",
+            expires_at=expires_at,
+        )
 
     @app.post("/api/v1/admin/apps/detect")
     def admin_detect_apps():
@@ -1370,8 +1423,10 @@ def _sso_user(auth: AuthService) -> UserIdentity | None:
     if not isinstance(value, int):
         return None
     user = auth.get_user(value)
-    if user is None:
-        session.pop("sso_user_id", None)
+    version = session.get("sso_version")
+    if user is None or not isinstance(version, int) or version != auth.get_sso_version(value):
+        session.clear()
+        return None
     return user
 
 

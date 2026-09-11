@@ -35,6 +35,20 @@ CREATE TABLE IF NOT EXISTS authorization_codes (
 CREATE INDEX IF NOT EXISTS idx_authorization_codes_expiry
 ON authorization_codes(expires_at, used_at);
 
+CREATE TABLE IF NOT EXISTS account_auth_codes (
+    code_hash TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_account_auth_codes_expiry
+ON account_auth_codes(expires_at);
+
+CREATE TABLE IF NOT EXISTS user_sso_versions (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL DEFAULT 1
+);
+
 CREATE TABLE IF NOT EXISTS spaces (
     app_id TEXT NOT NULL,
     id TEXT NOT NULL,

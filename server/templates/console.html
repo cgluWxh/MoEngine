@@ -344,6 +344,22 @@
       <section id="admin" class="hidden">
         <div class="row">
           <div>
+            <h2 style="margin-bottom: 4px">用户管理</h2>
+            <div class="muted">生成账户修改链接。</div>
+          </div>
+        </div>
+        <div class="card">
+          <div><strong>账户修改链接</strong></div>
+          <div class="muted" style="margin-top: 8px">链接在 24 小时内有效且只能使用一次，可用于注册账户或修改已有账户的密码。</div>
+          <div class="row" style="margin-top: 10px; flex-wrap: wrap">
+            <input id="account-auth-url" readonly style="flex: 1" placeholder="点击生成链接" />
+            <button class="btn primary" id="generate-account-auth">生成链接</button>
+            <button class="btn hidden" id="copy-account-auth">复制</button>
+          </div>
+          <div class="muted" id="account-auth-expiry" style="margin-top: 8px"></div>
+        </div>
+        <div class="row">
+          <div>
             <h2 style="margin-bottom: 4px">应用管理</h2>
             <div class="muted">检测应用目录的增删，或重新载入单个应用包。</div>
           </div>
@@ -429,6 +445,21 @@
         }
       }
       const anonymous = createMoEngineClient({ baseUrl: location.origin, appId: APP })
+      let reloginStarted = false
+      function restartLogin() {
+        if (reloginStarted) return
+        reloginStarted = true
+        localStorage.removeItem(KEY)
+        const state = crypto.randomUUID()
+        sessionStorage.setItem('moengine.console.state', state)
+        sessionStorage.setItem(TAB_KEY, location.hash)
+        location.replace(anonymous.auth.buildSsoLoginUrl(callback, state))
+      }
+      async function authenticatedFetch(...args) {
+        const response = await fetch(...args)
+        if (response.status === 401) restartLogin()
+        return response
+      }
       let grant = read()
       const query = new URLSearchParams(location.search),
         code = query.get('code')
@@ -454,6 +485,7 @@
           baseUrl: location.origin,
           appId: APP,
           accessToken: () => read()?.access_token ?? null,
+          fetch: authenticatedFetch,
         }),
         $ = (s) => document.querySelector(s),
         esc = (s) =>
@@ -469,7 +501,7 @@
       if (currentUser.is_admin === true) $('#admin-tab').classList.remove('hidden')
 
       async function adminRequest(path, options = {}) {
-        const response = await fetch(path, {
+        const response = await authenticatedFetch(path, {
           ...options,
           headers: {
             Authorization: `Bearer ${read()?.access_token ?? ''}`,
@@ -557,6 +589,27 @@
       }
 
       $('#reload-close').onclick = () => $('#reload-dialog').close()
+
+      $('#generate-account-auth').onclick = async () => {
+        const button = $('#generate-account-auth')
+        button.disabled = true
+        try {
+          const payload = await adminRequest('/api/v1/admin/account-auth-codes', { method: 'POST' })
+          $('#account-auth-url').value = payload.url
+          $('#account-auth-expiry').textContent = `有效期至 ${new Date(payload.expires_at * 1000).toLocaleString()}`
+          $('#copy-account-auth').classList.remove('hidden')
+        } catch (err) {
+          alert('生成失败：' + (err?.message || err))
+        } finally {
+          button.disabled = false
+        }
+      }
+
+      $('#copy-account-auth').onclick = async () => {
+        await navigator.clipboard.writeText($('#account-auth-url').value)
+        $('#copy-account-auth').textContent = '已复制'
+        setTimeout(() => { $('#copy-account-auth').textContent = '复制' }, 1500)
+      }
 
       $('#install-app').onclick = async () => {
         const button = $('#install-app'),
