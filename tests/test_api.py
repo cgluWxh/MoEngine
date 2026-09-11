@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import time
 import unittest
+from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -167,7 +168,7 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(denied.status_code, 403)
 
-    def sso_establish_session(self) -> None:
+    def sso_establish_session(self):
         params = {
             "app_id": "notekit",
             "callback_url": "http://localhost:3000/v2/bootstrap.html",
@@ -184,6 +185,14 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 303)
         self.assertIn("code=nec_", response.headers["Location"])
+        return response
+
+    def test_sso_session_is_persistent_for_31_days(self) -> None:
+        response = self.sso_establish_session()
+        set_cookie = response.headers.get("Set-Cookie", "")
+        self.assertIn("moengine_sso=", set_cookie)
+        self.assertIn("Expires=", set_cookie)
+        self.assertEqual(self.app.config["PERMANENT_SESSION_LIFETIME"], timedelta(days=31))
 
     def sso_shows_login_form(self) -> bool:
         params = {

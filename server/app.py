@@ -6,6 +6,7 @@ import json
 import secrets
 import time
 from dataclasses import asdict
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -80,6 +81,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=engine_config.sso_cookie_secure,
+        PERMANENT_SESSION_LIFETIME=timedelta(days=31),
     )
     app.extensions["engine_config"] = engine_config
     app.extensions["database"] = database
@@ -330,6 +332,7 @@ def create_app(config: EngineConfig | None = None) -> Flask:
                 401,
             )
         session.pop("sso_csrf", None)
+        session.permanent = True
         session["sso_user_id"] = user.user_id
         return _authorization_redirect(
             auth,
