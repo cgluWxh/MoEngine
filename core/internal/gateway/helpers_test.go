@@ -79,3 +79,8 @@ func responseCookie(r resp, name string) *http.Cookie {
 	}
 	return nil
 }
+
+// delegate 让 httptest 服务器先启动、处理器稍后再装上。
+type delegate struct{ h http.Handler }
+
+func (d *delegate) ServeHTTP(w http.ResponseWriter, r *http.Request) { d.h.ServeHTTP(w, r) }

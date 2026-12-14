@@ -1,10 +1,13 @@
 # moe-core
 
-MoEngine v2 的核心进程，设计见 `../plans/2026-12-14-moe-v2.md`。已完成第 0–2 步：
+MoEngine v2 的核心进程，设计见 `../plans/2026-12-14-moe-v2.md`。已完成第 0–4 步：
 
 - 按 Host 分发：平台域名（登录、SSO、控制台）；App 域名（静态文件、后端进程、`/auth/*`）。
 - 管理 App 进程：随 core 启动和停止，崩溃自动重启，日志写入 `data/logs/<id>.log`。端口存在 `data/core.sqlite`，默认从 20000–20999 分配，可在控制台修改。
 - 存储：App 域名上的 `/_moe/v1` KV 和 Files，浏览器客户端 `/_moe/client.js`。
+- 定时任务和内部接口：App 后端通过 `MOE_INTERNAL_URL` 创建定时任务、读写任意用户的 KV/Files、查用户、发通知。
+- 通知：core 拉起 `../services`（moe-services，Python），转发通知设置、快速通知 URL、微信公众号回调；App 用 `POST /v1/notify` 发通知，用 `moe.yaml` 的 `inbound` 接收消息。
+- 控制台：通知中心、设置中心（时区、快速通知、渠道、通知分配、已授权设备）、系统管理（用户、moe-services、App 状态 / 访问 / 成员 / 端口 / 定时任务 / 日志）。
 - 账号：浏览器会话 cookie（每个域名各一个，App 会话靠静默跳转建立）和 SSO 换 token（跨域、原生 App、用户脚本）两种方式；访问模式 public / login / private 加成员。
 
 ## 构建和运行
@@ -22,6 +25,12 @@ bin/moe-core --root ..
 | `--listen` | `127.0.0.1:4532` | HTTP 入口，前面由反向代理提供 TLS 并保留原始 Host |
 | `--public-origin` / `--app-suffix` | 读 `config.json` | 平台地址、裸 hostname 的后缀 |
 | `--app-ports` | `20000-20999` | 自动分配端口的范围 |
+| `--internal-listen` | `127.0.0.1:4533` | 内部接口，只能是本机地址 |
+| `--services` | `true` | 是否拉起 moe-services；`false` 时通知相关接口返回 503 |
+| `--services-listen` | `127.0.0.1:4534` | moe-services 地址，只能是本机地址 |
+| `--python` | `<root>/.venv/bin/python`，没有时 `python3` | 运行 moe-services 的 Python（需要 `services/requirements.txt` 里的包） |
+| `--channel-polling` | `true` | 是否轮询 iLink / Telegram。**用线上数据的副本在本地测试时必须设成 `false`**，否则会抢走线上机器人的消息 |
+| `--default-tz` | `config.json` 的 `default_timezone`，否则 UTC | `moe.yaml` 里没写 `tz` 的 cron 用的时区 |
 
 子命令：`user add <name> [--admin]`（从标准输入读密码）、`user admin <name> [--off]`、`account-code`（一次性注册 / 改密链接）。
 
@@ -30,6 +39,7 @@ bin/moe-core --root ..
 ```bash
 bin/moe-core --root .. migrate-users ../data/engine.db        # 全部用户，保留 ID；管理员取 config.json 的 admin_user_ids
 bin/moe-core --root .. migrate-kv ../data/engine.db gugu gptweb  # 旧 records 里的 kv 记录
+cd ../services && ../.venv/bin/python -m moe_services.migrate ../data/engine.db ../data/services.sqlite  # 通知渠道、偏好、快速通知 URL、inbound 路由
 ```
 
 控制台：`<平台地址>/console/`。
@@ -83,6 +93,52 @@ const moe = Moe.createClient({
 await moe.ensureLogin();   // 弹窗需要由点击触发
 ```
 
+## 内部接口和定时任务
+
+App 进程启动时拿到 `MOE_INTERNAL_URL` 和 `MOE_INTERNAL_TOKEN`（每次启动重新生成，用来识别是哪个 App），请求带 `Authorization: Bearer $MOE_INTERNAL_TOKEN`。
+
+| 请求 | 说明 |
+|---|---|
+| `GET /v1/app`、`GET /v1/users/<id>` | 当前 App；用户名和时区 |
+| `/v1/kv/...`、`/v1/files...` | 和浏览器的 `/_moe/v1` 一样，但不受访问限制；`user` 作用域用 `?user_id=` 指定用户 |
+| `POST /v1/cron` | `{name?, at, path, data?}` 一次性，或 `{name?, schedule, tz, path, data?}` 周期。同名的运行时任务整个替换，所以可以用 `remind:<id>` 这样的名字做幂等 |
+| `GET /v1/cron`、`GET/PATCH/DELETE /v1/cron/<id 或 name>` | PATCH 只改 `{"enabled": bool}`；`moe.yaml` 里的任务不能删 |
+| `POST /v1/notify` | `{user_id, title, body, url?, data?}`，标题前自动加 App 的 `title`（没有时用 `name`），按用户的通知分配投递 |
+
+到点时 core `POST` 到 App 后端的 `path`，请求体是 `data`（没有时是 `{}`），请求头有 `X-Moe-Trigger: cron`、`X-Moe-Cron-Name`、`X-Moe-Scheduled-At`。2xx 算成功。
+
+- `moe.yaml` 的 `cron` 每次加载时同步：同名的保留（连同暂停状态），删掉的删除。没写 `name` 时按 `(path, schedule, tz)` 识别。
+- 错过的周期任务不补跑；一次性任务 24 小时内补跑，成功后删除。handler 要能接受迟到和重复执行（core 在执行中途退出时会再执行一次）。
+- 连续 5 次失败自动停用；一次性任务失败后按 1、2、4、8 分钟重试。结果写进 App 日志。
+- 控制台 API：`GET /api/v1/admin/apps/<id>/cron`、`PUT .../cron/<job>/enabled`、`POST .../cron/<job>/run`。
+
+## 通知和 inbound（moe-services）
+
+moe-services 是 core 的子进程（日志 `data/logs/moe-services.log`，数据 `data/services.sqlite`，渠道密钥读 `config.json`）。只监听本机，拒绝不带 core token 的请求。core 在平台域名上转发：
+
+| 路径 | 说明 |
+|---|---|
+| `/api/v1/notifications/...` | 当前用户的通知设置，core 校验会话和 Origin 后带 `X-Moe-User-Id` 转发 |
+| `/api/push/<token>` | 快速通知 URL（GET / POST，不需要登录） |
+| `/inbound/wechat` | 微信公众号回调（签名校验用 `config.json` 的 `wechat_token`） |
+| `/console/sw.js`、`/console/manifest.webmanifest` | WebPush 的 service worker；路径不能变，已有订阅绑在上面 |
+
+inbound：用户在微信 / iLink / Telegram 发的消息按前缀（或 fallback）路由到 App。App 在 `moe.yaml` 声明：
+
+```yaml
+inbound:
+  - {prefix: "nk ", path: /api/inbound}
+  - {fallback: true, path: /api/inbound}
+```
+
+用户添加支持 inbound 的渠道时自动建好这些路由（之后可在设置里删改）。消息到达时 core `POST` 到 App 的 `path`，请求头 `X-Moe-Trigger: inbound`、`X-Moe-User-Id`、`X-Moe-User-Name`、`X-Moe-Timezone`，请求体：
+
+```json
+{"text": "去掉前缀后的正文", "channel": "wechat", "prefix": "nk ", "sender_id": "...", "endpoint_id": "...", "external_message_id": "...", "raw": {}}
+```
+
+返回 `{"reply": "..."}`（或 `text/plain`）就把这段文字回复给用户；返回其他内容不回复。同一条消息只投递一次；处理失败时用户收到“消息处理失败”。
+
 ## App 目录
 
 ```
@@ -91,7 +147,7 @@ data/apps/<id>/                DATA_DIR，部署不会动它
 data/logs/<id>.log             进程输出
 ```
 
-App 后端必须监听 `127.0.0.1:$PORT`。进程拿到的环境变量只有 `PATH`、`HOME`、`LANG` 等少数系统变量，加上 `PORT`、`DATA_DIR`、`MOE_APP_ID`、`MOE_APP_URL`。
+App 后端必须监听 `127.0.0.1:$PORT`。进程拿到的环境变量只有 `PATH`、`HOME`、`LANG` 等少数系统变量，加上 `PORT`、`DATA_DIR`、`MOE_APP_ID`、`MOE_APP_URL`、`MOE_INTERNAL_URL`、`MOE_INTERNAL_TOKEN`。
 
 ## 测试
 
@@ -99,4 +155,6 @@ App 后端必须监听 `127.0.0.1:$PORT`。进程拿到的环境变量只有 `PA
 go test ./...
 ```
 
-supervisor 和 gateway 的测试会用 `python3 -m http.server` 起真实进程。
+supervisor 和 gateway 的测试会用 `python3 -m http.server` 起真实进程；`TestServices` 用仓库根目录的 `.venv` 拉起真正的 moe-services（不轮询渠道），没有 `.venv` 时跳过。
+
+moe-services 自己的单元测试：`cd ../services && ../.venv/bin/python -m unittest`。

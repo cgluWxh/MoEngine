@@ -4,14 +4,18 @@ package apps
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +38,15 @@ type Options struct {
 	PlatformHost string
 	AppSuffix    string // 裸 hostname 拼接的后缀，如 831.moe
 	Logger       *slog.Logger
+	// InternalURL 是内部接口地址，注入为 MOE_INTERNAL_URL；空表示不提供。
+	InternalURL string
+	// Crons 在每次加载后接收 moe.yaml 的 cron；可为 nil。
+	Crons CronReconciler
+}
+
+// CronReconciler 让数据库里的 manifest 定时任务与 moe.yaml 一致。
+type CronReconciler interface {
+	Reconcile(ctx context.Context, appID string, crons []manifest.Cron) error
 }
 
 // App 是一次扫描得到的 App。Manifest 为 nil 表示从未成功加载过。
@@ -61,10 +74,16 @@ type Manager struct {
 
 	logsMu sync.Mutex
 	logs   map[string]*applog.File
+
+	// 内部接口 token：每次启动进程重新生成，token → App ID。
+	tokensMu sync.Mutex
+	tokens   map[string]string
+	tokenOf  map[string]string // App ID → 当前 token
 }
 
 func New(opts Options, allocator *ports.Allocator, sup *supervisor.Supervisor) *Manager {
-	m := &Manager{opts: opts, ports: allocator, sup: sup, logs: map[string]*applog.File{}}
+	m := &Manager{opts: opts, ports: allocator, sup: sup, logs: map[string]*applog.File{},
+		tokens: map[string]string{}, tokenOf: map[string]string{}}
 	m.state.Store(&state{apps: map[string]*App{}, hosts: map[string]string{}})
 	return m
 }
@@ -184,10 +203,29 @@ func (m *Manager) Reload(ctx context.Context) ReloadResult {
 
 	m.state.Store(&state{apps: next, hosts: hosts})
 
+	if m.opts.Crons != nil {
+		for id := range old.apps {
+			if next[id] == nil {
+				if err := m.opts.Crons.Reconcile(ctx, id, nil); err != nil {
+					m.opts.Logger.Error("remove cron jobs", "app", id, "error", err)
+				}
+			}
+		}
+		for _, id := range ids {
+			if app := next[id]; app.Manifest != nil {
+				if err := m.opts.Crons.Reconcile(ctx, id, app.Manifest.Cron); err != nil {
+					result.Errors[id] = "cron: " + err.Error()
+					m.opts.Logger.Warn("cron reconcile failed", "app", id, "error", err)
+				}
+			}
+		}
+	}
+
 	for id, prev := range old.apps {
 		if now := next[id]; now == nil || now.Manifest == nil || !now.Manifest.HasBackend() {
 			if prev.Manifest != nil && prev.Manifest.HasBackend() {
 				m.sup.Stop(id)
+				m.setToken(id, "")
 				result.Stopped = append(result.Stopped, id)
 			}
 		}
@@ -241,6 +279,16 @@ func (m *Manager) start(ctx context.Context, app *App) error {
 		return err
 	}
 	mf := app.Manifest
+	env := map[string]string{
+		"DATA_DIR":    app.DataDir,
+		"MOE_APP_URL": m.AppURL(app),
+	}
+	if m.opts.InternalURL != "" {
+		token := newToken()
+		m.setToken(app.ID, token)
+		env["MOE_INTERNAL_URL"] = m.opts.InternalURL
+		env["MOE_INTERNAL_TOKEN"] = token
+	}
 	m.sup.Start(supervisor.Spec{
 		AppID:       app.ID,
 		Dir:         app.Dir,
@@ -248,11 +296,8 @@ func (m *Manager) start(ctx context.Context, app *App) error {
 		Port:        port,
 		HealthPath:  mf.Health,
 		StopTimeout: time.Duration(mf.Stop.Timeout),
-		Env: map[string]string{
-			"DATA_DIR":    app.DataDir,
-			"MOE_APP_URL": m.AppURL(app),
-		},
-		Log: logFile,
+		Env:         env,
+		Log:         logFile,
 	})
 	return nil
 }
@@ -343,5 +388,52 @@ func (m *Manager) Shutdown() {
 	defer m.logsMu.Unlock()
 	for _, f := range m.logs {
 		f.Close()
+	}
+}
+
+func newToken() string {
+	b := make([]byte, 24)
+	rand.Read(b)
+	return "moi_" + base64.RawURLEncoding.EncodeToString(b)
+}
+
+// setToken 记录 App 当前进程的内部 token；空字符串表示撤销。
+func (m *Manager) setToken(id, token string) {
+	m.tokensMu.Lock()
+	defer m.tokensMu.Unlock()
+	if old, ok := m.tokenOf[id]; ok {
+		delete(m.tokens, old)
+		delete(m.tokenOf, id)
+	}
+	if token != "" {
+		m.tokens[token] = id
+		m.tokenOf[id] = token
+	}
+}
+
+// AppForToken 返回内部 token 所属的 App（进程正在运行时）。
+func (m *Manager) AppForToken(token string) *App {
+	m.tokensMu.Lock()
+	id, ok := m.tokens[token]
+	m.tokensMu.Unlock()
+	if !ok {
+		return nil
+	}
+	return m.Get(id)
+}
+
+// Backend 返回 App 后端的地址（cron 使用）。
+func (m *Manager) Backend(id string) (string, bool) {
+	port, ok := m.sup.Running(id)
+	if !ok {
+		return "", false
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), true
+}
+
+// Log 往 App 的日志写一行平台消息（cron 使用）。
+func (m *Manager) Log(id, text string) {
+	if f, err := m.logFile(id); err == nil {
+		f.Line("moe", text)
 	}
 }

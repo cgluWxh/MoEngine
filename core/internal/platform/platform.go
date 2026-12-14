@@ -22,9 +22,11 @@ import (
 	"moengine/core/internal/applog"
 	"moengine/core/internal/apps"
 	"moengine/core/internal/auth"
+	"moengine/core/internal/cron"
 	"moengine/core/internal/identity"
 	"moengine/core/internal/manifest"
 	"moengine/core/internal/moeapi"
+	"moengine/core/internal/services"
 	"moengine/core/internal/store"
 	"moengine/core/internal/supervisor"
 )
@@ -35,6 +37,11 @@ var templateFiles embed.FS
 //go:embed console
 var consoleFiles embed.FS
 
+// pwa 是 /console/ 下的 service worker、manifest 和图标。路径不能变：已有的 WebPush 订阅绑在 /console/sw.js 上。
+//
+//go:embed pwa
+var pwaFiles embed.FS
+
 var templates = template.Must(template.ParseFS(templateFiles, "templates/*.html"))
 
 type Options struct {
@@ -43,6 +50,9 @@ type Options struct {
 	Auth     *auth.Service
 	Identity *identity.Resolver
 	Logger   *slog.Logger
+	Crons    *cron.Store        // 可为 nil
+	Runner   *cron.Runner       // 可为 nil
+	Services *services.Services // 可为 nil：通知不可用
 }
 
 type Handler struct {
@@ -72,6 +82,15 @@ func New(opts Options) *Handler {
 	consoleFS := http.StripPrefix("/console/", http.FileServerFS(console))
 	m.HandleFunc("GET /console", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/console/", http.StatusFound) })
 	m.Handle("GET /console/", h.requirePage(consoleFS))
+	m.HandleFunc("GET /console/sw.js", servePWA("sw.js", "text/javascript; charset=utf-8"))
+	m.HandleFunc("GET /console/manifest.webmanifest", servePWA("manifest.webmanifest", "application/manifest+json"))
+	m.HandleFunc("GET /console/maskable-icon.png", servePWA("maskable-icon.png", "image/png"))
+	m.HandleFunc("GET /favicon.ico", servePWA("maskable-icon.png", "image/png"))
+
+	// 通知、渠道、inbound 在 moe-services 里；core 校验身份后转发。
+	m.HandleFunc("/api/v1/notifications/", h.user(h.notifications))
+	m.HandleFunc("/api/push/{token}", h.publicServices)
+	m.HandleFunc("/inbound/wechat", h.publicServices)
 
 	m.HandleFunc("GET /api/v1/me", h.user(h.me))
 	m.HandleFunc("PUT /api/v1/me/timezone", h.user(h.setTimezone))
@@ -83,9 +102,13 @@ func New(opts Options) *Handler {
 	m.HandleFunc("POST /api/v1/admin/apps/{id}/restart", h.admin(h.restartApp))
 	m.HandleFunc("PUT /api/v1/admin/apps/{id}/port", h.admin(h.setPort))
 	m.HandleFunc("GET /api/v1/admin/apps/{id}/logs", h.admin(h.logs))
+	m.HandleFunc("GET /api/v1/admin/apps/{id}/cron", h.admin(h.cronList))
+	m.HandleFunc("PUT /api/v1/admin/apps/{id}/cron/{job}/enabled", h.admin(h.cronEnabled))
+	m.HandleFunc("POST /api/v1/admin/apps/{id}/cron/{job}/run", h.admin(h.cronRun))
 	m.HandleFunc("PUT /api/v1/admin/apps/{id}/access", h.admin(h.setAccess))
 	m.HandleFunc("POST /api/v1/admin/apps/{id}/members", h.admin(h.addMember))
 	m.HandleFunc("DELETE /api/v1/admin/apps/{id}/members/{user}", h.admin(h.removeMember))
+	m.HandleFunc("GET /api/v1/admin/services", h.admin(h.servicesStatus))
 	m.HandleFunc("GET /api/v1/admin/users", h.admin(h.listUsers))
 	m.HandleFunc("PUT /api/v1/admin/users/{id}/admin", h.admin(h.setUserAdmin))
 	m.HandleFunc("POST /api/v1/admin/account-codes", h.admin(h.createAccountCode))
@@ -97,11 +120,48 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	// /api/v1/auth/exchange 凭授权码跨域调用；其余改变状态的请求必须来自平台自己的页面。
-	if !identity.Safe(r.Method) && r.URL.Path != "/api/v1/auth/exchange" && !h.opts.Identity.SameOrigin(r) {
+	if !identity.Safe(r.Method) && !crossOriginAllowed(r.URL.Path) && !h.opts.Identity.SameOrigin(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross_origin"})
 		return
 	}
 	h.mux.ServeHTTP(w, r)
+}
+
+// crossOriginAllowed 列出可以跨域（或没有 Origin）调用的改变状态的接口：
+// 授权码兑换，以及给外部系统用的快速通知 URL 和微信公众号回调（自己校验 token / 签名）。
+func crossOriginAllowed(path string) bool {
+	return path == "/api/v1/auth/exchange" || path == "/inbound/wechat" || strings.HasPrefix(path, "/api/push/")
+}
+
+func servePWA(name, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := pwaFiles.ReadFile("pwa/" + name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(data)
+	}
+}
+
+// ---- 通知（转发给 moe-services） ----
+
+func (h *Handler) notifications(w http.ResponseWriter, r *http.Request, user *auth.User) {
+	if h.opts.Services == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "notifications_unavailable"})
+		return
+	}
+	h.opts.Services.Forward(w, r, map[string]string{"X-Moe-User-Id": strconv.FormatInt(user.ID, 10)})
+}
+
+func (h *Handler) publicServices(w http.ResponseWriter, r *http.Request) {
+	if h.opts.Services == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "notifications_unavailable"})
+		return
+	}
+	h.opts.Services.Forward(w, r, nil)
 }
 
 // ---- 会话 ----
@@ -630,6 +690,27 @@ func (h *Handler) logs(w http.ResponseWriter, r *http.Request, _ *auth.User) {
 	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
 }
 
+// servicesStatus 返回 moe-services 的进程状态和日志末尾。
+func (h *Handler) servicesStatus(w http.ResponseWriter, r *http.Request, _ *auth.User) {
+	if h.opts.Services == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+		return
+	}
+	n, err := strconv.Atoi(r.URL.Query().Get("n"))
+	if err != nil || n <= 0 {
+		n = 200
+	}
+	lines, err := applog.Tail(h.opts.Apps.LogPath(services.ProcessID), min(n, 5000))
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	if lines == nil {
+		lines = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "status": h.opts.Services.Status(), "lines": lines})
+}
+
 func (h *Handler) setAccess(w http.ResponseWriter, r *http.Request, _ *auth.User) {
 	app := h.opts.Apps.Get(r.PathValue("id"))
 	if app == nil {
@@ -756,4 +837,72 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(value)
+}
+
+// ---- cron ----
+
+func (h *Handler) cronJob(w http.ResponseWriter, r *http.Request) (cron.Job, bool) {
+	if h.opts.Crons == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "cron_disabled"})
+		return cron.Job{}, false
+	}
+	id, err := strconv.ParseInt(r.PathValue("job"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_job_id"})
+		return cron.Job{}, false
+	}
+	job, err := h.opts.Crons.Get(r.Context(), r.PathValue("id"), id)
+	if errors.Is(err, cron.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+		return job, false
+	}
+	if err != nil {
+		h.opts.Logger.Error("cron", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return job, false
+	}
+	return job, true
+}
+
+func (h *Handler) cronList(w http.ResponseWriter, r *http.Request, _ *auth.User) {
+	if h.opts.Crons == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"jobs": []any{}})
+		return
+	}
+	jobs, err := h.opts.Crons.List(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.opts.Logger.Error("cron", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
+}
+
+func (h *Handler) cronEnabled(w http.ResponseWriter, r *http.Request, _ *auth.User) {
+	job, ok := h.cronJob(w, r)
+	if !ok {
+		return
+	}
+	var body struct{ Enabled bool }
+	if !readJSON(w, r, &body) {
+		return
+	}
+	job, err := h.opts.Crons.SetEnabled(r.Context(), job.AppID, job.ID, body.Enabled)
+	if err != nil {
+		h.opts.Logger.Error("cron", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+// cronRun 立即执行一次，不改变计划和失败计数。
+func (h *Handler) cronRun(w http.ResponseWriter, r *http.Request, _ *auth.User) {
+	job, ok := h.cronJob(w, r)
+	if !ok || h.opts.Runner == nil {
+		return
+	}
+	status, success := h.opts.Runner.RunNow(r.Context(), job)
+	h.opts.Apps.Log(job.AppID, "cron "+job.Key+" run manually: "+status)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": success, "status": status})
 }

@@ -104,6 +104,27 @@ var migrations = []string{
 	ALTER TABLE sessions ADD COLUMN parent_hash TEXT;
 	CREATE INDEX sessions_parent ON sessions(parent_hash);
 	ALTER TABLE auth_codes ADD COLUMN session_hash TEXT`,
+	// 0005：定时任务。source = manifest（moe.yaml，部署时协调）或 app（App 通过内部接口创建）。
+	// 周期任务有 schedule + tz；一次性任务有 run_at。时间都是 Unix 毫秒。
+	`CREATE TABLE crons (
+		id          INTEGER PRIMARY KEY,
+		app_id      TEXT NOT NULL,
+		source      TEXT NOT NULL CHECK (source IN ('manifest', 'app')),
+		key         TEXT NOT NULL,
+		schedule    TEXT NOT NULL DEFAULT '',
+		tz          TEXT NOT NULL DEFAULT '',
+		run_at      INTEGER,
+		path        TEXT NOT NULL,
+		payload     TEXT,
+		enabled     INTEGER NOT NULL DEFAULT 1,
+		failures    INTEGER NOT NULL DEFAULT 0,
+		next_run_at INTEGER,
+		last_run_at INTEGER,
+		last_status TEXT NOT NULL DEFAULT '',
+		created_at  INTEGER NOT NULL,
+		UNIQUE (app_id, source, key)
+	);
+	CREATE INDEX crons_due ON crons(enabled, next_run_at)`,
 }
 
 type Store struct {

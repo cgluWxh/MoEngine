@@ -18,12 +18,15 @@ import (
 	"moengine/core/internal/access"
 	"moengine/core/internal/apps"
 	"moengine/core/internal/auth"
+	"moengine/core/internal/cron"
 	"moengine/core/internal/gateway"
 	"moengine/core/internal/identity"
+	"moengine/core/internal/internalapi"
 	"moengine/core/internal/manifest"
 	"moengine/core/internal/moeapi"
 	"moengine/core/internal/platform"
 	"moengine/core/internal/ports"
+	"moengine/core/internal/services"
 	"moengine/core/internal/store"
 	"moengine/core/internal/supervisor"
 )
@@ -48,13 +51,15 @@ ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
 const platformOrigin = "https://app.test.local"
 
 type env struct {
-	t       *testing.T
-	appsDir string
-	manager *apps.Manager
-	auth    *auth.Service
-	access  *access.Store
-	server  *httptest.Server
-	users   map[string]auth.User
+	t           *testing.T
+	appsDir     string
+	manager     *apps.Manager
+	auth        *auth.Service
+	access      *access.Store
+	server      *httptest.Server
+	users       map[string]auth.User
+	internalURL string
+	services    *services.Services
 	// App 域名会话 cookie 的缓存，见 on。
 	appCookies map[string]string
 }
@@ -73,8 +78,19 @@ func writeApp(t *testing.T, appsDir, id, manifestText string, files map[string]s
 	}
 }
 
-func setup(t *testing.T) *env {
+type setupConfig struct {
+	services bool
+}
+
+// withServices 让 setup 拉起真正的 moe-services（需要仓库根目录的 .venv）。
+func withServices(c *setupConfig) { c.services = true }
+
+func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	t.Helper()
+	var cfg setupConfig
+	for _, o := range options {
+		o(&cfg)
+	}
 	root := t.TempDir()
 	appsDir, dataDir := filepath.Join(root, "apps"), filepath.Join(root, "data")
 	os.MkdirAll(dataDir, 0o755)
@@ -89,6 +105,7 @@ func setup(t *testing.T) *env {
 		map[string]string{"echo.py": echoServer})
 	writeApp(t, appsDir, "members", "name: members\naccess: login\nstatic: dist\n", map[string]string{"dist/index.html": "for users"})
 	writeApp(t, appsDir, "script", "name: script\naccess: private\norigins: [https://chat.example]\ncallbacks: [https://script.example/cb]\n", nil)
+	writeApp(t, appsDir, "worker", workerManifest, map[string]string{"worker.py": workerServer})
 	writeApp(t, appsDir, "zclash", "name: zclash\naccess: public\nhosts: [site]\nstatic: dist\n",
 		map[string]string{"dist/index.html": "clash"})
 
@@ -103,25 +120,43 @@ func setup(t *testing.T) *env {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	origin, _ := url.Parse(platformOrigin)
+	// 内部接口：先占好地址注入给 App，manager 建好后再装上处理器。
+	internal := &delegate{}
+	internalServer := httptest.NewServer(internal)
+	t.Cleanup(internalServer.Close)
+	cronStore := cron.NewStore(db.DB(), "Asia/Shanghai")
 	manager := apps.New(apps.Options{
 		AppsDir: appsDir, DataDir: dataDir, LogDir: filepath.Join(dataDir, "logs"),
 		PublicOrigin: origin, PlatformHost: "app.test.local", AppSuffix: "test.local", Logger: logger,
+		InternalURL: internalServer.URL, Crons: cronStore,
 	}, allocator, supervisor.New("gateway-test-"+t.Name()))
 	t.Cleanup(manager.Shutdown)
+	cronRunner := cron.NewRunner(cronStore, manager, logger)
+	cronCtx, stopCron := context.WithCancel(context.Background())
+	cronDone := make(chan struct{})
+	go func() { cronRunner.Run(cronCtx); close(cronDone) }()
+	t.Cleanup(func() { stopCron(); <-cronDone })
 
 	authService := auth.New(db.DB())
 	accessStore := access.New(db.DB())
 	resolver := &identity.Resolver{Auth: authService, PublicOrigin: origin}
+	moeAPI := &moeapi.Handler{KV: moeapi.NewKV(db.DB()), Files: moeapi.NewFiles(db.DB(), dataDir, 1<<20), Logger: logger}
+	var svc *services.Services
+	if cfg.services {
+		svc = startServices(t, root, dataDir, internalServer.URL)
+	}
+	internal.h = internalapi.New(internalapi.Options{Apps: manager, Auth: authService, Moe: moeAPI, Crons: cronStore, Logger: logger, Services: svc})
 	handler := gateway.New(gateway.Options{
 		Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, PlatformHost: "app.test.local",
-		Platform: platform.New(platform.Options{Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, Logger: logger}),
-		Moe:      &moeapi.Handler{KV: moeapi.NewKV(db.DB()), Files: moeapi.NewFiles(db.DB(), dataDir, 1<<20), Logger: logger},
-		Logger:   logger,
+		Platform: platform.New(platform.Options{Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, Logger: logger,
+			Crons: cronStore, Runner: cronRunner, Services: svc}),
+		Moe:    moeAPI,
+		Logger: logger,
 	})
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	e := &env{t: t, appsDir: appsDir, manager: manager, auth: authService, access: accessStore, server: server, users: map[string]auth.User{}, appCookies: map[string]string{}}
+	e := &env{t: t, services: svc, internalURL: internalServer.URL, appsDir: appsDir, manager: manager, auth: authService, access: accessStore, server: server, users: map[string]auth.User{}, appCookies: map[string]string{}}
 	ctx := context.Background()
 	for name, admin := range map[string]bool{"alice": true, "bob": false, "carol": false} {
 		u, err := authService.CreateUser(ctx, name, "password-"+name, admin)
@@ -137,7 +172,7 @@ func setup(t *testing.T) *env {
 	if err := accessStore.AddMember(ctx, "priv", e.users["carol"].ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"api", "mixed", "priv"} {
+	for _, id := range []string{"api", "mixed", "priv", "worker"} {
 		e.waitRunning(id)
 	}
 	return e

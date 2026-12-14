@@ -30,13 +30,17 @@ import (
 	"time"
 
 	"moengine/core/internal/access"
+	"moengine/core/internal/applog"
 	"moengine/core/internal/apps"
 	"moengine/core/internal/auth"
+	"moengine/core/internal/cron"
 	"moengine/core/internal/gateway"
 	"moengine/core/internal/identity"
+	"moengine/core/internal/internalapi"
 	"moengine/core/internal/moeapi"
 	"moengine/core/internal/platform"
 	"moengine/core/internal/ports"
+	"moengine/core/internal/services"
 	"moengine/core/internal/store"
 	"moengine/core/internal/supervisor"
 )
@@ -53,6 +57,9 @@ type config struct {
 	appsDir      string
 	dataDir      string
 	listen       string
+	internal     string
+	services     servicesConfig
+	defaultTZ    string
 	publicOrigin *url.URL
 	appSuffix    string
 	portMin      int
@@ -67,6 +74,12 @@ func loadConfig() (*config, error) {
 	flag.StringVar(&c.appsDir, "apps", "", "apps directory (default <root>/apps)")
 	flag.StringVar(&c.dataDir, "data", "", "data directory (default <root>/data)")
 	flag.StringVar(&c.listen, "listen", "127.0.0.1:4532", "HTTP listen address (put a TLS reverse proxy in front)")
+	flag.StringVar(&c.internal, "internal-listen", "127.0.0.1:4533", "internal API for app backends (MOE_INTERNAL_URL; loopback only)")
+	flag.BoolVar(&c.services.enabled, "services", true, "run moe-services (notifications, channels, inbound)")
+	flag.StringVar(&c.services.listen, "services-listen", "127.0.0.1:4534", "moe-services listen address (loopback only)")
+	flag.StringVar(&c.services.python, "python", "", "Python for moe-services (default <root>/.venv/bin/python, else python3)")
+	flag.BoolVar(&c.services.polling, "channel-polling", true, "poll iLink / Telegram bots; use --channel-polling=false when testing with copies of production data")
+	flag.StringVar(&c.defaultTZ, "default-tz", "", "time zone for moe.yaml cron entries without tz (default: config.json default_timezone, else UTC)")
 	flag.StringVar(&publicOrigin, "public-origin", "", "platform origin (default: public_origin in config.json)")
 	flag.StringVar(&c.appSuffix, "app-suffix", "", "suffix for bare app hostnames (default: app_hostname_suffix in config.json)")
 	flag.StringVar(&portRange, "app-ports", "20000-20999", "range for automatically assigned app ports")
@@ -94,6 +107,10 @@ func loadConfig() (*config, error) {
 	var file struct {
 		PublicOrigin      string `json:"public_origin"`
 		AppHostnameSuffix string `json:"app_hostname_suffix"`
+		DefaultTimezone   string `json:"default_timezone"`
+		ChannelConfig     struct {
+			DefaultTimezone string `json:"default_timezone"`
+		} `json:"channel_config"`
 	}
 	if data, err := os.ReadFile(filepath.Join(root, "config.json")); err == nil {
 		if err := json.Unmarshal(data, &file); err != nil {
@@ -116,6 +133,31 @@ func loadConfig() (*config, error) {
 		c.appSuffix = strings.TrimPrefix(c.publicOrigin.Hostname(), "app.")
 	}
 	c.appSuffix = strings.ToLower(strings.Trim(c.appSuffix, "."))
+	for _, tz := range []string{file.DefaultTimezone, file.ChannelConfig.DefaultTimezone, "UTC"} {
+		if c.defaultTZ == "" {
+			c.defaultTZ = tz
+		}
+	}
+	if _, err := time.LoadLocation(c.defaultTZ); err != nil {
+		return nil, fmt.Errorf("default time zone: %w", err)
+	}
+	for name, addr := range map[string]string{"--internal-listen": c.internal, "--services-listen": c.services.listen} {
+		if host, _, err := net.SplitHostPort(addr); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		} else if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			return nil, fmt.Errorf("%s must be a loopback address", name)
+		}
+	}
+	c.services.dir = filepath.Join(root, "services")
+	if c.services.python == "" {
+		c.services.python = filepath.Join(root, ".venv", "bin", "python")
+		if _, err := os.Stat(c.services.python); err != nil {
+			c.services.python = "python3"
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "config.json")); err == nil {
+		c.services.configPath = filepath.Join(root, "config.json")
+	}
 
 	lo, hi, ok := strings.Cut(portRange, "-")
 	if c.portMin, err = strconv.Atoi(lo); !ok || err != nil {
@@ -141,6 +183,10 @@ func reservedPorts(c *config) map[int]string {
 		}
 	}
 	add(c.listen, "moe-core")
+	add(c.internal, "moe-core internal")
+	if c.services.enabled {
+		add(c.services.listen, "moe-services")
+	}
 	return reserved
 }
 
@@ -177,7 +223,10 @@ func run() error {
 		return err
 	}
 	platformHost := strings.ToLower(c.publicOrigin.Hostname())
+	cronStore := cron.NewStore(db.DB(), c.defaultTZ)
 	manager := apps.New(apps.Options{
+		InternalURL:  "http://" + c.internal,
+		Crons:        cronStore,
 		AppsDir:      c.appsDir,
 		DataDir:      c.dataDir,
 		LogDir:       filepath.Join(c.dataDir, "logs"),
@@ -193,6 +242,17 @@ func run() error {
 		Auth:         authService,
 		PublicOrigin: c.publicOrigin,
 	}
+	moeAPI := &moeapi.Handler{
+		KV:     moeapi.NewKV(db.DB()),
+		Files:  moeapi.NewFiles(db.DB(), c.dataDir, moeapi.DefaultMaxFileBytes),
+		Logger: logger,
+	}
+	cronRunner := cron.NewRunner(cronStore, manager, logger)
+	svc, err := startServices(c, marker, logger)
+	if err != nil {
+		return err
+	}
+	defer svc.Stop()
 	handler := gateway.New(gateway.Options{
 		Apps:         manager,
 		Access:       accessStore,
@@ -201,12 +261,9 @@ func run() error {
 		PlatformHost: platformHost,
 		Platform: platform.New(platform.Options{
 			Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, Logger: logger,
+			Crons: cronStore, Runner: cronRunner, Services: svc,
 		}),
-		Moe: &moeapi.Handler{
-			KV:     moeapi.NewKV(db.DB()),
-			Files:  moeapi.NewFiles(db.DB(), c.dataDir, moeapi.DefaultMaxFileBytes),
-			Logger: logger,
-		},
+		Moe:    moeAPI,
 		Logger: logger,
 	})
 	server := &http.Server{
@@ -219,11 +276,24 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	internalServer := &http.Server{
+		Handler: internalapi.New(internalapi.Options{
+			Apps: manager, Auth: authService, Moe: moeAPI, Crons: cronStore, Logger: logger, Services: svc,
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
+	internalListener, err := net.Listen("tcp", c.internal)
+	if err != nil {
+		return err
+	}
+	go internalServer.Serve(internalListener)
+	defer internalServer.Close()
 
 	result := manager.Reload(context.Background())
 	logger.Info("apps loaded", "apps", len(manager.List()), "started", result.Started, "errors", result.Errors)
 	logger.Info("moe-core listening", "listen", c.listen, "platform", c.publicOrigin.String(),
-		"app_suffix", c.appSuffix)
+		"app_suffix", c.appSuffix, "internal", c.internal, "default_tz", c.defaultTZ)
 	if users, err := authService.Users(context.Background()); err == nil && len(users) == 0 {
 		logger.Warn("no users yet; create an admin with: moe-core user add <name> --admin")
 	}
@@ -244,6 +314,12 @@ func run() error {
 		}
 	}()
 	defer close(stopCleanup)
+
+	cronCtx, stopCron := context.WithCancel(context.Background())
+	cronDone := make(chan struct{})
+	go func() { cronRunner.Run(cronCtx); close(cronDone) }()
+	// 先停 cron（等正在执行的任务结束），再停 App（defer 按相反顺序执行）。
+	defer func() { stopCron(); <-cronDone }()
 
 	errs := make(chan error, 1)
 	go func() { errs <- server.Serve(listener) }()
@@ -329,4 +405,35 @@ func readLine(f *os.File) (string, error) {
 		}
 	}
 	return strings.TrimRight(b.String(), "\r"), nil
+}
+
+type servicesConfig struct {
+	enabled    bool
+	listen     string
+	python     string
+	polling    bool
+	dir        string
+	configPath string
+}
+
+// startServices 拉起 moe-services；--services=false 时返回 nil（通知接口返回 503）。
+func startServices(c *config, marker string, logger *slog.Logger) (*services.Services, error) {
+	if !c.services.enabled {
+		logger.Warn("moe-services disabled; notifications are unavailable")
+		return nil, nil
+	}
+	if _, err := os.Stat(filepath.Join(c.services.dir, "moe_services")); err != nil {
+		return nil, fmt.Errorf("moe-services not found in %s (use --services=false to run without it)", c.services.dir)
+	}
+	log, err := applog.Open(filepath.Join(c.dataDir, "logs", services.ProcessID+".log"))
+	if err != nil {
+		return nil, err
+	}
+	if !c.services.polling {
+		logger.Warn("channel polling disabled: iLink / Telegram messages are not received")
+	}
+	return services.Start(services.Options{
+		Dir: c.services.dir, Python: c.services.python, Listen: c.services.listen, DataDir: c.dataDir,
+		ConfigPath: c.services.configPath, InternalURL: "http://" + c.internal, Polling: c.services.polling, Marker: marker,
+	}, log)
 }

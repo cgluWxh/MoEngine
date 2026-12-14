@@ -1,0 +1,18 @@
+{
+  "dir": "ltr",
+  "lang": "zh-CN",
+  "name": "MoEngine",
+  "scope": "/console/",
+  "display": "standalone",
+  "start_url": "/console/",
+  "short_name": "MoEngine",
+  "theme_color": "#fff8fa",
+  "description": "MoEngine 通知中心与控制台",
+  "orientation": "any",
+  "background_color": "#fff8fa",
+  "fcm_sender_id": "310307198082",
+  "icons": [
+    {"src": "/console/maskable-icon.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    {"src": "/console/maskable-icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}

@@ -47,6 +47,7 @@ type File struct {
 	Size      int64  `json:"size"`
 	Scope     string `json:"scope"`
 	CreatedAt int64  `json:"created_at"`
+	UserID    int64  `json:"user_id,omitempty"` // 只在内部接口返回
 	owner     int64
 	sha       string
 	app       string

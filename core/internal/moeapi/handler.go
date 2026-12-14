@@ -76,6 +76,10 @@ func resolveScope(w http.ResponseWriter, call *appctx.Call, name string) (scope,
 		return scope{name: "app"}, true
 	case "user":
 		if call.Identity.User == nil {
+			if call.Internal {
+				writeError(w, http.StatusBadRequest, "user_id_required", "the user scope needs ?user_id=")
+				return scope{}, false
+			}
 			writeError(w, http.StatusUnauthorized, "login_required", "the user scope needs a signed-in user")
 			return scope{}, false
 		}
@@ -87,8 +91,14 @@ func resolveScope(w http.ResponseWriter, call *appctx.Call, name string) (scope,
 
 func isMember(role access.Role) bool { return role == access.RoleOwner || role == access.RoleMember }
 
+// canList：owner、成员和内部调用可以列举 app 作用域。
+func canList(call *appctx.Call) bool { return call.Internal || isMember(call.Role) }
+
 // canWriteApp 按 kv.app_write 判断能否写 app 作用域。
 func canWriteApp(call *appctx.Call) bool {
+	if call.Internal {
+		return true
+	}
 	switch call.App.Manifest.KV.AppWrite {
 	case manifest.KVAnyone:
 		return true
@@ -122,7 +132,7 @@ func (h *Handler) kvList(w http.ResponseWriter, r *http.Request, call *appctx.Ca
 	if !ok {
 		return
 	}
-	if sc.name == "app" && !isMember(call.Role) {
+	if sc.name == "app" && !canList(call) {
 		writeError(w, http.StatusForbidden, "forbidden", "only members can list shared keys")
 		return
 	}
@@ -228,7 +238,7 @@ func (h *Handler) filesList(w http.ResponseWriter, r *http.Request, call *appctx
 	if !ok {
 		return
 	}
-	if sc.name == "app" && !isMember(call.Role) {
+	if sc.name == "app" && !canList(call) {
 		writeError(w, http.StatusForbidden, "forbidden", "only members can list shared files")
 		return
 	}
@@ -334,8 +344,11 @@ func (h *Handler) fileItem(w http.ResponseWriter, r *http.Request, call *appctx.
 	file.Scope = "app"
 	if file.owner != 0 {
 		file.Scope = "user"
+		if call.Internal {
+			file.UserID = file.owner
+		}
 		// 别人的私有文件按不存在处理，不暴露 ID 是否有效。
-		if call.Identity.User == nil || call.Identity.User.ID != file.owner {
+		if !call.Internal && (call.Identity.User == nil || call.Identity.User.ID != file.owner) {
 			writeError(w, http.StatusNotFound, "not_found", "no such file")
 			return
 		}

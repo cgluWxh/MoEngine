@@ -47,6 +47,7 @@ const (
 
 type Manifest struct {
 	Name         string     `yaml:"name"`
+	Title        string     `yaml:"title"` // 显示名，如通知标题前缀；默认用 name
 	Hosts        []string   `yaml:"hosts"`
 	Access       Access     `yaml:"access"` // 空表示由数据库决定
 	PublicPaths  []string   `yaml:"public_paths"`
@@ -140,6 +141,9 @@ func Parse(data []byte) (*Manifest, error) {
 func (m *Manifest) normalize() error {
 	if !namePattern.MatchString(m.Name) {
 		return fmt.Errorf("name %q must be 1-40 lowercase letters, digits or '-'", m.Name)
+	}
+	if m.Name == "moe-services" || m.Name == "moengine-console" {
+		return fmt.Errorf("name %q is reserved by the platform", m.Name)
 	}
 	if len(m.Hosts) == 0 {
 		m.Hosts = []string{m.Name}
@@ -294,4 +298,12 @@ func MatchPath(patterns []string, requestPath string) bool {
 		}
 	}
 	return false
+}
+
+// DisplayName 返回 title，没有时返回 name。
+func (m *Manifest) DisplayName() string {
+	if m.Title != "" {
+		return m.Title
+	}
+	return m.Name
 }
