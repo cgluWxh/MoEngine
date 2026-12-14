@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>设置账户 · MoEngine</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, ui-rounded, "SF Pro Rounded", "PingFang SC", sans-serif; color: #442f38; background: #fff8fb; }
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 24px; background: radial-gradient(circle at 15% 15%, #ffe4ef 0, transparent 32%), radial-gradient(circle at 85% 80%, #f9dce9 0, transparent 28%), #fff8fb; }
+    main { width: min(100%, 410px); padding: 34px; border: 1px solid #f2cfdd; border-radius: 24px; background: rgb(255 255 255 / 86%); box-shadow: 0 22px 70px rgb(139 72 101 / 13%); }
+    h1 { margin: 0; font-size: 25px; }
+    p { color: #846c76; line-height: 1.6; }
+    label { display: block; margin: 16px 0 8px; color: #6b505b; font-size: 13px; font-weight: 600; }
+    input { width: 100%; height: 46px; padding: 0 14px; border: 1px solid #e9cbd7; border-radius: 13px; outline: none; background: #fffafd; font: inherit; }
+    input:focus { border-color: #cf86a4; box-shadow: 0 0 0 4px rgb(207 134 164 / 13%); }
+    button { width: 100%; height: 47px; margin-top: 20px; border: 0; border-radius: 14px; color: white; background: #bd6c8d; font: inherit; font-weight: 650; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: wait; }
+    .hidden { display: none; }
+    .notice { margin-top: 18px; padding: 12px; border-radius: 12px; background: #fff0f5; color: #91435f; font-size: 14px; line-height: 1.5; }
+    .ok { background: #edf8f1; color: #356b48; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>设置 MoEngine 账户</h1>
+    <p id="intro">请输入用户名。链接有效时可创建账户或修改已有账户的密码。</p>
+    <form id="username-form">
+      <label for="username">用户名</label>
+      <input id="username" maxlength="64" autocomplete="username" autofocus required>
+      <button id="check" type="submit">下一步</button>
+    </form>
+    <form id="password-form" class="hidden">
+      <div id="operation" class="notice"></div>
+      <label for="password">新密码（至少 8 个字符）</label>
+      <input id="password" type="password" minlength="8" maxlength="1024" autocomplete="new-password" required>
+      <label for="confirmation">再次输入密码</label>
+      <input id="confirmation" type="password" minlength="8" maxlength="1024" autocomplete="new-password" required>
+      <button id="submit" type="submit">确认</button>
+    </form>
+    <div id="message" class="notice hidden" role="alert"></div>
+  </main>
+  <script>
+    const code = new URLSearchParams(location.hash.slice(1)).get('code') || ''
+    history.replaceState({}, '', location.pathname)
+    const usernameForm = document.querySelector('#username-form')
+    const passwordForm = document.querySelector('#password-form')
+    const usernameInput = document.querySelector('#username')
+    const operation = document.querySelector('#operation')
+    const submit = document.querySelector('#submit')
+    const message = document.querySelector('#message')
+    const showError = (text) => { message.textContent = text; message.className = 'notice' }
+    const request = async (path, body) => {
+      const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(payload.error === 'invalid_code' ? '链接无效、已过期或已被使用。' : (payload.message || '操作失败，请重试。'))
+      return payload
+    }
+    if (!code) { usernameForm.classList.add('hidden'); showError('链接中缺少 auth code。') }
+    usernameForm.onsubmit = async (event) => {
+      event.preventDefault(); message.classList.add('hidden')
+      const button = document.querySelector('#check'); button.disabled = true
+      try {
+        const payload = await request('/api/v1/auth/account-code/check', { code, username: usernameInput.value })
+        operation.textContent = payload.user_exists
+          ? `用户 ${usernameInput.value.trim()} 已存在。继续将修改该用户的密码，并使已有登录失效。`
+          : `用户 ${usernameInput.value.trim()} 不存在，将创建新账户。`
+        submit.textContent = payload.user_exists ? '确认修改密码' : '创建账户'
+        usernameInput.readOnly = true; usernameForm.querySelector('button').classList.add('hidden'); passwordForm.classList.remove('hidden')
+        document.querySelector('#password').focus()
+      } catch (error) { showError(error.message) } finally { button.disabled = false }
+    }
+    passwordForm.onsubmit = async (event) => {
+      event.preventDefault(); message.classList.add('hidden')
+      const password = document.querySelector('#password').value
+      if (password !== document.querySelector('#confirmation').value) return showError('两次输入的密码不一致。')
+      submit.disabled = true
+      try {
+        const payload = await request('/api/v1/auth/account-code/consume', { code, username: usernameInput.value, password })
+        usernameForm.classList.add('hidden'); passwordForm.classList.add('hidden')
+        message.textContent = payload.operation === 'registered' ? '账户创建成功，现在可以登录。' : '密码修改成功，现在可以使用新密码登录。'
+        message.className = 'notice ok'
+      } catch (error) { showError(error.message); submit.disabled = false }
+    }
+  </script>
+</body>
+</html>

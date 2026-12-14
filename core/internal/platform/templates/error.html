@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>出错了 · MoEngine</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, ui-rounded, "SF Pro Rounded", "PingFang SC", sans-serif;
+      color: #442f38;
+      background: #fff8fb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background:
+        radial-gradient(circle at 15% 15%, #ffe4ef 0, transparent 32%),
+        radial-gradient(circle at 85% 80%, #f9dce9 0, transparent 28%),
+        #fff8fb;
+    }
+    main {
+      width: min(100%, 390px);
+      padding: 34px;
+      border: 1px solid #f2cfdd;
+      border-radius: 24px;
+      background: rgb(255 255 255 / 86%);
+      box-shadow: 0 22px 70px rgb(139 72 101 / 13%);
+      backdrop-filter: blur(14px);
+    }
+    .mark {
+      width: 46px;
+      height: 46px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 22px;
+      border-radius: 15px;
+      color: #8e4967;
+      background: #ffe0ec;
+      font-size: 22px;
+      font-weight: 700;
+    }
+    h1 { margin: 0; font-size: 25px; letter-spacing: -.02em; }
+    .intro { margin: 9px 0 26px; color: #846c76; font-size: 14px; line-height: 1.6; }
+    label { display: block; margin: 0 0 8px; color: #6b505b; font-size: 13px; font-weight: 600; }
+    input {
+      width: 100%;
+      height: 46px;
+      margin-bottom: 18px;
+      padding: 0 14px;
+      border: 1px solid #e9cbd7;
+      border-radius: 13px;
+      outline: none;
+      color: #442f38;
+      background: #fffafd;
+      font: inherit;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    input:focus { border-color: #cf86a4; box-shadow: 0 0 0 4px rgb(207 134 164 / 13%); }
+    button {
+      width: 100%;
+      height: 47px;
+      border: 0;
+      border-radius: 14px;
+      color: white;
+      background: #bd6c8d;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+      box-shadow: 0 10px 24px rgb(189 108 141 / 24%);
+    }
+    button:hover { background: #ad5d7e; }
+    .error {
+      margin: -4px 0 18px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      color: #9c405f;
+      background: #fff0f5;
+      font-size: 13px;
+    }
+    footer { margin-top: 22px; text-align: center; color: #aa929c; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark" aria-hidden="true">!</div>
+    <h1>无法继续</h1>
+    <p class="intro">{{.}}</p>
+    <footer>MoEngine</footer>
+  </main>
+</body>
+</html>

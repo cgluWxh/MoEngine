@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoEngine 控制台</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --bg: #fff; --card: #f5f5f7; --accent: #0a66d8; --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --muted: #a1a1a6; --line: #3a3a3c; --bg: #111; --card: #1c1c1e; --accent: #4c9aff; --ok: #3fb950; --warn: #d29922; --bad: #f85149; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 64px; }
+  header.top { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  h1 { font-size: 20px; margin: 0; flex: 1; }
+  h2 { font-size: 16px; margin: 32px 0 8px; display: flex; align-items: center; gap: 12px; }
+  h2 span { flex: 1; }
+  button, select { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  input { font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+  input[type=number] { width: 84px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  a { color: var(--accent); text-decoration: none; }
+  code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .badge { display: inline-block; padding: 0 8px; border-radius: 10px; font-size: 12px; border: 1px solid currentColor; }
+  .running { color: var(--ok); } .starting, .backoff, .stopping { color: var(--warn); } .failed, .error { color: var(--bad); } .stopped, .static, .api { color: var(--muted); }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .chip { display: inline-flex; gap: 4px; align-items: center; padding: 0 4px 0 8px; border-radius: 10px; background: var(--card); font-size: 12px; }
+  .chip button { padding: 0 6px; border: 0; background: none; }
+  pre { margin: 0; padding: 12px; background: var(--card); border-radius: 8px; max-height: 420px; overflow: auto; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; display: none; max-width: 90vw; word-break: break-all; }
+  .err { color: var(--bad); font-size: 12px; margin-top: 4px; }
+  .card { background: var(--card); border-radius: 10px; padding: 12px 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>MoEngine</h1>
+    <span id="whoami" class="muted"></span>
+    <form method="post" action="/logout"><button>退出登录</button></form>
+  </header>
+
+  <h2><span>我的账户</span></h2>
+  <div class="card">
+    <div class="row">时区 <input id="tz" list="tz-list" size="24"> <datalist id="tz-list"></datalist> <button id="save-tz">保存</button></div>
+    <div style="margin-top:12px" class="muted">已授权的应用（SSO token）</div>
+    <table><tbody id="tokens"></tbody></table>
+  </div>
+
+  <section id="admin" hidden>
+    <h2><span>应用</span><button id="reload" title="重新扫描 apps 目录">重新扫描</button></h2>
+    <table>
+      <thead><tr><th>应用</th><th>类型 / 状态</th><th>访问</th><th>端口</th><th>操作</th></tr></thead>
+      <tbody id="apps"></tbody>
+    </table>
+    <section id="log-section" hidden>
+      <h2><span id="log-title"></span>
+        <label class="muted"><input type="checkbox" id="follow" checked> 自动刷新</label>
+        <button id="close-log">关闭</button></h2>
+      <pre id="log"></pre>
+    </section>
+
+    <h2><span>用户</span><button id="new-code">生成注册 / 改密链接</button></h2>
+    <div id="code-box" class="card" hidden></div>
+    <table>
+      <thead><tr><th>ID</th><th>用户名</th><th>时区</th><th>管理员</th></tr></thead>
+      <tbody id="users"></tbody>
+    </table>
+  </section>
+</main>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

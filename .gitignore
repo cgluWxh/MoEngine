@@ -15,3 +15,5 @@ config.json
 # cloned MoEngine apps (managed as standalone repos)
 apps/*
 !apps/.gitkeep
+# moe-core build output
+core/bin/
