@@ -339,7 +339,7 @@ class NotificationService:
 
     def rotate_quick_endpoint(self, *, user_id: int) -> dict[str, Any]:
         now = int(time.time())
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             cursor = connection.execute(
                 "UPDATE notification_quick_endpoints SET token=?, updated_at=?, last_used_at=NULL WHERE user_id=?",
                 (self._quick_token(), now, user_id),
@@ -355,7 +355,7 @@ class NotificationService:
         self, *, token: str, app_id: str, title: str | None, body: str,
         data: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             row = connection.execute(
                 "SELECT user_id FROM notification_quick_endpoints WHERE token=?",
                 (token,),
@@ -390,7 +390,7 @@ class NotificationService:
         now = int(time.time())
         notification_id = f"mn_{secrets.token_urlsafe(18)}"
         stored_data = dict(data or {})
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             connection.execute(
                 """
                 INSERT INTO notifications(id, user_id, app_id, title, body, data_json, created_at)
@@ -447,7 +447,7 @@ class NotificationService:
     ) -> int:
         current_time = int(time.time()) if now is None else now
         cutoff = current_time - ttl_days * 86400
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             cursor = connection.execute(
                 "DELETE FROM inbound_receipts WHERE received_at < ?", (cutoff,)
             )
@@ -458,7 +458,7 @@ class NotificationService:
     ) -> int:
         current_time = int(time.time()) if now is None else now
         cutoff = current_time - ttl_days * 86400
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             cursor = connection.execute(
                 "DELETE FROM notifications WHERE created_at < ?", (cutoff,)
             )
@@ -545,7 +545,7 @@ class NotificationService:
         ):
             raise NotificationError("endpoints must map endpoint ids to booleans")
         now = int(time.time())
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             rows = connection.execute(
                 """
                 SELECT id, capabilities_json FROM notification_endpoints
@@ -619,7 +619,7 @@ class NotificationService:
             raise NotificationError("device_name must be between 1 and 120 characters")
         serialized = json.dumps(dict(endpoint), ensure_ascii=False, separators=(",", ":"))
         now = int(time.time())
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             existing = connection.execute(
                 """
                 SELECT id FROM notification_endpoints
@@ -651,7 +651,7 @@ class NotificationService:
 
     def _ensure_declared_routes_for_endpoint(self, endpoint_id: str) -> None:
         now = int(time.time())
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             endpoint = connection.execute(
                 "SELECT capabilities_json FROM notification_endpoints WHERE id=?",
                 (endpoint_id,),
@@ -747,7 +747,7 @@ class NotificationService:
 
     def claim_delivery(self, *, now: int | None = None) -> dict[str, Any] | None:
         current = int(time.time()) if now is None else now
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             row = connection.execute(
                 """
                 SELECT d.id FROM notification_deliveries d
@@ -919,7 +919,7 @@ class NotificationService:
         self, *, endpoint_id: str, channel: str, external_message_id: str,
         text: str, sender_id: str | None = None, raw: Mapping[str, Any] | None = None,
     ) -> Any:
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             endpoint = connection.execute(
                 "SELECT * FROM notification_endpoints WHERE id=? AND enabled=1",
                 (endpoint_id,),
@@ -1024,7 +1024,7 @@ class NotificationService:
 
     def _ensure_quick_endpoint(self, user_id: int) -> None:
         now = int(time.time())
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.transaction() as connection:
             connection.execute(
                 "INSERT OR IGNORE INTO notification_quick_endpoints(user_id, token, created_at, updated_at) VALUES (?, ?, ?, ?)",
                 (user_id, self._quick_token(), now, now),

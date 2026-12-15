@@ -29,10 +29,12 @@ class Database:
             connection.close()
 
     @contextmanager
-    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        # 一律 BEGIN IMMEDIATE：普通 BEGIN 先读后写时，若期间别的连接提交过，WAL 下会立即报
+        # "database is locked"（不走 busy_timeout）。开头就拿写锁，冲突时按 busy_timeout 排队。
         connection = self.connect()
         try:
-            connection.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
+            connection.execute("BEGIN IMMEDIATE")
             yield connection
             connection.commit()
         except Exception:

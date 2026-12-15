@@ -35,7 +35,7 @@ def migrate(engine_path: str, target_path: str) -> dict[str, int]:
     source = sqlite3.connect(f"file:{Path(engine_path).resolve()}?mode=ro", uri=True)
     source.row_factory = sqlite3.Row
     counts: dict[str, int] = {}
-    with target.transaction(immediate=True) as out:
+    with target.transaction() as out:
         if out.execute("SELECT count(*) FROM notification_endpoints").fetchone()[0]:
             raise SystemExit("services.sqlite already has endpoints; refusing to migrate twice")
 
