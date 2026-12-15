@@ -561,7 +561,24 @@ const STATE_LABELS = { running: '运行中', starting: '启动中', backoff: '�
 const KIND_LABELS = { static: '静态', backend: '后端', 'static+backend': '静态 + 后端', api: '仅平台接口' }
 const SOURCE_LABELS = { manifest: '来自 moe.yaml', database: '控制台设置', default: '默认' }
 
-let logTarget = null // { title, path }
+let logTarget = null // 运行日志 { title, path }，或部署日志 { title, deploy, app, offset, text, done }
+
+const DEPLOY_LABELS = { running: '部署中', success: '成功', failed: '失败' }
+const DEPLOY_SOURCES = { git: 'git', upload: '上传', pull: 'git 刷新' }
+
+function sourceText(source) {
+  if (!source) return ''
+  if (source.type === 'git') return `git ${source.branch}@${(source.commit || '').slice(0, 7)}`
+  return source.type === 'upload' ? '上传（未对应 commit）' : '手动放置'
+}
+
+function deployLine(app) {
+  if (!app.source) return ''
+  const last = app.last_deploy
+  return `<div class="muted" title="${esc(app.source.repo || '')}">代码：${esc(sourceText(app.source))}${
+    last ? ` · 上次部署 ${fmtISO(last.created_at)} <span class="${last.status === 'failed' ? 'err' : ''}">${esc(DEPLOY_LABELS[last.status] || last.status)}</span>` : ''
+  }</div>`
+}
 
 function statusBadge(app) {
   if (app.load_failed) return '<span class="badge error">加载失败</span>'
@@ -581,9 +598,12 @@ function appCard(app) {
         <div class="row" style="justify-content:flex-start">${title} ${statusBadge(app)}</div>
         <div class="muted" style="margin-top:4px">${esc(KIND_LABELS[app.kind] || '')}${(app.hosts || []).length ? ' · ' + esc(app.hosts.join(', ')) : ''}${hasBackend && app.status.pid ? ` · pid ${app.status.pid} · 重启 ${app.status.restarts} 次` : ''}</div>
         ${app.command ? `<div class="muted"><code>${esc(app.command)}</code></div>` : ''}
+        ${deployLine(app)}
         ${app.error ? `<div class="err">${esc(app.error)}</div>` : ''}
       </div>
       <div class="app-actions">
+        ${app.source?.type === 'git' ? `<button class="btn small" data-pull ${app.last_deploy?.status === 'running' ? 'disabled' : ''}>git 刷新${hasBackend ? '并重启' : ''}</button>` : ''}
+        ${app.last_deploy ? '<button class="btn small" data-deploys>部署记录</button>' : ''}
         ${hasBackend ? '<button class="btn small" data-restart>重启</button>' : ''}
         ${hasBackend ? '<button class="btn small" data-cron>定时任务</button>' : ''}
         <button class="btn small" data-log>日志</button>
@@ -600,6 +620,7 @@ function appCard(app) {
       ${app.members.map((m) => `<span class="chip">${esc(m.username)}<button title="移除成员" data-remove-member="${esc(m.user_id)}">×</button></span>`).join('') || '<span class="muted">无</span>'}
       <input data-member placeholder="用户名" style="width:120px"><button class="btn small" data-add-member>添加</button>
     </div>
+    <div class="jobs hidden" data-deploy-list></div>
     <div class="jobs hidden" data-jobs></div>
   </article>`
 }
@@ -609,6 +630,9 @@ async function loadAdminApps() {
   const active = document.activeElement
   if (active && $('#admin-app-list').contains(active) && ['INPUT', 'SELECT'].includes(active.tagName)) return
   const openJobs = [...document.querySelectorAll('[data-app] [data-jobs]:not(.hidden)')].map(
+    (el) => el.closest('[data-app]').dataset.app
+  )
+  const openDeploys = [...document.querySelectorAll('[data-app] [data-deploy-list]:not(.hidden)')].map(
     (el) => el.closest('[data-app]').dataset.app
   )
   const { apps } = await api('GET', '/api/v1/admin/apps')
@@ -631,6 +655,16 @@ async function loadAdminApps() {
         await loadAdminApps()
       })
     if (q('[data-cron]')) bindAction(q('[data-cron]'), () => toggleJobs(app.id, card))
+    if (q('[data-pull]'))
+      bindAction(q('[data-pull]'), async () => {
+        if (confirm(`从 git 更新 ${app.id}？`)) await startPull(app.id, false)
+      })
+    if (q('[data-deploys]'))
+      bindAction(q('[data-deploys]'), async () => {
+        const box = q('[data-deploy-list]')
+        if (!box.classList.contains('hidden')) return box.classList.add('hidden')
+        await showDeploys(app.id, card)
+      })
     q('[data-log]').onclick = () => openLog(`${app.id} 日志`, `${base}/logs?n=500`)
     q('[data-access]').onchange = async (e) => {
       try {
@@ -662,7 +696,32 @@ async function loadAdminApps() {
       })
     )
     if (openJobs.includes(app.id)) await showJobs(app.id, card)
+    if (openDeploys.includes(app.id)) await showDeploys(app.id, card)
   }
+}
+
+async function showDeploys(appId, card) {
+  const box = card.querySelector('[data-deploy-list]')
+  const { deploys } = await api('GET', `/api/v1/admin/apps/${encodeURIComponent(appId)}/deploys`)
+  box.classList.remove('hidden')
+  box.innerHTML = deploys
+    .map(
+      (d) =>
+        `<div class="job"><div><strong>#${esc(d.id)}</strong><div class="muted">${fmtISO(d.created_at)}</div></div><div>${esc(DEPLOY_SOURCES[d.source] || d.source)}${d.commit ? ` <code>${esc(d.commit.slice(0, 7))}</code>` : ''}</div><div class="${d.status === 'failed' ? 'err' : 'muted'}">${esc(DEPLOY_LABELS[d.status] || d.status)}${d.error ? ' · ' + esc(d.error) : ''}</div><div class="endpoint-actions"><button class="btn small" data-deploy-log="${esc(d.id)}">日志</button></div></div>`
+    )
+    .join('')
+  box.querySelectorAll('[data-deploy-log]').forEach((b) => (b.onclick = () => openDeployLog(appId, Number(b.dataset.deployLog))))
+}
+
+async function startPull(appId, force) {
+  const { deploy_id } = await api('POST', `/api/v1/admin/apps/${encodeURIComponent(appId)}/deploy`, { source: 'pull', force })
+  openDeployLog(appId, deploy_id)
+  await loadAdminApps()
+}
+
+function openDeployLog(appId, deployId) {
+  logTarget = { title: `${appId} 部署 #${deployId}`, app: appId, deploy: deployId, offset: 0, text: '', done: false }
+  showLogDialog()
 }
 
 async function toggleJobs(appId, card) {
@@ -761,28 +820,65 @@ bindAction($('#detect-apps'), async () => {
 })
 
 async function loadLog() {
-  if (!logTarget) return
+  const target = logTarget
+  if (!target || target.loading) return
   const pre = $('#log-output')
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8
+  target.loading = true
   try {
-    const { lines } = await api('GET', logTarget.path)
-    const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8
-    pre.textContent = lines.join('\n') || '（暂无日志）'
-    if (atBottom) pre.scrollTop = pre.scrollHeight
+    if (target.deploy) await loadDeployLog(target)
+    else {
+      const { lines } = await api('GET', target.path)
+      if (logTarget === target) pre.textContent = lines.join('\n') || '（暂无日志）'
+    }
+    if (atBottom && logTarget === target) pre.scrollTop = pre.scrollHeight
   } catch (err) {
-    pre.textContent = err.message
+    // 部署日志出错时保留已经读到的内容，下次再试。
+    if (target.deploy) toast(err.message)
+    else pre.textContent = err.message
+  } finally {
+    target.loading = false
   }
+}
+
+async function loadDeployLog(target) {
+  let result
+  do {
+    result = await api('GET', `/api/v1/admin/deploys/${target.deploy}?offset=${target.offset}`)
+    target.offset = result.offset
+    target.text += result.log
+  } while (result.log && logTarget === target)
+  if (logTarget !== target) return
+  const { status, error } = result.deploy
+  $('#log-title').textContent = `${target.title} · ${DEPLOY_LABELS[status] || status}`
+  $('#log-output').textContent = target.text || '（暂无日志）'
+  if (status === 'running') return
+  target.done = true
+  // 服务器检出里有本地改动、或不能快进时，可以丢弃后重试。
+  $('#log-force').classList.toggle('hidden', !(status === 'failed' && error?.includes('use force')))
+  loadAdminApps().catch(() => {})
+}
+
+function showLogDialog() {
+  $('#log-title').textContent = logTarget.title
+  $('#log-output').textContent = '读取中…'
+  $('#log-force').classList.add('hidden')
+  $('#log-follow-label').classList.toggle('hidden', Boolean(logTarget.deploy))
+  if (!$('#log-dialog').open) $('#log-dialog').showModal()
+  loadLog().then(() => ($('#log-output').scrollTop = $('#log-output').scrollHeight))
 }
 
 function openLog(title, path) {
   logTarget = { title, path }
-  $('#log-title').textContent = title
-  $('#log-output').textContent = '读取中…'
-  $('#log-dialog').showModal()
-  loadLog().then(() => ($('#log-output').scrollTop = $('#log-output').scrollHeight))
+  showLogDialog()
 }
 
 $('#log-close').onclick = () => $('#log-dialog').close()
 $('#log-dialog').addEventListener('close', () => (logTarget = null))
+bindAction($('#log-force'), async () => {
+  const appId = logTarget?.app
+  if (appId && confirm(`丢弃服务器上 ${appId} 代码里的改动和本地提交，再从 git 更新？丢弃后无法找回。`)) await startPull(appId, true)
+})
 
 // ---- 页面切换 ----
 
@@ -846,6 +942,7 @@ window.addEventListener('hashchange', syncPageFromHash)
     }
   }, 5000)
   setInterval(() => {
-    if (logTarget && $('#log-follow').checked) loadLog()
+    // 部署日志一直跟到结束；运行日志看“自动刷新”。
+    if (logTarget && (logTarget.deploy ? !logTarget.done : $('#log-follow').checked)) loadLog()
   }, 2000)
 })()

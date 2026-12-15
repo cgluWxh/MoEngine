@@ -402,6 +402,8 @@
 
       #log-output {
         width: min(860px, 86vw);
+        max-width: 100%;
+        box-sizing: border-box;
         height: min(520px, 60vh);
         overflow: auto;
         white-space: pre-wrap;
@@ -546,7 +548,7 @@
         <div class="row">
           <div>
             <h2 style="margin-bottom: 4px">应用管理</h2>
-            <div class="muted">apps/&lt;id&gt;/current 下的应用；部署后点击检测载入变化。</div>
+            <div class="muted">apps/&lt;id&gt;/current 下的应用；用 moe 部署或 git 刷新后自动生效，手动改过文件才需要点检测。</div>
           </div>
           <button class="btn primary" id="detect-apps">检测 App 变化</button>
         </div>
@@ -606,10 +608,10 @@
     <dialog id="log-dialog">
       <div class="row" style="margin-bottom: 12px">
         <h3 id="log-title" style="margin: 0">日志</h3>
-        <label class="muted"><input type="checkbox" id="log-follow" checked style="width: auto" /> 自动刷新</label>
+        <label class="muted" id="log-follow-label"><input type="checkbox" id="log-follow" checked style="width: auto" /> 自动刷新</label>
       </div>
       <pre id="log-output"></pre>
-      <div class="actions"><button class="btn" id="log-close">关闭</button></div>
+      <div class="actions"><button class="btn hidden" id="log-force">丢弃改动并重试</button><button class="btn" id="log-close">关闭</button></div>
     </dialog>
     <div id="toast"></div>
     <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
