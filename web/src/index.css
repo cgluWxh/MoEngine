@@ -22,6 +22,23 @@
   --log-bg: #291f23;
   --log-ink: #f9e9ee;
   --shadow-rgb: 139 72 101;
+  /* 日志里的 16 色（深色底上看得清，色调偏粉） */
+  --ansi-0: #5c4a52;
+  --ansi-1: #f08ba0;
+  --ansi-2: #8fd3a8;
+  --ansi-3: #ecc682;
+  --ansi-4: #8fb4ee;
+  --ansi-5: #d9a0e0;
+  --ansi-6: #7fd0d4;
+  --ansi-7: #e3d3d9;
+  --ansi-8: #8d7981;
+  --ansi-9: #ff9fb2;
+  --ansi-10: #a8e6bf;
+  --ansi-11: #f7dc9c;
+  --ansi-12: #aecbf8;
+  --ansi-13: #ecbcf0;
+  --ansi-14: #9fe3e6;
+  --ansi-15: #fff4f7;
 }
 
 @theme inline {

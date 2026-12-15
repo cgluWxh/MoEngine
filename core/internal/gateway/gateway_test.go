@@ -444,10 +444,7 @@ func TestLoginPage(t *testing.T) {
 		t.Errorf("console without login: %d", r.status)
 	}
 	alice := e.login("alice", "password-alice")
-	// 旧控制台在 /console/legacy/；新控制台是构建产物（没构建时是 503 提示页，构建后是 index.html）。
-	if r := e.do(req{host: "app.test.local", path: "/console/legacy/", header: cookie(alice)}); r.status != 200 || !strings.Contains(r.body, "MoEngine") {
-		t.Errorf("legacy console: %d", r.status)
-	}
+	// 控制台是构建产物（没构建时是 503 提示页，构建后是 index.html）。
 	if r := e.do(req{host: "app.test.local", path: "/console/apps/notekit", header: cookie(alice)}); r.status != 200 && r.status != 503 {
 		t.Errorf("console route: %d", r.status)
 	}
@@ -456,13 +453,13 @@ func TestLoginPage(t *testing.T) {
 	}
 	bob := e.login("bob", "password-bob")
 	// 应用列表对普通用户开放（只列自己的，这里一个也没有）；账号管理仍然只给管理员。
-	if r := e.do(req{host: "app.test.local", path: "/api/v1/admin/apps", header: cookie(bob)}); r.status != 200 || r.body != "{\"apps\":[]}\n" {
+	if r := e.do(req{host: "app.test.local", path: "/api/v1/apps", header: cookie(bob)}); r.status != 200 || r.body != "{\"apps\":[]}\n" {
 		t.Errorf("non-admin app list: %d %q", r.status, r.body)
 	}
 	if r := e.do(req{host: "app.test.local", path: "/api/v1/admin/users", header: cookie(bob)}); r.status != 403 {
 		t.Errorf("non-admin admin api: %d", r.status)
 	}
-	if r := e.do(req{host: "app.test.local", path: "/api/v1/admin/apps", header: cookie(alice)}); r.status != 200 || !strings.Contains(r.body, `"access_source":"default"`) {
+	if r := e.do(req{host: "app.test.local", path: "/api/v1/apps", header: cookie(alice)}); r.status != 200 || !strings.Contains(r.body, `"access_source":"default"`) {
 		t.Errorf("admin api: %d %s", r.status, r.body)
 	}
 	// 退出后会话失效。

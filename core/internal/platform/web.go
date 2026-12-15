@@ -38,7 +38,7 @@ func (h *webHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		name = "index.html"
 		if data, err = fs.ReadFile(h.dist, name); err != nil {
-			http.Error(w, "控制台前端还没有构建：在仓库根目录运行 ./build.sh（或 cd web && yarn build）后重新编译 moe-core。旧控制台：/console/legacy/", http.StatusServiceUnavailable)
+			http.Error(w, "控制台前端还没有构建：在仓库根目录运行 ./build.sh（或 cd web && yarn build）后重新编译 moe-core。", http.StatusServiceUnavailable)
 			return
 		}
 	}

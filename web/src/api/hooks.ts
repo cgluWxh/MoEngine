@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '@/ui/toast'
 import { api, ApiError } from './client'
-import type { AppInfo, CronJob, Deploy, NotificationItem, User } from './types'
+import type { AdminUser, AppInfo, AuthToken, CronJob, Deploy, DeliverySettings, Endpoint, InboundRoute, NotificationItem, NotifyConfig, User } from './types'
 
 const APPS = '/api/v1/apps'
 const appPath = (id: string, suffix = '') => `${APPS}/${encodeURIComponent(id)}${suffix}`
@@ -162,3 +162,65 @@ export function useAppTask(id: string) {
   }
   return { busy, run }
 }
+
+// ---- 设置 ----
+
+const NOTIFY = '/api/v1/notifications'
+
+export const useNotifyConfig = () =>
+  useQuery({ queryKey: ['notify-config'], queryFn: () => api<NotifyConfig>('GET', `${NOTIFY}/config`), staleTime: 5 * 60_000 })
+
+export const useEndpoints = () =>
+  useQuery({ queryKey: ['endpoints'], queryFn: async () => (await api<{ endpoints: Endpoint[] }>('GET', `${NOTIFY}/endpoints`)).endpoints })
+
+export const useDeliverySettings = () =>
+  useQuery({ queryKey: ['delivery'], queryFn: () => api<DeliverySettings>('GET', `${NOTIFY}/delivery-settings`) })
+
+export const useRoutes = (endpointId: string | null) =>
+  useQuery({
+    queryKey: ['routes', endpointId],
+    queryFn: async () => (await api<{ routes: InboundRoute[] }>('GET', `${NOTIFY}/endpoints/${encodeURIComponent(endpointId!)}/routes`)).routes,
+    enabled: endpointId !== null,
+  })
+
+export const useQuickEndpoint = () =>
+  useQuery({ queryKey: ['quick'], queryFn: async () => (await api<{ endpoint: { path: string } }>('GET', `${NOTIFY}/quick-endpoint`)).endpoint })
+
+export const useTokens = () =>
+  useQuery({ queryKey: ['tokens'], queryFn: async () => (await api<{ tokens: AuthToken[] }>('GET', '/api/v1/me/tokens')).tokens })
+
+/** 渠道变了：渠道列表和通知分配都要刷新。 */
+export const useRefreshChannels = () => {
+  const client = useQueryClient()
+  return () => Promise.all([client.invalidateQueries({ queryKey: ['endpoints'] }), client.invalidateQueries({ queryKey: ['delivery'] })])
+}
+
+export const notifyApi = {
+  patchEndpoint: (id: string, body: { enabled?: boolean; keep_alive?: boolean }) => api('PATCH', `${NOTIFY}/endpoints/${encodeURIComponent(id)}`, body),
+  removeEndpoint: (id: string) => api('DELETE', `${NOTIFY}/endpoints/${encodeURIComponent(id)}`),
+  addEndpoint: (channel: string, device_name: string, endpoint: unknown) => api('POST', `${NOTIFY}/endpoints`, { channel, device_name, endpoint }),
+  addRoute: (endpointId: string, body: unknown) => api('POST', `${NOTIFY}/endpoints/${encodeURIComponent(endpointId)}/routes`, body),
+  removeRoute: (id: string) => api('DELETE', `${NOTIFY}/routes/${encodeURIComponent(id)}`),
+  setDelivery: (app_id: string, endpoints: Record<string, boolean>) => api('PUT', `${NOTIFY}/delivery-settings`, { app_id, endpoints }),
+  removeDelivery: (app_id: string) => api('DELETE', `${NOTIFY}/delivery-settings`, { app_id }),
+  rotateQuick: () => api<{ endpoint: { path: string } }>('POST', `${NOTIFY}/quick-endpoint`),
+  setTimezone: (timezone: string) => api('PUT', '/api/v1/me/timezone', { timezone }),
+  revokeToken: (id: string) => api('DELETE', `/api/v1/me/tokens/${encodeURIComponent(id)}`),
+  ilinkQr: () => api<{ qrcode: string; qrcode_img_content?: string }>('GET', `${NOTIFY}/ilink/qr`),
+  ilinkStatus: (qrcode: string) =>
+    api<{ status: string; bot_token?: string; ilink_bot_id?: string; ilink_user_id?: string; base_url?: string }>('GET', `${NOTIFY}/ilink/qr/${encodeURIComponent(qrcode)}/status`),
+  ilinkBind: (body: unknown) => api('POST', `${NOTIFY}/ilink/bind`, body),
+  telegramBind: (bot_token: string, device_name: string) => api<{ username: string; code: string }>('POST', `${NOTIFY}/telegram/bind`, { bot_token, device_name }),
+}
+
+// ---- 管理 ----
+
+export const useAdminUsers = () =>
+  useQuery({ queryKey: ['admin-users'], queryFn: async () => (await api<{ users: AdminUser[] }>('GET', '/api/v1/admin/users')).users })
+
+export const useNotifyService = (lines: number, follow = false) =>
+  useQuery({
+    queryKey: ['admin-notify', lines],
+    queryFn: () => api<{ enabled: boolean; polling?: boolean; lines?: string[] }>('GET', `/api/v1/admin/notify?n=${lines}`),
+    refetchInterval: follow ? 2000 : false,
+  })

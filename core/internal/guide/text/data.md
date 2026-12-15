@@ -55,6 +55,49 @@ img.src = moe.files.url(f.id)
 - 缓存和能重新生成的临时文件不要放进 `DATA_DIR`，它整个被备份。放应用目录里的 `cache/` 之类（部署换目录时会丢，没关系）。
 - 应用目录是只读的代码，部署会整个换掉；往那里写的东西会丢。
 
+## 查看和修改线上数据（调试用）
+
+应用的 owner 和管理员能用命令行直接看、改线上的数据。**要改之前先让用户同意**；能在本地复现的问题，先把线上数据拉到本地再试（见下）。
+
+KV 和 Files（平台管的）：
+
+```bash
+moe kv ls [--prefix P] [--values]                 # 默认看 app 作用域
+moe kv get config/theme
+moe kv set config/theme '{"dark":true}'           # 值必须是 JSON；写 - 从标准输入读
+moe kv rm config/theme
+moe kv ls --user alice --values                   # 加 --user 看某个用户的 user 作用域（用户名或 ID）
+moe files ls [--user alice]
+moe files get <id> [-o 文件]                      # 默认存成原文件名，已存在就报错
+moe files put ./a.png [--user alice] [--name N]
+moe files rm <id>
+```
+
+`user` 作用域的数据本来只有本人能读，这里 owner 和管理员不受这个限制，所以只在调试需要时看，不要把别人的数据贴到别处。
+
+`DATA_DIR`（应用自己管的）：
+
+```bash
+moe data ls                                       # 列出文件，标出 SQLite 数据库
+moe data pull app.sqlite                          # 下载一份快照到 .moe/dev/apps/<名字>/，之后 moe dev 就用线上的数据
+moe sql "SELECT id, body FROM notes LIMIT 20"     # 只读；只有一个数据库时自动选它，多个用 --db
+moe sql --write "UPDATE notes SET body = 'x' WHERE id = 3"
+```
+
+- **应用正开着数据库也没关系。** `moe sql` 和 `moe data pull` 依赖 SQLite 的 WAL（应用要按本指南的写法开 WAL 和 busy timeout）：读不会挡住应用；快照是一致的，应用正在写也不会拷出半截。
+- `moe sql` 默认只读，会改数据的语句要加 `--write`；一次只能一条语句；`ATTACH`、`DETACH`、`VACUUM` 不允许。写入会被记进平台日志。结果最多 1000 行（`--limit` 最多 10000），`--json` 输出原始 JSON。
+- 写入和应用自己的缓存、迁移版本号可能不一致：改完让应用重启或确认它不依赖被改的数据。表结构变更不要用 `moe sql` 做，写进应用的迁移。
+- `moe data pull` 只能下载 `DATA_DIR` 里的普通文件，符号链接和 `..` 都会被拒绝。
+
+**调用应用自己的接口：** 有些数据只有应用自己知道怎么读（不是 SQLite，或要经过它的逻辑）。可以让应用提供一个只给 owner 的调试接口（检查 `X-Moe-Role` 是 `owner`），用 `moe curl` 调用：
+
+```bash
+moe curl /api/admin/stats
+moe curl -X POST -d '{"id": 3}' -H 'X-Debug: 1' -i /api/admin/rebuild
+```
+
+`moe curl` 先向平台要一个只活几分钟的 token，再以你自己的身份请求应用的域名（应用看到的是一个普通的 owner 请求）。路径要以 `/` 开头；不跟随跳转。
+
 ## 备份和删除
 
 整个 `data/` 目录（`DATA_DIR`、KV 和文件、通知的数据库等）是备份的对象，由管理员负责。`moe delete <应用>` 会删除这个应用的代码、`DATA_DIR`、KV、文件、日志和各种记录，**找不回**，先让用户确认。

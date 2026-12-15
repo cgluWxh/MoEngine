@@ -123,7 +123,7 @@ func TestInternalAPI(t *testing.T) {
 
 	// 控制台 API：列出任务、手动运行、暂停。
 	alice := cookie(e.login("alice", "password-alice"))
-	r = e.do(req{host: "app.test.local", path: "/api/v1/admin/apps/worker/cron", header: alice})
+	r = e.do(req{host: "app.test.local", path: "/api/v1/apps/worker/cron", header: alice})
 	var list struct {
 		Jobs []struct {
 			ID     int64
@@ -136,7 +136,7 @@ func TestInternalAPI(t *testing.T) {
 		t.Fatalf("admin cron list (one-off should be gone): %s", r.body)
 	}
 	alice["Origin"] = platformOrigin
-	path := "/api/v1/admin/apps/worker/cron/" + itoa(list.Jobs[0].ID)
+	path := "/api/v1/apps/worker/cron/" + itoa(list.Jobs[0].ID)
 	if r := e.do(req{method: "POST", host: "app.test.local", path: path + "/run", header: alice}); !strings.Contains(r.body, `"ok":true`) {
 		t.Errorf("run now: %s", r.body)
 	}
@@ -174,7 +174,7 @@ func TestInternalAPI(t *testing.T) {
 	// moe.yaml 去掉 cron 后，manifest 任务被删除；运行时任务不受影响。
 	os.WriteFile(filepath.Join(e.appsDir, "worker", apps.CurrentDir, "moe.yaml"), []byte("name: worker\naccess: public\nrun: exec python3 worker.py\n"), 0o644)
 	e.manager.Reload(t.Context())
-	r = e.do(req{host: "app.test.local", path: "/api/v1/admin/apps/worker/cron", header: alice})
+	r = e.do(req{host: "app.test.local", path: "/api/v1/apps/worker/cron", header: alice})
 	if strings.Contains(r.body, "nightly") {
 		t.Errorf("manifest job survived removal from moe.yaml: %s", r.body)
 	}

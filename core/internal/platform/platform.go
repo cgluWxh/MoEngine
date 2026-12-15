@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -35,9 +34,6 @@ import (
 //go:embed templates/*.html
 var templateFiles embed.FS
 
-//go:embed console
-var consoleFiles embed.FS
-
 // pwa 是 /console/ 下的 service worker、manifest 和图标。路径不能变：已有的 WebPush 订阅绑在 /console/sw.js 上。
 //
 //go:embed pwa
@@ -59,6 +55,8 @@ type Options struct {
 	DeleteApp func(ctx context.Context, id string) error
 	// DB 提供 moe env 的存储；为 nil 时不提供环境变量接口。
 	DB *store.Store
+	// Moe 提供 moe kv / moe files（/api/v1/apps/<id>/moe/...）；为 nil 时不提供。
+	Moe MoeAPI
 }
 
 type Handler struct {
@@ -84,13 +82,8 @@ func New(opts Options) *Handler {
 	m.HandleFunc("OPTIONS /api/v1/auth/", h.preflight)
 	m.HandleFunc("GET /api/v1/auth/me", h.authMe)
 
-	// 新控制台（React，yarn build 的产物）在 /console/；旧控制台在新控制台补全功能前临时放在 /console/legacy/。
-	legacy, _ := fs.Sub(consoleFiles, "console")
+	// 控制台（React，yarn build 的产物）在 /console/。
 	m.HandleFunc("GET /console", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/console/", http.StatusFound) })
-	m.HandleFunc("GET /console/legacy", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/console/legacy/", http.StatusFound)
-	})
-	m.Handle("GET /console/legacy/", h.requirePage(http.StripPrefix("/console/legacy/", http.FileServerFS(legacy))))
 	m.Handle("GET /console/", h.requirePage(newWebHandler()))
 	m.HandleFunc("GET /console/sw.js", servePWA("sw.js", "text/javascript; charset=utf-8"))
 	m.HandleFunc("GET /console/manifest.webmanifest", servePWA("manifest.webmanifest", "application/manifest+json"))
@@ -113,8 +106,9 @@ func New(opts Options) *Handler {
 	m.HandleFunc("GET /api/v1/me/tokens", h.user(h.tokens))
 	m.HandleFunc("DELETE /api/v1/me/tokens/{id}", h.user(h.revokeToken))
 
-	// 应用接口：/api/v1/apps/...（新）。旧路径 /api/v1/admin/apps/... 在旧控制台删除前继续可用。
-	for _, base := range []string{"/api/v1/apps", "/api/v1/admin/apps"} {
+	// 应用接口：/api/v1/apps/...
+	{
+		const base = "/api/v1/apps"
 		m.HandleFunc("GET "+base, h.cliUser(h.listApps))
 		m.HandleFunc("GET "+base+"/{id}", h.appOwner(h.appDetail))
 		m.HandleFunc("POST "+base+"/{id}/restart", h.appOwner(h.restartApp))
@@ -136,6 +130,13 @@ func New(opts Options) *Handler {
 		m.HandleFunc("DELETE "+base+"/{id}/members/{user}", h.appOwner(h.removeMember))
 		m.HandleFunc("DELETE "+base+"/{id}", h.appOwner(h.deleteApp))
 		m.HandleFunc("PUT "+base+"/{id}/owner", h.appAdmin(h.setOwner))
+		m.HandleFunc("POST "+base+"/{id}/token", h.appOwner(h.appToken))
+		m.HandleFunc("GET "+base+"/{id}/data", h.appOwner(h.dataList))
+		m.HandleFunc("GET "+base+"/{id}/data/file", h.appOwner(h.dataDownload))
+		m.HandleFunc("POST "+base+"/{id}/data/sql", h.appOwner(h.dataSQL))
+		if opts.Moe != nil {
+			m.HandleFunc(base+"/{id}/moe/{rest...}", h.appOwner(h.moeProxy))
+		}
 		if opts.DB != nil {
 			m.HandleFunc("GET "+base+"/{id}/env", h.appOwner(h.envList))
 			m.HandleFunc("PUT "+base+"/{id}/env/{name}", h.appOwner(h.envSet))
@@ -148,12 +149,9 @@ func New(opts Options) *Handler {
 		}
 	}
 	m.HandleFunc("POST /api/v1/admin/reload-apps", h.appAdmin(h.reloadApps))
-	m.HandleFunc("POST /api/v1/admin/apps/reload", h.appAdmin(h.reloadApps))
 	if opts.Deploys != nil {
-		for _, base := range []string{"/api/v1", "/api/v1/admin"} {
-			m.HandleFunc("GET "+base+"/deploys/{deploy}", h.cliUser(h.deployStatus))
-			m.HandleFunc("GET "+base+"/git-key", h.cliUser(h.gitKey))
-		}
+		m.HandleFunc("GET /api/v1/deploys/{deploy}", h.cliUser(h.deployStatus))
+		m.HandleFunc("GET /api/v1/git-key", h.cliUser(h.gitKey))
 	}
 	m.HandleFunc("GET /api/v1/admin/notify", h.admin(h.notifyStatus))
 	m.HandleFunc("GET /api/v1/admin/users", h.admin(h.listUsers))

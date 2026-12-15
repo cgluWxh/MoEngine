@@ -1,20 +1,49 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
+import { parseAnsiLines, type AnsiSpan } from '@/api/ansi'
 import { cn } from '@/ui/cn'
 
 /** 运行日志的一行：时间 来源 内容。 */
 const lineRe = /^(\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})\.\d+\S*) (out|err|moe) (.*)$/s
 
-const sourceTone: Record<string, string> = { out: 'text-log-ink', err: 'text-[#f3a3b4]', moe: 'text-[#e995af]' }
+const sourceTone: Record<string, string> = { out: 'text-log-ink', err: 'font-bold text-[#ff7d97]', moe: 'text-[#e995af]' }
 
-function Line({ text }: { text: string }) {
-  const m = lineRe.exec(text)
-  if (!m) return <div>{text}</div>
+function Spans({ spans }: { spans: AnsiSpan[] }) {
   return (
-    <div className="flex gap-2">
-      <span className="shrink-0 text-white/35 select-none">{m[2]}</span>
-      <span className={cn('shrink-0 w-7 select-none', sourceTone[m[3]])}>{m[3]}</span>
-      <span className={cn('min-w-0', m[3] === 'err' && 'text-[#f3a3b4]')}>{m[4]}</span>
+    <>
+      {spans.map((span, i) => {
+        const { fg, bg, bold, dim, italic, underline } = span.style
+        const plain = !fg && !bg && !bold && !dim && !italic && !underline
+        if (plain) return span.text
+        return (
+          <span
+            key={i}
+            style={{ color: fg, backgroundColor: bg }}
+            className={cn(bold && 'font-bold', dim && 'opacity-60', italic && 'italic', underline && 'underline')}
+          >
+            {span.text}
+          </span>
+        )
+      })}
+    </>
+  )
+}
+
+interface Row {
+  time?: string
+  source?: string
+  spans: AnsiSpan[]
+}
+
+function Line({ row }: { row: Row }) {
+  if (!row.source) return <div><Spans spans={row.spans} /></div>
+  return (
+    <div className={cn('flex gap-2 border-l-2 pl-1.5', row.source === 'err' ? 'border-[#ff6b88] bg-[#ff6b88]/15' : 'border-transparent')}>
+      <span className="shrink-0 text-white/35 select-none">{row.time}</span>
+      <span className={cn('shrink-0 w-7 select-none', sourceTone[row.source])}>{row.source}</span>
+      <span className={cn('min-w-0', row.source === 'err' && 'text-[#ffb8c6]')}>
+        <Spans spans={row.spans} />
+      </span>
     </div>
   )
 }
@@ -33,7 +62,14 @@ export function LogView({ lines, text, wrap = true, empty = '（暂无日志）'
     if (el && stuck) el.scrollTop = el.scrollHeight
   }, [size, stuck])
 
-  const rows = lines ?? (text ? text.replace(/\n$/, '').split('\n') : [])
+  const raw = lines ?? (text ? text.replace(/\n$/, '').split('\n') : [])
+  // 先拆出运行日志每行的“时间 来源”前缀，再把内容按 ANSI 转义码解析成带颜色的片段（颜色跨行延续）。
+  const rows = useMemo<Row[]>(() => {
+    const matches = raw.map((line) => lineRe.exec(line))
+    const parsed = parseAnsiLines(raw.map((line, i) => (matches[i] ? matches[i]![4] : line)))
+    return parsed.map((spans, i) => ({ time: matches[i]?.[2], source: matches[i]?.[3], spans }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines, text])
   return (
     <div className={cn('relative', className)}>
       <div
@@ -44,7 +80,7 @@ export function LogView({ lines, text, wrap = true, empty = '（暂无日志）'
         }}
         className={cn('log-scroll h-full overflow-auto rounded-2xl bg-log-bg p-3.5 font-mono text-xs leading-[1.6] text-log-ink', wrap ? 'break-words whitespace-pre-wrap' : 'whitespace-pre')}
       >
-        {rows.length === 0 ? <span className="text-white/40">{empty}</span> : rows.map((row, i) => <Line key={i} text={row} />)}
+        {rows.length === 0 ? <span className="text-white/40">{empty}</span> : rows.map((row, i) => <Line key={i} row={row} />)}
       </div>
       {!stuck && (
         <button

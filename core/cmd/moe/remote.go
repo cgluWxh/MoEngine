@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -38,11 +39,26 @@ func runRemote(command string, args []string) error {
 		noOpen      = flags.Bool("no-browser", false, "do not open a browser")
 		confirmName = flags.String("confirm", "", "app name, to confirm moe delete without a prompt")
 		none        = flags.Bool("none", false, "moe owner: make it a platform app without an owner")
+		scope       = flags.String("scope", "", "moe kv / files: app or user (default: app, or user with --user)")
+		userFlag    = flags.String("user", "", "moe kv / files: whose user-scope data (name or ID)")
+		prefix      = flags.String("prefix", "", "moe kv ls: only keys with this prefix")
+		values      = flags.Bool("values", false, "moe kv ls: show the values")
+		outFlag     = flags.String("o", "", "moe files get / data pull: output file (- = stdout)")
+		nameFlag    = flags.String("name", "", "moe files put: file name (default: the file's name)")
+		dbFlag      = flags.String("db", "", "moe sql: database path in DATA_DIR (default: the only one)")
+		write       = flags.Bool("write", false, "moe sql: allow statements that change data")
+		limit       = flags.Int("limit", 0, "moe sql: most rows to return (default 1000)")
+		jsonOut     = flags.Bool("json", false, "moe sql: print the raw JSON result")
+		method      = flags.String("X", "", "moe curl: HTTP method")
+		bodyFlag    = flags.String("d", "", "moe curl: request body (@file reads a file, - reads stdin)")
+		include     = flags.Bool("i", false, "moe curl: print the status line and headers")
+		headers     list
 		add         list
 		remove      list
 	)
 	flags.Var(&add, "add", "add a member (repeatable)")
 	flags.Var(&remove, "remove", "remove a member (repeatable)")
+	flags.Var(&headers, "H", "moe curl: request header 'Name: value' (repeatable)")
 	rest, err := parse(flags, args)
 	if err != nil {
 		return err
@@ -208,6 +224,16 @@ func runRemote(command string, args []string) error {
 		return client.SetOwner(ctx, name, username)
 	case "env":
 		return runEnv(ctx, client, rest, app)
+	case "kv", "files", "data", "sql", "curl":
+		name, err := app(false)
+		if err != nil {
+			return err
+		}
+		return runData(ctx, client, command, rest, name, dataFlags{
+			scope: cli.DataScope{Scope: *scope, User: *userFlag}, prefix: *prefix, values: *values, out: *outFlag, fileName: *nameFlag,
+			db: *dbFlag, write: *write, limit: *limit, json: *jsonOut, force: *force, method: *method, body: *bodyFlag,
+			include: *include, headers: headers, dir: *dir,
+		})
 	case "git":
 		if len(rest) != 1 || rest[0] != "key" {
 			return errors.New("usage: moe git key")
@@ -281,4 +307,133 @@ func readSecret() (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(string(data), "\r\n"), nil
+}
+
+type dataFlags struct {
+	scope                      cli.DataScope
+	prefix, out, fileName      string
+	db, method, body, dir      string
+	values, write, json, force bool
+	include                    bool
+	limit                      int
+	headers                    []string
+}
+
+// runData 处理看和改线上数据的命令：kv、files、data、sql、curl。
+func runData(ctx context.Context, client *cli.Client, command string, rest []string, app string, f dataFlags) error {
+	need := func(n int, usage string) error {
+		if len(rest) != n {
+			return errors.New("usage: " + usage)
+		}
+		return nil
+	}
+	sub := ""
+	if command == "kv" || command == "files" || command == "data" {
+		if len(rest) == 0 {
+			return fmt.Errorf("usage: moe %s <ls|...>; see moe help", command)
+		}
+		sub, rest = rest[0], rest[1:]
+	}
+	switch command + " " + sub {
+	case "kv ls":
+		if err := need(0, "moe kv ls [--scope app|user] [--user U] [--prefix P] [--values]"); err != nil {
+			return err
+		}
+		return client.KVList(ctx, app, f.scope, f.prefix, f.values)
+	case "kv get":
+		if err := need(1, "moe kv get <key> [--scope app|user] [--user U]"); err != nil {
+			return err
+		}
+		return client.KVGet(ctx, app, f.scope, rest[0])
+	case "kv set":
+		if err := need(2, "moe kv set <key> <json> [--scope app|user] [--user U]   (json - reads stdin)"); err != nil {
+			return err
+		}
+		value := rest[1]
+		if value == "-" {
+			data, err := io.ReadAll(io.LimitReader(os.Stdin, 2<<20))
+			if err != nil {
+				return err
+			}
+			value = string(data)
+		}
+		return client.KVSet(ctx, app, f.scope, rest[0], value)
+	case "kv rm":
+		if err := need(1, "moe kv rm <key> [--scope app|user] [--user U]"); err != nil {
+			return err
+		}
+		return client.KVDelete(ctx, app, f.scope, rest[0])
+	case "files ls":
+		if err := need(0, "moe files ls [--scope app|user] [--user U]"); err != nil {
+			return err
+		}
+		return client.FilesList(ctx, app, f.scope)
+	case "files get":
+		if err := need(1, "moe files get <id> [-o file]"); err != nil {
+			return err
+		}
+		return client.FilesGet(ctx, app, rest[0], f.out)
+	case "files put":
+		if err := need(1, "moe files put <file> [--scope app|user] [--user U] [--name N]"); err != nil {
+			return err
+		}
+		return client.FilesPut(ctx, app, f.scope, rest[0], f.fileName)
+	case "files rm":
+		if err := need(1, "moe files rm <id>"); err != nil {
+			return err
+		}
+		return client.FilesDelete(ctx, app, rest[0])
+	case "data ls":
+		if err := need(0, "moe data ls"); err != nil {
+			return err
+		}
+		return client.DataList(ctx, app)
+	case "data pull":
+		if err := need(1, "moe data pull <path in DATA_DIR> [-o file] [--force]"); err != nil {
+			return err
+		}
+		out := f.out
+		if out == "" {
+			// 默认放进本地 moe dev 的数据目录，之后 moe dev 就能用线上的数据复现问题。
+			project, err := projectDir(f.dir)
+			if err != nil {
+				return fmt.Errorf("%w; pass -o <file>", err)
+			}
+			out = filepath.Join(project, ".moe", "dev", "apps", app, filepath.FromSlash(rest[0]))
+		}
+		return client.DataPull(ctx, app, rest[0], out, f.force)
+	case "sql ":
+		query := strings.Join(rest, " ")
+		if len(rest) == 0 {
+			if info, err := os.Stdin.Stat(); err != nil || info.Mode()&os.ModeCharDevice != 0 {
+				return errors.New("usage: moe sql [--db path] [--write] [--limit N] [--json] \"<SQL>\"   (or pipe the SQL in)")
+			}
+			data, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+			if err != nil {
+				return err
+			}
+			query = string(data)
+		}
+		return client.SQL(ctx, app, f.db, query, f.write, f.limit, f.json)
+	case "curl ":
+		if err := need(1, "moe curl [-X METHOD] [-d body] [-H 'Name: value'] [-i] <path>"); err != nil {
+			return err
+		}
+		opts := cli.CurlOptions{Method: f.method, Path: rest[0], Headers: f.headers, Include: f.include}
+		switch {
+		case f.body == "-":
+			opts.Body = os.Stdin
+		case strings.HasPrefix(f.body, "@"):
+			file, err := os.Open(f.body[1:])
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			opts.Body = file
+		case f.body != "":
+			opts.Body = strings.NewReader(f.body)
+		}
+		return client.Curl(ctx, app, opts)
+	}
+	return fmt.Errorf("unknown subcommand %q for moe %s; see moe help", sub, command)
 }

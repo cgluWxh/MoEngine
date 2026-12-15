@@ -99,3 +99,62 @@ export interface NotificationItem {
   created_at: number
   deliveries: NotificationDelivery[]
 }
+
+export type ChannelName = 'webpush' | 'wecom' | 'wechat' | 'ilink' | 'telegram'
+
+export interface Endpoint {
+  id: string
+  channel: ChannelName
+  device_name: string
+  enabled: boolean
+  keep_alive?: boolean
+  capabilities: string[]
+}
+
+export interface DeliverySource {
+  app_id: string
+  display_name: string
+  installed: boolean
+  deletable: boolean
+  endpoints: Record<string, boolean>
+}
+
+export interface DeliverySettings {
+  endpoints: Endpoint[]
+  sources: DeliverySource[]
+}
+
+export interface InboundDecl {
+  path: string
+  prefix: string | null
+  fallback: boolean
+}
+
+export interface NotifyConfig {
+  vapid_public_key?: string
+  wecom_configured?: boolean
+  inbound?: Record<string, InboundDecl[]>
+}
+
+export interface InboundRoute {
+  id: string
+  prefix?: string
+  target_app_id: string
+  handler_name: string
+  is_fallback: boolean
+}
+
+export interface AuthToken {
+  id: string
+  app_id: string
+  device_name?: string
+  created_at?: string
+  last_used_at?: string
+}
+
+export interface AdminUser {
+  id: number
+  username: string
+  timezone: string
+  is_admin: boolean
+}

@@ -122,7 +122,7 @@ export function AppDetail() {
         {app ? <Actions app={app} /> : <Skeleton className="h-11 w-64" />}
       </header>
 
-      <nav className="relative mb-5 flex gap-1 overflow-x-auto border-b border-line" aria-label="应用页面">
+      <nav className="relative mb-5 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line" aria-label="应用页面">
         {tabs.map((tab) => (
           <NavLink
             key={tab.to}
@@ -133,7 +133,7 @@ export function AppDetail() {
             {({ isActive }) => (
               <>
                 {tab.label}
-                {isActive && <motion.span layoutId={`tab-${id}`} className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-brand" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
+                {isActive && <motion.span layoutId={`app-tab-${id}`} className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-brand" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
               </>
             )}
           </NavLink>

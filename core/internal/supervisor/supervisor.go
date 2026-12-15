@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -227,7 +228,7 @@ func (p *proc) loop(ctx context.Context) {
 // runOnce 运行一次进程直到退出。stopped 表示是因为 ctx 取消（主动停止）而退出。
 func (p *proc) runOnce(ctx context.Context) (exitErr error, stopped bool) {
 	spec, log := p.spec, p.spec.Log
-	cmd := exec.Command("/bin/sh", "-c", spec.Command)
+	cmd := exec.Command("/bin/sh", "-c", NormalizeCommand(spec.Dir, spec.Command))
 	cmd.Dir = spec.Dir
 	cmd.Env = p.sup.env(spec)
 	stdout, stderr := log.Stream("out"), log.Stream("err")
@@ -402,4 +403,26 @@ func KillStale(marker string) []int {
 		}
 	}
 	return killed
+}
+
+var plainPath = regexp.MustCompile(`^[A-Za-z0-9_./+-]+$`)
+
+// NormalizeCommand 把命令里第一个词的相对路径（如 ../../../.venv/bin/python）展开成绝对路径。
+// 不展开的话 Python 3.14 会按字面路径算 sys.prefix，带着 ".." 和 pyvenv.cfg 所在目录对不上，
+// 每次启动都在 stderr 打 RuntimeWarning。只处理第一个词，且只处理没有引号、变量等 shell 语法的纯路径。
+func NormalizeCommand(dir, command string) string {
+	trimmed := strings.TrimLeft(command, " \t")
+	end := strings.IndexAny(trimmed, " \t")
+	if end < 0 {
+		end = len(trimmed)
+	}
+	word, rest := trimmed[:end], trimmed[end:]
+	if !strings.Contains(word, "/") || !strings.Contains(word, "..") || filepath.IsAbs(word) || !plainPath.MatchString(word) {
+		return command
+	}
+	abs, err := filepath.Abs(filepath.Join(dir, word))
+	if err != nil {
+		return command
+	}
+	return abs + rest
 }

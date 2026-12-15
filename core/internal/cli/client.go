@@ -117,6 +117,9 @@ func New(config Config, out io.Writer) *Client {
 	}}
 }
 
+// SetTransport 换掉发请求用的 RoundTripper（测试里把 App 的域名接到本机的服务上）。
+func (c *Client) SetTransport(rt http.RoundTripper) { c.http.Transport = rt }
+
 // APIError 是服务器返回的错误。
 type APIError struct {
 	Status  int

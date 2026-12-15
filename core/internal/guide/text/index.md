@@ -17,7 +17,7 @@ MoEngine 是自托管的小应用平台，跑在一台共用的服务器上。�
 4. 开发。写代码前读 `moe guide platform`，按需读 `auth`、`data`、`background`。
 5. `moe dev` 在本机运行，用不同身份试；`moe check` 检查配置。发布前过一遍 `moe guide check`。
 6. `moe deploy` 发布；用 `moe status`、`moe logs`、`moe deploys` 确认。
-7. 以后改动重复 5–6。线上的密钥和配置用 `moe env set`。
+7. 以后改动重复 5–6。线上的密钥和配置用 `moe env set`。线上数据有问题时，用 `moe kv`、`moe files`、`moe data`、`moe sql`、`moe curl` 查看（`moe guide data`），改之前先问用户。
 
 ## 最重要的规则
 
@@ -39,7 +39,7 @@ MoEngine 是自托管的小应用平台，跑在一台共用的服务器上。�
 | `talk` | 怎么和用户商量：应用形态怎么选、哪些决定要先定、方案模板、平台做不到的事 |
 | `platform` | 项目布局、`moe.yaml` 全部字段、请求怎么路由、后端的运行约定、构建 |
 | `auth` | 访问模式和角色、前端登录、后端怎么拿到用户、给用户脚本和原生应用的 token |
-| `data` | KV、Files、后端自己的 SQLite 怎么选；限制；备份和删除 |
+| `data` | KV、Files、后端自己的 SQLite 怎么选；限制；查看和修改线上数据；备份和删除 |
 | `background` | 定时任务、通知、消息接入、实时通信 |
 | `deploy` | `moe dev` 本地运行、`moe deploy` 发布、构建和回退、owner、环境变量、常见问题 |
 | `recipes` | 按应用类型的做法：纯静态、Flask 后端、用户脚本、Socket.IO、前端框架、其他语言 |

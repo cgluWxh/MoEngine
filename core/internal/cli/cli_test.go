@@ -93,7 +93,7 @@ func startPlatform(t *testing.T) (origin string, core *server.Core) {
 	t.Cleanup(deployer.Close)
 	handler := core.Gateway(platform.New(platform.Options{
 		Apps: core.Apps, Access: core.Access, Auth: core.Auth, Identity: core.Identity, Logger: logger,
-		Crons: core.Crons, Runner: core.Runner, Deploys: deployer, DeleteApp: core.DeleteApp, DB: db,
+		Crons: core.Crons, Runner: core.Runner, Deploys: deployer, DeleteApp: core.DeleteApp, DB: db, Moe: core.Moe,
 	}), nil)
 	srv := &http.Server{Handler: handler}
 	go srv.Serve(listener)

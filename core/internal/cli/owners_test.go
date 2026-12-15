@@ -88,11 +88,11 @@ func TestOwners(t *testing.T) {
 		if path == "/logs" || path == "/deploys" || path == "/cron" {
 			method = http.MethodGet
 		}
-		if status, body := call(t, ann, method, "/api/v1/admin/apps/site"+path); status != 404 && !(path == "/owner" || path == "/access") {
+		if status, body := call(t, ann, method, "/api/v1/apps/site"+path); status != 404 && !(path == "/owner" || path == "/access") {
 			t.Errorf("ann %s site%s = %d %s", method, path, status, body)
 		}
 	}
-	if status, _ := call(t, ann, http.MethodDelete, "/api/v1/admin/apps/site?confirm=site"); status != 404 {
+	if status, _ := call(t, ann, http.MethodDelete, "/api/v1/apps/site?confirm=site"); status != 404 {
 		t.Errorf("ann deleted the platform's app: %d", status)
 	}
 	if err := deployUpload(ann, project(t, "site", "")); err == nil || !strings.Contains(err.Error(), "already taken") {
@@ -101,16 +101,16 @@ func TestOwners(t *testing.T) {
 	if err := deployUpload(bob, project(t, "annsite", "")); err == nil || !strings.Contains(err.Error(), "already taken") {
 		t.Errorf("bob deployed over annsite: %v", err)
 	}
-	if status, _ := call(t, ann, http.MethodPut, "/api/v1/admin/apps/site/access"); status != 404 {
+	if status, _ := call(t, ann, http.MethodPut, "/api/v1/apps/site/access"); status != 404 {
 		t.Errorf("ann changed the access of site: %d", status)
 	}
-	if status, _ := call(t, ann, http.MethodPost, "/api/v1/admin/apps/site/members"); status != 404 {
+	if status, _ := call(t, ann, http.MethodPost, "/api/v1/apps/site/members"); status != 404 {
 		t.Errorf("ann added a member to site: %d", status)
 	}
-	if status, _ := call(t, ann, http.MethodPost, "/api/v1/admin/apps/reload"); status != 403 {
+	if status, _ := call(t, ann, http.MethodPost, "/api/v1/admin/reload-apps"); status != 403 {
 		t.Errorf("ann reloaded apps: %d", status)
 	}
-	if status, _ := call(t, ann, http.MethodPut, "/api/v1/admin/apps/annsite/owner"); status != 403 {
+	if status, _ := call(t, ann, http.MethodPut, "/api/v1/apps/annsite/owner"); status != 403 {
 		t.Errorf("ann changed an owner: %d", status)
 	}
 
@@ -118,13 +118,13 @@ func TestOwners(t *testing.T) {
 	must(t, ann.Action(ctx, "annsite", "disable"))
 	must(t, ann.Action(ctx, "annsite", "enable"))
 	must(t, ann.Access(ctx, "annsite", "login", []string{"bob"}, nil))
-	_, body := call(t, ann, http.MethodGet, "/api/v1/admin/apps/annsite/deploys")
+	_, body := call(t, ann, http.MethodGet, "/api/v1/apps/annsite/deploys")
 	var history struct{ Deploys []struct{ ID int64 } }
 	must(t, json.Unmarshal([]byte(body), &history))
 	if len(history.Deploys) != 1 {
 		t.Fatalf("deploys = %s", body)
 	}
-	deployPath := "/api/v1/admin/deploys/" + strconv.FormatInt(history.Deploys[0].ID, 10)
+	deployPath := "/api/v1/deploys/" + strconv.FormatInt(history.Deploys[0].ID, 10)
 	if status, _ := call(t, ann, http.MethodGet, deployPath); status != 200 {
 		t.Errorf("owner reads her deploy: %d", status)
 	}
@@ -134,7 +134,7 @@ func TestOwners(t *testing.T) {
 	if status, _ := call(t, boss, http.MethodGet, deployPath); status != 200 {
 		t.Errorf("admin reads it: %d", status)
 	}
-	if status, _ := call(t, ann, http.MethodGet, "/api/v1/admin/git-key"); status == 403 || status == 404 {
+	if status, _ := call(t, ann, http.MethodGet, "/api/v1/git-key"); status == 403 || status == 404 {
 		t.Errorf("git key: %d", status) // 公钥不是秘密，任何登录用户都能看（没有密钥时是 400）
 	}
 
@@ -146,30 +146,30 @@ func TestOwners(t *testing.T) {
 	if core.Apps.Get("ext") == nil {
 		t.Fatal("external app not loaded")
 	}
-	if status, _ := call(t, ann, http.MethodPost, "/api/v1/admin/apps/ext/disable"); status != 404 {
+	if status, _ := call(t, ann, http.MethodPost, "/api/v1/apps/ext/disable"); status != 404 {
 		t.Errorf("ann disabled an external app: %d", status)
 	}
 	if err := deployUpload(ann, project(t, "ext", "")); err == nil || !strings.Contains(err.Error(), "already taken") {
 		t.Errorf("ann deployed over an external app: %v", err)
 	}
-	if status, _ := call(t, boss, http.MethodDelete, "/api/v1/admin/apps/ext?confirm=ext"); status != 409 {
+	if status, _ := call(t, boss, http.MethodDelete, "/api/v1/apps/ext?confirm=ext"); status != 409 {
 		t.Errorf("deleting an external app: %d", status)
 	}
 	must(t, boss.Action(ctx, "ext", "disable"))
-	if status, _ := call(t, ann, http.MethodPut, "/api/v1/admin/apps/ext/owner"); status != 403 {
+	if status, _ := call(t, ann, http.MethodPut, "/api/v1/apps/ext/owner"); status != 403 {
 		t.Errorf("owner of an external app: %d", status)
 	}
 
 	// 管理员转移 owner：ann 失去，bob 得到；--none 变回平台的 App。
 	must(t, boss.SetOwner(ctx, "annsite", "bob"))
-	if status, _ := call(t, ann, http.MethodGet, "/api/v1/admin/apps/annsite/logs"); status != 404 {
+	if status, _ := call(t, ann, http.MethodGet, "/api/v1/apps/annsite/logs"); status != 404 {
 		t.Errorf("former owner: %d", status)
 	}
-	if status, _ := call(t, bob, http.MethodGet, "/api/v1/admin/apps/annsite/logs"); status != 200 {
+	if status, _ := call(t, bob, http.MethodGet, "/api/v1/apps/annsite/logs"); status != 200 {
 		t.Errorf("new owner: %d", status)
 	}
 	must(t, boss.SetOwner(ctx, "annsite", ""))
-	if status, _ := call(t, bob, http.MethodGet, "/api/v1/admin/apps/annsite/logs"); status != 404 {
+	if status, _ := call(t, bob, http.MethodGet, "/api/v1/apps/annsite/logs"); status != 404 {
 		t.Errorf("after clearing the owner: %d", status)
 	}
 	must(t, boss.SetOwner(ctx, "annsite", "ann"))
@@ -186,7 +186,7 @@ func TestOwners(t *testing.T) {
 	if err := ann.Delete(ctx, "tmpapp", "wrong"); err == nil {
 		t.Error("deleted without a matching confirmation")
 	}
-	if status, _ := call(t, ann, http.MethodDelete, "/api/v1/admin/apps/tmpapp"); status != 400 {
+	if status, _ := call(t, ann, http.MethodDelete, "/api/v1/apps/tmpapp"); status != 400 {
 		t.Errorf("delete without confirm = %d", status)
 	}
 	must(t, ann.Delete(ctx, "tmpapp", "tmpapp"))
@@ -198,9 +198,9 @@ func TestOwners(t *testing.T) {
 			t.Errorf("%s was not deleted", path)
 		}
 	}
-	if status, _ := call(t, boss, http.MethodGet, "/api/v1/admin/apps/tmpapp/deploys"); status != 200 {
+	if status, _ := call(t, boss, http.MethodGet, "/api/v1/apps/tmpapp/deploys"); status != 200 {
 		t.Errorf("deploys of a deleted app: %d", status)
-	} else if _, body := call(t, boss, http.MethodGet, "/api/v1/admin/apps/tmpapp/deploys"); strings.Contains(body, `"id"`) {
+	} else if _, body := call(t, boss, http.MethodGet, "/api/v1/apps/tmpapp/deploys"); strings.Contains(body, `"id"`) {
 		t.Errorf("deploy records left: %s", body)
 	}
 	if owner, _ := core.Access.Owner(ctx, "tmpapp"); owner != 0 {

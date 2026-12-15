@@ -447,6 +447,15 @@ func (s *Service) CreateToken(ctx context.Context, userID int64, appID, device s
 	return secret, tok, err
 }
 
+// ShortTokenDevice 是 moe curl 铸的短期 App token 的设备名；铸新的时候顺便清掉已过期的。
+const ShortTokenDevice = "moe curl"
+
+// CreateShortToken 给 userID 在 appID 上铸一个只活 ttl 的 token（moe curl 用）。
+func (s *Service) CreateShortToken(ctx context.Context, userID int64, appID string, ttl time.Duration) (string, Token, error) {
+	s.db.ExecContext(ctx, `DELETE FROM tokens WHERE app_id = ? AND device_name = ? AND expires_at <= ?`, appID, ShortTokenDevice, s.now().Unix())
+	return s.issueToken(ctx, s.db, userID, appID, ShortTokenDevice, ttl)
+}
+
 type execer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }

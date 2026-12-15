@@ -40,7 +40,7 @@ bin/moe-core --root .. migrate-kv ../data/engine.db gugu gptweb  # 旧 records �
 bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道、偏好、快速通知 URL、inbound 路由
 ```
 
-控制台：`<平台地址>/console/`（新界面，React，源码在 `web/`，见下面“控制台前端”）。旧控制台临时放在 `/console/legacy/`，设置、渠道、管理这几页还没迁到新界面时用它。
+控制台：`<平台地址>/console/`（新界面，React，源码在 `web/`，见下面“控制台前端”）。通知、应用、设置、管理四页都在新界面里。
 
 ## 控制台前端
 
@@ -62,7 +62,9 @@ yarn typecheck && yarn test
 
 ## 接口路径
 
-应用相关接口在 `/api/v1/apps/...`（`GET /api/v1/apps` 列表、`GET /api/v1/apps/<id>` 详情、`/deploys/<id>`、`/git-key`）；真正只给管理员的在 `/api/v1/admin/...`（用户、账号链接、通知服务状态、`POST /api/v1/admin/reload-apps`）。旧路径 `/api/v1/admin/apps/...` 在旧控制台删除前继续可用。列表里的“代码来源”是服务器缓存 30 秒的，详情现取。
+应用相关接口在 `/api/v1/apps/...`（`GET /api/v1/apps` 列表、`GET /api/v1/apps/<id>` 详情、`/deploys/<id>`、`/git-key`）；真正只给管理员的在 `/api/v1/admin/...`（用户、账号链接、通知服务状态、`POST /api/v1/admin/reload-apps`）。旧路径 `/api/v1/apps/...` 在旧控制台删除前继续可用。
+
+调试线上数据的接口（App 的 owner 和管理员，命令行 token 即可）：`/api/v1/apps/<id>/moe/kv/...`、`/moe/files...`（和 `/_moe/v1` 同一套，不受访问限制，`?user=<名字>` 或 `?user_id=` 指定 user 作用域的用户）；`GET .../data`（列 `DATA_DIR`）、`GET .../data/file?path=`（下载，SQLite 用 `VACUUM INTO` 取一致的快照）、`POST .../data/sql`（`{file, sql, write, limit}`，一次一条语句，默认 `query_only`，拒绝 ATTACH / DETACH / VACUUM，写入记日志）；`POST .../token` 铸一个 5 分钟的 App token（`moe curl` 用）。对应命令 `moe kv|files|data|sql|curl`。列表里的“代码来源”是服务器缓存 30 秒的，详情现取。
 
 ## 登录
 
@@ -130,7 +132,7 @@ App 进程启动时拿到 `MOE_INTERNAL_URL` 和 `MOE_INTERNAL_TOKEN`（每次�
 - `moe.yaml` 的 `cron` 每次加载时同步：同名的保留（连同暂停状态），删掉的删除。没写 `name` 时按 `(path, schedule, tz)` 识别。
 - 错过的周期任务不补跑；一次性任务 24 小时内补跑，成功后删除。handler 要能接受迟到和重复执行（core 在执行中途退出时会再执行一次）。
 - 连续 5 次失败自动停用；一次性任务失败后按 1、2、4、8 分钟重试。结果写进 App 日志。
-- 控制台 API：`GET /api/v1/admin/apps/<id>/cron`、`PUT .../cron/<job>/enabled`、`POST .../cron/<job>/run`。
+- 控制台 API：`GET /api/v1/apps/<id>/cron`、`PUT .../cron/<job>/enabled`、`POST .../cron/<job>/run`。
 
 ## 通知和 inbound
 
@@ -183,7 +185,7 @@ App 后端必须监听 `127.0.0.1:$PORT`。进程拿到的环境变量只有 `PA
 
 - **一个 App 一个 owner**，没有 developer。owner 在自己的应用里的角色是 `owner`（`X-Moe-Role`、KV 的 app 作用域写权限都按这个算）。现有应用没有 owner，只有管理员能管。
 - **认领：** 部署一个还不存在的名字（磁盘上没有目录、也没人认领），这个应用就记在部署者名下；名字已被占用返回 409。管理员部署新名字不认领。第一次部署失败时认领保留，可以重试，或用 `moe delete` 放掉。
-- **`moe delete <app>`**（`DELETE /api/v1/admin/apps/<id>?confirm=<id>`）：停进程，删除代码目录、`data/apps/<id>/`、KV 和文件（`data/moe/<id>/`）、日志、部署记录、端口、定时任务、访问设置、成员、会话和 token、通知里指向它的 inbound 路由。**找不回。** 需要输入应用名确认（或 `--confirm <名字>`）。外部应用不能删。
+- **`moe delete <app>`**（`DELETE /api/v1/apps/<id>?confirm=<id>`）：停进程，删除代码目录、`data/apps/<id>/`、KV 和文件（`data/moe/<id>/`）、日志、部署记录、端口、定时任务、访问设置、成员、会话和 token、通知里指向它的 inbound 路由。**找不回。** 需要输入应用名确认（或 `--confirm <名字>`）。外部应用不能删。
 - **`moe owner <user> [--app 名字]`**（`PUT .../owner`）：只有管理员；`--none` 变回没有 owner 的平台应用。
 - `moe apps` 只列自己能管的，多一列 owner。
 
@@ -235,10 +237,10 @@ env: {ND_ADDRESS: 127.0.0.1}   # 仅 A
 
 | 请求（平台域名） | 说明 |
 |---|---|
-| `POST /api/v1/admin/apps/<id>/deploy` | JSON `{"source":"git","repo","branch","commit"}` 或 `{"source":"pull"}`；或 `Content-Type: application/gzip` 的项目包（根目录有 `moe.yaml`，≤ 200 MiB）。返回 `{"deploy_id"}` |
-| `GET /api/v1/admin/deploys/<deploy_id>?offset=N` | `{deploy, log, offset}`，每秒轮询到 `deploy.status` 不是 `running` |
-| `GET /api/v1/admin/apps/<id>/deploys` | 最近 20 次部署 |
-| `GET /api/v1/admin/git-key` | 运行 core 的用户的 SSH 公钥 |
+| `POST /api/v1/apps/<id>/deploy` | JSON `{"source":"git","repo","branch","commit"}` 或 `{"source":"pull"}`；或 `Content-Type: application/gzip` 的项目包（根目录有 `moe.yaml`，≤ 200 MiB）。返回 `{"deploy_id"}` |
+| `GET /api/v1/deploys/<deploy_id>?offset=N` | `{deploy, log, offset}`，每秒轮询到 `deploy.status` 不是 `running` |
+| `GET /api/v1/apps/<id>/deploys` | 最近 20 次部署 |
+| `GET /api/v1/git-key` | 运行 core 的用户的 SSH 公钥 |
 
 - git 只接受 https 和 ssh 地址，用运行 core 的用户的 SSH key 和 git 配置；需要输入密码时直接失败。
 - 服务器检出里已跟踪的文件被改过时拒绝部署，`pull` 还要求能快进；请求加 `"force": true` 丢弃。

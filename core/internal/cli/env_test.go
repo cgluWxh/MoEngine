@@ -77,7 +77,7 @@ func TestEnv(t *testing.T) {
 	if list := annOut.take(); !strings.Contains(list, "GREETING") || strings.Contains(list, "hello") {
 		t.Errorf("list: %s", list)
 	}
-	if _, body := call(t, ann, http.MethodGet, "/api/v1/admin/apps/greeter/env"); strings.Contains(body, "hello") {
+	if _, body := call(t, ann, http.MethodGet, "/api/v1/apps/greeter/env"); strings.Contains(body, "hello") {
 		t.Errorf("the API returned a value: %s", body)
 	}
 
@@ -90,7 +90,7 @@ func TestEnv(t *testing.T) {
 	if err := bob.EnvSet(ctx, "greeter", map[string]string{"GREETING": "hacked"}); err == nil {
 		t.Error("bob set ann's env")
 	}
-	if status, _ := call(t, bob, http.MethodGet, "/api/v1/admin/apps/greeter/env"); status != 404 {
+	if status, _ := call(t, bob, http.MethodGet, "/api/v1/apps/greeter/env"); status != 404 {
 		t.Errorf("bob lists ann's env: %d", status)
 	}
 	must(t, boss.Deploy(ctx, deployOptions(project(t, "plain", ""))))

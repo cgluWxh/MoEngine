@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router'
 import { Search } from 'lucide-react'
+import { stripAnsi } from '@/api/ansi'
 import { useLogs } from '@/api/hooks'
 import type { AppInfo } from '@/api/types'
 import { cn } from '@/ui/cn'
@@ -18,7 +19,7 @@ export function LogsTab() {
   const lines = useMemo(() => {
     const q = filter.trim().toLowerCase()
     const all = logs.data ?? []
-    return q ? all.filter((l) => l.toLowerCase().includes(q)) : all
+    return q ? all.filter((l) => stripAnsi(l).toLowerCase().includes(q)) : all
   }, [logs.data, filter])
 
   return (

@@ -19,12 +19,43 @@ function Banner({ tone, children }: { tone: 'warn' | 'danger'; children: React.R
   )
 }
 
-function Item({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
+interface ItemProps {
+  label: string
+  children: React.ReactNode
+  wide?: boolean
+}
+
+/** 只是描述一格；怎么排由 Grid 决定（见下）。 */
+function Item(_: ItemProps) {
+  return null
+}
+
+/**
+ * 两列的信息格。格子之间的线是 gap-px 透出来的底色，所以每格必须填满：
+ * 半宽的格子如果后面是整行宽的格子或者已经是最后一个，就拉成整行，不留空位。
+ */
+function Grid({ children }: { children: React.ReactNode }) {
+  const items = (Array.isArray(children) ? children.flat() : [children]).filter(Boolean) as React.ReactElement<ItemProps>[]
+  let col = 0
+  const spans = items.map((item, i) => {
+    if (item.props.wide) {
+      col = 0
+      return true
+    }
+    const next = items[i + 1]
+    const full = col === 0 && (!next || next.props.wide)
+    col = full ? 0 : (col + 1) % 2
+    return full
+  })
   return (
-    <div className={cn('min-w-0 px-4 py-3.5', wide && 'sm:col-span-2')}>
-      <dt className="text-xs font-semibold text-muted">{label}</dt>
-      <dd className="mt-1 text-sm break-words">{children}</dd>
-    </div>
+    <dl className="grid gap-px overflow-hidden rounded-[18px] bg-line sm:grid-cols-2">
+      {items.map((item, i) => (
+        <div key={item.props.label} className={cn('min-w-0 bg-surface px-4 py-3.5', spans[i] && 'sm:col-span-2')}>
+          <dt className="text-xs font-semibold text-muted">{item.props.label}</dt>
+          <dd className="mt-1 text-sm break-words">{item.props.children}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 
@@ -68,7 +99,7 @@ export function Overview() {
       )}
 
       <Card>
-        <dl className="grid divide-y divide-line sm:grid-cols-2 sm:divide-y-0 [&>div]:sm:border-b [&>div]:sm:border-line [&>div:nth-last-child(-n+2)]:sm:border-b-0">
+        <Grid>
           <Item label="状态">
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge look={look} />
@@ -131,7 +162,7 @@ export function Overview() {
               <code className="font-mono text-[13px] text-ink-soft">{app.data_dir}</code>
             </Item>
           )}
-        </dl>
+        </Grid>
       </Card>
     </div>
   )

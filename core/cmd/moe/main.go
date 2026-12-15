@@ -37,6 +37,21 @@ Server
   moe port [N] [--app name]
   moe git key                     the server's SSH public key
 
+Data (owner and admins; for debugging live data)
+  moe kv ls|get|set|rm [key [json]] [--scope app|user] [--user U] [--prefix P] [--values]
+                                  platform KV; --user U reads or writes that user's data
+  moe files ls|get|put|rm [id|file] [--scope app|user] [--user U] [-o out] [--name N]
+                                  platform Files
+  moe data ls                     files in the app's DATA_DIR
+  moe data pull <path> [-o file] [--force]
+                                  download one (SQLite: a consistent snapshot); default
+                                  goes to .moe/dev/apps/<app>/ so moe dev can use it
+  moe sql [--db path] [--write] [--limit N] [--json] "<SQL>"
+                                  run one statement on a SQLite database in DATA_DIR;
+                                  read-only unless --write
+  moe curl [-X M] [-d body] [-H 'N: v'] [-i] <path>
+                                  call the app itself as yourself (an owner)
+
 Local
   moe init [name] [--kind static|flask]
                                   create a new project here (moe.yaml, example, AGENTS.md)
@@ -70,7 +85,7 @@ func run(args []string) error {
 	switch args[0] {
 	case "dev":
 		return runDev(args[1:])
-	case "login", "logout", "whoami", "deploy", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git":
+	case "login", "logout", "whoami", "deploy", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
 		return runRemote(args[0], args[1:])
 	case "init":
 		return runInit(args[1:])

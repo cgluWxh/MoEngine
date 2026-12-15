@@ -2,6 +2,16 @@
 
 这些都需要后端（`moe.yaml` 里有 `run`）。后端调用平台的内部接口：`$MOE_INTERNAL_URL`，请求头 `Authorization: Bearer $MOE_INTERNAL_TOKEN`（token 识别你是哪个应用，每次启动进程重新生成）。
 
+## 内部接口一览
+
+| 请求 | 说明 |
+|---|---|
+| `GET /v1/app` | 当前应用：`{id, url, hosts}` |
+| `GET /v1/users/<id>` | 按用户 ID 查用户：用户名、时区等；不存在返回 404。通知、提醒里要显示名字或按用户时区算时间时用 |
+| `/v1/kv/...`、`/v1/files...` | 和浏览器的 `/_moe/v1` 同一套，不受访问控制限制；`user` 作用域用 `?user_id=<ID>` 指定用户（`moe guide data`） |
+| `/v1/cron...` | 运行时创建和管理定时任务（见下） |
+| `POST /v1/notify` | 给用户发通知（见下） |
+
 ## 定时任务
 
 写在 `moe.yaml`（每次加载时同步）：
@@ -31,7 +41,7 @@ internal("POST", "/v1/cron", json={"name": "remind:42", "at": "2026-12-20T09:00:
 
 `GET /v1/cron`、`GET/PATCH/DELETE /v1/cron/<id 或 name>`（PATCH 只改 `{"enabled": bool}`）；`moe.yaml` 里的任务不能删，删了文件里的条目才会删。
 
-**到点时平台 POST 到 `path`**，请求体是 `data`（没有就是 `{}`），请求头 `X-Moe-Trigger: cron`、`X-Moe-Cron-Name`、`X-Moe-Scheduled-At`；返回 2xx 算成功。处理函数要注意：
+**到点时平台 POST 到 `path`**，请求体是 `data`（没有就是 `{}`），请求头 `X-Moe-Trigger: cron`、`X-Moe-Cron-Name`、`X-Moe-Cron-Id`（任务的数字 ID）、`X-Moe-Scheduled-At`；返回 2xx 算成功。处理函数要注意：
 
 - **检查 `X-Moe-Trigger` 是 `cron`。** 这个路径同时也能被浏览器经网关访问到（那时是 `http`），不检查的话任何能打开应用的人都能手动触发任务。
 - **能接受重复和迟到。** 平台在执行中途退出时重启后会再执行一次；一次性任务错过后 24 小时内补跑；周期任务错过的不补，直接排下一次。

@@ -2,7 +2,8 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { Boxes } from 'lucide-react'
 import { Shell } from '@/layout/Shell'
 import { Notifications } from '@/pages/Notifications'
-import { Migrating } from '@/pages/Migrating'
+import { Admin } from '@/pages/Admin'
+import { Settings } from '@/pages/settings/Settings'
 import { AppDetail } from '@/pages/apps/AppDetail'
 import { AppsLayout } from '@/pages/apps/AppsLayout'
 import { DeploysTab } from '@/pages/apps/DeploysTab'
@@ -29,8 +30,8 @@ export function App() {
               <Route path="settings" element={<SettingsTab />} />
             </Route>
           </Route>
-          <Route path="settings" element={<Migrating title="设置" hash="settings" />} />
-          <Route path="admin" element={<Migrating title="管理" hash="admin" />} />
+          <Route path="settings" element={<Settings />} />
+          <Route path="admin" element={<Admin />} />
           <Route path="*" element={<Navigate to="/notifications" replace />} />
         </Route>
       </Routes>

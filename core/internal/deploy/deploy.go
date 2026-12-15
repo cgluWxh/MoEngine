@@ -411,7 +411,7 @@ func build(ctx context.Context, dir, appID, command string, out io.Writer) error
 			env = append(env, name+"="+value)
 		}
 	}
-	cmd := processGroup(ctx, dir, "/bin/sh", "-c", command)
+	cmd := processGroup(ctx, dir, "/bin/sh", "-c", supervisor.NormalizeCommand(dir, command))
 	cmd.Env = append(env, "MOE_APP_ID="+appID, "CI=true")
 	cmd.Stdout, cmd.Stderr = out, out
 	return cmd.Run()
