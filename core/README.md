@@ -27,7 +27,7 @@ bin/moe-core --root ..
 | `--app-ports` | `20000-20999` | 自动分配端口的范围 |
 | `--internal-listen` | `127.0.0.1:4533` | 内部接口，只能是本机地址 |
 | `--services` | `true` | 是否拉起 moe-services；`false` 时通知相关接口返回 503 |
-| `--services-listen` | `127.0.0.1:4534` | moe-services 地址，只能是本机地址 |
+| `--services-listen` | `127.0.0.1:4531` | moe-services 地址，只能是本机地址 |
 | `--python` | `<root>/.venv/bin/python`，没有时 `python3` | 运行 moe-services 的 Python（需要 `services/requirements.txt` 里的包） |
 | `--channel-polling` | `true` | 是否轮询 iLink / Telegram。**用线上数据的副本在本地测试时必须设成 `false`**，否则会抢走线上机器人的消息 |
 | `--default-tz` | `config.json` 的 `default_timezone`，否则 UTC | `moe.yaml` 里没写 `tz` 的 cron 用的时区 |
