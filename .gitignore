@@ -17,3 +17,6 @@ apps/*
 !apps/.gitkeep
 # moe-core build output
 core/bin/
+
+# local planning notes
+plans/
