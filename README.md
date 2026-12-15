@@ -14,7 +14,7 @@
 | `data/` | 运行时数据：SQLite、应用数据、日志 |
 | `plans/` | 设计和进度记录 |
 
-`server/`、`docs/`、`tests/`、`requirements.txt` 是旧的 Flask 引擎，已经停用，等数据迁移完成后删除，不要在上面开发。
+开发指南是 `moe guide`。`requirements.txt` 是服务器上共享 `.venv` 的依赖清单，Python 应用默认用它。
 
 ## 本地运行
 
