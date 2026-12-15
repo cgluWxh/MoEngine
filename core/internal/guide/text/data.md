@@ -34,6 +34,15 @@ HTTP 接口（前端用 `/_moe/v1`，同样的接口后端用 `$MOE_INTERNAL_URL
 
 每个值有版本号。条件写：`If-Match: <version>` 只在版本没变时写（防止覆盖别人的改动），`If-None-Match: *` 只在不存在时写，冲突返回 412。
 
+### 前端写 KV 要注意
+
+- **不要给带数据的 `fetch` 加 `keepalive: true`（`navigator.sendBeacon` 同理）。** 浏览器规定所有进行中的 keepalive 请求的请求体加起来不能超过 64 KiB：超过的请求会一直 pending 或直接失败，而且是整个页面共用这个额度，所以会表现成“只有第一次写成功，后面的都卡住”。`client.js` 自己不用 keepalive，用 `kv.set` 就没事。想在关页面前保存，在 `visibilitychange`（变成 hidden）时用普通 `kv.set` 写，值要小；值大就平时多存几次，不要靠关页面那一下。`sendBeacon` 只能发 POST 也带不了请求头，写 KV（PUT）本来就用不了。
+- **值 ≤ 1 MiB**，超过返回 413。一个大文档整个重写成本高：按内容拆成多个 key（例如一条记录一个 key），列举用前缀。
+- **频繁写入要防抖。** 输入框每敲一个字就写不如停 0.5–1 秒再写，同一个 key 连续写也不要并发多个请求（等上一个返回再发下一个，或只发最新的）。
+- **多个标签页、多台设备写同一个 key 是后写覆盖先写。** 要避免就读出 `version`，写的时候带 `ifVersion`，遇到 412 时重新读、合并再写。
+- **写失败要处理，不要吞掉。** 常见的：401（登录过期，调 `ensureLogin()`）、403（`app` 作用域你没有写权限，见 `kv.app_write`）、412（版本冲突）、413（值太大）。界面上要让用户看到“没保存成功”。
+- key 最长 512 字节、不能含控制字符；`undefined` 会被存成 `null`。
+
 后端通过内部接口读写任意用户的数据：`user` 作用域用 `?user_id=<ID>` 指定用户，不受访问控制限制。内部接口要带 `Authorization: Bearer $MOE_INTERNAL_TOKEN`。
 
 ## Files

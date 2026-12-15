@@ -10,6 +10,7 @@
 - [ ] `access` 和 `moe.yaml` 里写的、和给用户的方案一致；私人数据的应用不是 `public`。
 - [ ] 每条数据存的是用户 ID（`X-Moe-User-Id`），查询带了归属条件。
 - [ ] 写请求能从页面成功发出（同源 `fetch` 带着 `Origin`）。
+- [ ] 页面里写 KV 或 Files 的请求没有加 `keepalive: true`，值不超过 1 MiB；快速连续操作（连续输入、连点保存）时每次写都能返回，失败有提示（`moe guide data`）。
 
 ## 后端
 
