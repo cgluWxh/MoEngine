@@ -68,7 +68,8 @@ export function AppList({ activeId }: { activeId?: string }) {
   const list = useMemo(() => {
     const q = query.trim().toLowerCase()
     return (apps.data ?? [])
-      .filter((a) => scope === 'all' || a.owner_id === me.data?.id)
+      // “我的”：自己的，加上没有所有者的平台应用和外部应用；明确属于别人的不显示
+      .filter((a) => scope === 'all' || a.owner_id === me.data?.id || !a.owner_id || a.external)
       .filter((a) => !q || a.id.includes(q) || (a.owner ?? '').toLowerCase().includes(q) || (a.hosts ?? []).some((h) => h.includes(q)))
       .sort(sorters[sort])
   }, [apps.data, query, scope, sort, me.data?.id])

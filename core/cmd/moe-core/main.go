@@ -54,6 +54,7 @@ func main() {
 
 type config struct {
 	root         string
+	configPath   string // <data>/config.json
 	appsDir      string
 	dataDir      string
 	listen       string
@@ -71,7 +72,7 @@ func loadConfig() (*config, error) {
 	cwd, _ := os.Getwd()
 	c := &config{}
 	var publicOrigin, portRange string
-	flag.StringVar(&c.root, "root", cwd, "MoEngine root directory (contains apps/, data/, config.json)")
+	flag.StringVar(&c.root, "root", cwd, "MoEngine root directory (contains apps/ and data/)")
 	flag.StringVar(&c.appsDir, "apps", "", "apps directory (default <root>/apps)")
 	flag.StringVar(&c.dataDir, "data", "", "data directory (default <root>/data)")
 	flag.StringVar(&c.listen, "listen", "127.0.0.1:4532", "HTTP listen address (put a TLS reverse proxy in front)")
@@ -107,7 +108,8 @@ func loadConfig() (*config, error) {
 		return nil, err
 	}
 
-	// 平台域名和 App 后缀与旧引擎共用 config.json，保证两边一致。
+	// 配置文件在数据目录里：data/config.json（含密钥，随 data/ 一起备份）。
+	c.configPath = filepath.Join(c.dataDir, "config.json")
 	var file struct {
 		PublicOrigin      string `json:"public_origin"`
 		AppHostnameSuffix string `json:"app_hostname_suffix"`
@@ -116,10 +118,14 @@ func loadConfig() (*config, error) {
 			DefaultTimezone string `json:"default_timezone"`
 		} `json:"channel_config"`
 	}
-	if data, err := os.ReadFile(filepath.Join(root, "config.json")); err == nil {
+	if data, err := os.ReadFile(c.configPath); err == nil {
 		if err := json.Unmarshal(data, &file); err != nil {
-			return nil, fmt.Errorf("config.json: %w", err)
+			return nil, fmt.Errorf("%s: %w", c.configPath, err)
 		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		slog.Warn("config file not found, using defaults", "path", c.configPath)
+	} else {
+		return nil, err
 	}
 	if publicOrigin == "" {
 		publicOrigin = file.PublicOrigin
@@ -404,7 +410,7 @@ func newNotifier(c *config, manager *apps.Manager, authService *auth.Service) (*
 		slog.Warn("notifications disabled")
 		return nil, nil
 	}
-	channels, err := notify.LoadConfig(filepath.Join(c.root, "config.json"))
+	channels, err := notify.LoadConfig(c.configPath)
 	if err != nil {
 		return nil, err
 	}

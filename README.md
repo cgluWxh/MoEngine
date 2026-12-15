@@ -26,7 +26,7 @@
 ./run.sh build arm64 # 只构建，并交叉编译 linux/arm64（服务器用）
 ```
 
-第一次要建管理员：`printf '%s\n' "$PASSWORD" | core/bin/moe-core --root . user add <名字> --admin`。配置从 `config.example.json` 复制成 `config.json`。控制台前端开发用 `cd web && yarn dev`。
+第一次要建管理员：`printf '%s\n' "$PASSWORD" | core/bin/moe-core --root . user add <名字> --admin`。配置从 `config.example.json` 复制成 `data/config.json`。控制台前端开发用 `cd web && yarn dev`。
 
 ## 发布应用
 

@@ -21,7 +21,7 @@ bin/moe-core --root ..
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--root` | 当前目录 | 包含 `apps/`、`data/`、`config.json` |
+| `--root` | 当前目录 | 包含 `apps/`、`data/`；配置文件是 `data/config.json`（含密钥，随 `data/` 一起备份），没有时用默认值并在日志里警告 |
 | `--listen` | `127.0.0.1:4532` | HTTP 入口，前面由反向代理提供 TLS 并保留原始 Host |
 | `--public-origin` / `--app-suffix` | 读 `config.json` | 平台地址、裸 hostname 的后缀 |
 | `--app-ports` | `20000-20999` | 自动分配端口的范围 |
@@ -35,7 +35,7 @@ bin/moe-core --root ..
 从旧引擎迁移（只在新的 `data/core.sqlite` 上执行一次）：
 
 ```bash
-bin/moe-core --root .. migrate-users ../data/engine.db        # 全部用户，保留 ID；管理员取 config.json 的 admin_user_ids
+bin/moe-core --root .. migrate-users ../data/engine.db        # 全部用户，保留 ID；管理员取 data/config.json 的 admin_user_ids
 bin/moe-core --root .. migrate-kv ../data/engine.db gugu gptweb  # 旧 records 里的 kv 记录
 bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道、偏好、快速通知 URL、inbound 路由
 ```
@@ -139,13 +139,13 @@ App 进程启动时拿到 `MOE_INTERNAL_URL` 和 `MOE_INTERNAL_TOKEN`（每次�
 
 ## 通知和 inbound
 
-数据在 `data/services.sqlite`（和 `core.sqlite` 分开，备份要一起带上），日志在 `data/logs/moe-notify.log`，渠道密钥读 `config.json`（改了要重启 core）。平台域名上的入口：
+数据在 `data/services.sqlite`（和 `core.sqlite` 分开，备份要一起带上），日志在 `data/logs/moe-notify.log`，渠道密钥读 `data/config.json`（改了要重启 core）。平台域名上的入口：
 
 | 路径 | 说明 |
 |---|---|
 | `/api/v1/notifications/...` | 当前用户的通知设置，要求平台会话，写请求检查 Origin |
 | `/api/push/<token>` | 快速通知 URL（GET / POST，不需要登录） |
-| `/inbound/wechat` | 微信公众号回调（签名校验用 `config.json` 的 `wechat_token`） |
+| `/inbound/wechat` | 微信公众号回调（签名校验用 `data/config.json` 的 `wechat_token`） |
 | `/console/sw.js`、`/console/manifest.webmanifest` | WebPush 的 service worker；路径不能变，已有订阅绑在上面 |
 
 inbound：用户在微信 / iLink / Telegram 发的消息按前缀（或 fallback）路由到 App。App 在 `moe.yaml` 声明：

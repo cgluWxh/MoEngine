@@ -89,7 +89,7 @@ moe-core --root /root/Programs/MoEngine
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--root` | 当前目录 | 包含 `apps/`、`data/`、`config.json` |
+| `--root` | 当前目录 | 包含 `apps/`、`data/`；配置文件是 `data/config.json` |
 | `--listen` | `127.0.0.1:4532` | HTTP 入口；前面的反向代理提供 TLS，并保留原始 `Host` |
 | `--internal-listen` | `127.0.0.1:4531` | 内部接口，只能是本机地址 |
 | `--app-ports` | `20000-20999` | 自动分配给应用的端口范围 |
@@ -97,7 +97,7 @@ moe-core --root /root/Programs/MoEngine
 | `--channel-polling` | `true` | 是否轮询 iLink / Telegram。**用线上数据的副本测试时必须设成 `false`**，否则会抢走线上机器人的消息 |
 | `--default-tz` | `config.json` 的 `default_timezone` | `moe.yaml` 里 cron 没写 `tz` 时用的时区 |
 
-`config.json`（含密钥，不要提交）里 core 读 `public_origin`（平台地址，决定登录跳转和应用域名的协议）、`app_hostname_suffix`（应用域名后缀，默认是平台域名去掉 `app.`）、`default_timezone`，以及通知渠道的密钥。改了要重启 core。
+`data/config.json`（含密钥，不要提交；随 `data/` 一起备份）里 core 读 `public_origin`（平台地址，决定登录跳转和应用域名的协议）、`app_hostname_suffix`（应用域名后缀，默认是平台域名去掉 `app.`）、`default_timezone`，以及通知渠道的密钥。改了要重启 core。
 
 **反向代理的前提**：把平台域名和所有应用域名（通常是 `*.<后缀>` 通配）转给 `127.0.0.1:4532`，**保留原始 `Host`**，证书和 DNS 也是通配的。core 自己不处理 TLS。
 

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -25,9 +24,9 @@ func migrateUsers(ctx context.Context, c *config, a *auth.Service, enginePath st
 	var cfg struct {
 		AdminUserIDs []int64 `json:"admin_user_ids"`
 	}
-	if data, err := os.ReadFile(filepath.Join(c.root, "config.json")); err == nil {
+	if data, err := os.ReadFile(c.configPath); err == nil {
 		if err := json.Unmarshal(data, &cfg); err != nil {
-			return fmt.Errorf("config.json: %w", err)
+			return fmt.Errorf("%s: %w", c.configPath, err)
 		}
 	}
 	if len(cfg.AdminUserIDs) == 0 {
