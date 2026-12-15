@@ -109,6 +109,11 @@ export function Overview() {
             {st.started_at && <div className="mt-1 text-xs text-muted">启动于 {timeAgo(st.started_at)}</div>}
           </Item>
           <Item label="类型">{KIND_LABELS[app.kind] ?? app.kind}</Item>
+          {app.port > 0 && (
+            <Item label="端口">
+              <span className="font-mono">{app.port}</span>
+            </Item>
+          )}
           {!noProxy(app) && (
             <Item label="地址" wide>
               {(app.hosts ?? []).length === 0 ? (

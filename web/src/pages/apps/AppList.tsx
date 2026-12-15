@@ -15,7 +15,7 @@ import { sourceLabel } from './helpers'
 function AppRow({ app, active, showOwner }: { app: AppInfo; active: boolean; showOwner: boolean }) {
   const look = appLook(app)
   const host = app.hosts?.[0]
-  const meta = [showOwner && app.owner ? `@${app.owner}` : null, sourceLabel(app), host].filter(Boolean).join(' · ')
+  const meta = [showOwner && app.owner ? `@${app.owner}` : null, sourceLabel(app), host, app.port > 0 ? `:${app.port}` : null].filter(Boolean).join(' · ')
   return (
     <motion.li layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
       <Link
@@ -41,10 +41,26 @@ function AppRow({ app, active, showOwner }: { app: AppInfo; active: boolean; sho
   )
 }
 
+type Sort = 'updated' | 'port'
+
+const updatedAt = (a: AppInfo) => Date.parse(a.last_deploy?.created_at ?? '') || 0
+
+/** 出问题的（失败、等待重启等）置顶；然后最近更新在前（用最近一次部署的时间；没有部署记录的排在后面），外部应用在最下面；或者按端口从小到大，没有端口的在最后。 */
+const sorters: Record<Sort, (a: AppInfo, b: AppInfo) => number> = {
+  updated: (a, b) => attention(appLook(a)) - attention(appLook(b)) || Number(a.external) - Number(b.external) || updatedAt(b) - updatedAt(a) || a.id.localeCompare(b.id),
+  port: (a, b) => (a.port || Infinity) - (b.port || Infinity) || a.id.localeCompare(b.id),
+}
+
+function useSort() {
+  const [sort, set] = useState<Sort>(() => (localStorage.getItem('apps-sort') === 'port' ? 'port' : 'updated'))
+  return [sort, (next: Sort) => (localStorage.setItem('apps-sort', next), set(next))] as const
+}
+
 export function AppList({ activeId }: { activeId?: string }) {
   const apps = useApps()
   const me = useMe()
   const [query, setQuery] = useState('')
+  const [sort, setSort] = useSort()
   const [scope, setScope] = useState<'all' | 'mine'>('all')
   const [creating, setCreating] = useState(false)
   const admin = !!me.data?.is_admin
@@ -54,8 +70,8 @@ export function AppList({ activeId }: { activeId?: string }) {
     return (apps.data ?? [])
       .filter((a) => scope === 'all' || a.owner_id === me.data?.id)
       .filter((a) => !q || a.id.includes(q) || (a.owner ?? '').toLowerCase().includes(q) || (a.hosts ?? []).some((h) => h.includes(q)))
-      .sort((a, b) => attention(appLook(a)) - attention(appLook(b)) || a.id.localeCompare(b.id))
-  }, [apps.data, query, scope, me.data?.id])
+      .sort(sorters[sort])
+  }, [apps.data, query, scope, sort, me.data?.id])
 
   return (
     <div>
@@ -75,7 +91,10 @@ export function AppList({ activeId }: { activeId?: string }) {
           <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索应用、域名或用户" className={cn(inputClass, 'pl-10')} />
         </div>
-        {admin && <Segmented value={scope} onChange={setScope} options={[{ value: 'all', label: '全部' }, { value: 'mine', label: '我的' }]} />}
+        <div className="flex flex-wrap items-center gap-2">
+          {admin && <Segmented value={scope} onChange={setScope} options={[{ value: 'all', label: '全部' }, { value: 'mine', label: '我的' }]} />}
+          <Segmented value={sort} onChange={setSort} options={[{ value: 'updated', label: '最近更新' }, { value: 'port', label: '端口' }]} />
+        </div>
       </div>
 
       {apps.isPending ? (
