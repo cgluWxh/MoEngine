@@ -17,10 +17,10 @@
 不属于 MoEngine 体系的程序（navidrome、filebrowser、frpc、sshd 等）也能由 core 反向代理、启停、收日志。放在 `apps/<名字>/`，配置文件叫 `moe_external.yaml`（和 `current/moe.yaml` 二选一）；目录里放程序本身，没有部署、git 刷新和 `build`，更新程序就是自己替换文件再重启。只有管理员能管，`moe delete` 也删不了。
 
 ```yaml moe_external.yaml
-hosts: [music]        # 默认目录名，拼 .<平台域名>；没有 port 时忽略
-port: 4533            # 写了才反向代理；core 不分配端口
-access: public        # 写了 port 就必填：public | login | private
-health: /ping         # 默认 GET /
+port: 4533            # 程序占用的端口；core 不分配。只写 port 不会反向代理
+access: public        # 写了才反向代理：public | login | private（需要 port）
+hosts: [music]        # 反向代理时的域名，默认目录名，拼 .<平台域名>
+health: /ping         # 反向代理时启动和状态检查的路径，默认 GET /
 run: ./navidrome      # 方式 A：core 直接管（前台运行）
 dir: .                # 工作目录，默认应用目录
 env:
@@ -42,10 +42,10 @@ log_file: /var/log/frpc.log         # 供控制台和 moe logs 读取
 
 | 字段 | 说明 |
 |---|---|
-| `hosts` | 域名前缀列表，默认目录名；不含点的拼上平台的应用域名后缀；没有 `port` 时忽略 |
-| `port` | 程序自己监听的端口（`127.0.0.1`）；写了才反向代理；core 不分配 |
-| `access` | 写了 `port` 就必填：`public`、`login`、`private` |
-| `health` | 启动和状态检查的路径，默认 `/` |
+| `port` | 程序占用的端口（`127.0.0.1`）。写了就显示在控制台、参与端口排序和冲突检查（不能和平台、其他应用重复，也不会被自动分配占用），没有 `status` 时用它判断是否在运行；core 不分配。**只写 `port` 不会反向代理** |
+| `access` | 写了才反向代理，需要同时写 `port`：`public`、`login`、`private` |
+| `hosts` | 反向代理的域名前缀列表，默认目录名；不含点的拼上平台的应用域名后缀；需要 `access` |
+| `health` | 反向代理时启动和状态检查的路径，默认 `/`；需要 `access` |
 | `run` / `control` | 进程管理方式，见下，不能同时写 |
 | `dir` | 工作目录，默认应用目录；相对路径从应用目录算 |
 | `env` | 环境变量，只用于 `run`；不能设 `PORT`、`DATA_DIR`、`MOE_*` |
@@ -57,11 +57,11 @@ log_file: /var/log/frpc.log         # 供控制台和 moe logs 读取
 
 - **`run`（A）：** core 直接管。前台进程；日志进 `data/logs/<名字>.log`；崩溃自动重启；core 退出时一起停（core 更新重启时它也会重启）。有 `DATA_DIR`（`data/apps/<名字>/`，权限 700）：在 `run` 里用 `$DATA_DIR` 告诉程序把数据放这里，就随整个 `data/` 备份，例如 `run: exec ./fb -d "$DATA_DIR/filebrowser.db"`；占空间又能重新生成的缓存不要放进去。环境变量只有 `PATH` 等白名单加 `env` 里写的。**不要把密钥写进 `run` 命令行**：core 会把完整命令写进日志。
 - **`control`（B）：** 调用脚本。core 只执行三条命令，进程由脚本守护，所以 core 重启服务不断。适合隧道（frpc）、带密钥的服务和系统服务。core 只在启动时和 `enable` 时，状态不是运行就执行 `start`（`autostart: false` 时启动时不执行，开机顺序仍由原来的启动脚本负责）；崩了不会拉起；core 退出时不执行 `stop`。脚本的输出写临时文件而不是管道（start-stop-daemon 留下的后台进程会占着管道），命令最多等 60 秒。
-- **只代理：** 什么都不写。
+- **只代理：** 什么都不写（`run` 和 `control` 都没有）。
 
-没写 `port` 的（frpc、sshd）是纯进程管理：没有域名和访问控制。
+没写 `access` 的（frpc、sshd）是纯进程管理：没有域名和访问控制；程序占着端口的话写上 `port` 即可，会显示出来并避免被别的应用占用。
 
-网关对外部应用**原样透传**：不拦截 `/auth` 和 `/_moe`（navidrome 自己用 `/auth/login`），不写 `X-Moe-*` 头。`access` 不是 `public` 时前面加 MoEngine 登录，登录接口在 `/_moe/auth/` 下。`access` 必填，避免把原本只在本机的服务误公开；手机客户端走不了浏览器登录，这类只能 `public`。有访问控制的程序必须只监听 `127.0.0.1`。端口不能和平台、其他应用冲突，也不会被自动分配占用。
+网关对外部应用**原样透传**：不拦截 `/auth` 和 `/_moe`（navidrome 自己用 `/auth/login`），不写 `X-Moe-*` 头。`access` 不是 `public` 时前面加 MoEngine 登录，登录接口在 `/_moe/auth/` 下。反向代理必须显式写 `access`（只写 `port` 不会公开），避免把原本只在本机的服务误公开；手机客户端走不了浏览器登录，这类只能 `public`。有访问控制的程序必须只监听 `127.0.0.1`。端口不能和平台、其他应用冲突，也不会被自动分配占用。
 
 ## 启动、停止、启用、禁用
 

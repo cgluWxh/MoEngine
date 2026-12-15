@@ -38,8 +38,17 @@ func TestParseExternal(t *testing.T) {
 		t.Errorf("%+v %v", e, err)
 	}
 
+	// 只占端口：没有代理、域名和健康检查。
+	if e, err = ParseExternal([]byte("port: 1080\nrun: ./ss\n"), "ss"); err != nil || e.HasProxy() || e.Port != 1080 || len(e.Hosts) != 0 || e.Health != "" {
+		t.Errorf("port only: %+v %v", e, err)
+	}
+	if e, err = ParseExternal([]byte("port: 8080\naccess: login\n"), "web"); err != nil || !e.HasProxy() {
+		t.Errorf("proxy: %+v %v", e, err)
+	}
+
 	for name, bad := range map[string]string{
-		"no access":         "port: 1000\n",
+		"hosts no access":   "port: 1000\nhosts: [a]\n",
+		"health no access":  "port: 1000\nhealth: /x\n",
 		"bad access":        "port: 1000\naccess: maybe\n",
 		"hosts no port":     "hosts: [a]\nrun: x\n",
 		"access no port":    "access: public\nrun: x\n",

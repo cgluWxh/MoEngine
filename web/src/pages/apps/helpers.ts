@@ -27,7 +27,7 @@ export function sourceLabel(app: Pick<AppInfo, 'source'>): string {
   }
 }
 
-/** 没有端口的外部应用（ssh、frpc 这类）：没有域名、访问控制和成员。 */
-export const noProxy = (app: AppInfo) => app.external && !app.port
+/** 没有反向代理的外部应用（ssh、frpc 这类，没写 access）：没有域名、访问控制和成员。有代理时 hosts 一定非空。 */
+export const noProxy = (app: AppInfo) => app.external && (app.hosts ?? []).length === 0
 
 export const isRunning = (app: AppInfo) => app.status.state === 'running' || app.status.state === 'starting'

@@ -101,7 +101,7 @@ func (m *Manager) startExternal(app *App) error {
 		AppID:       app.ID,
 		Dir:         ext.Dir,
 		Command:     ext.Run,
-		Port:        ext.Port,
+		Port:        proxyPort(ext), // 只占端口、不代理的程序不一定是 HTTP，不做 HTTP 健康检查
 		HealthPath:  ext.Health,
 		StopTimeout: time.Duration(ext.Stop.Timeout),
 		Env:         env,
@@ -110,12 +110,19 @@ func (m *Manager) startExternal(app *App) error {
 	return nil
 }
 
+func proxyPort(ext *manifest.External) int {
+	if ext.HasProxy() {
+		return ext.Port
+	}
+	return 0
+}
+
 // Upstream 返回外部应用要反向代理到的端口，以及现在能不能转发。
 // run 方式要等通过健康检查；脚本方式和只代理的不判断，连不上时由代理返回 502。
 func (m *Manager) Upstream(app *App) (port int, up bool) {
 	ext := app.External
 	switch {
-	case ext == nil || ext.Port == 0:
+	case ext == nil || !ext.HasProxy():
 		return 0, false
 	case app.Manifest != nil && app.Manifest.HasBackend():
 		return m.sup.Running(app.ID)
@@ -173,7 +180,7 @@ func (m *Manager) syncControllers(next map[string]*App, result *ReloadResult) {
 		if app.Manifest == nil || ext == nil || ext.Run != "" || m.controls[id] != nil {
 			continue
 		}
-		if ext.Control == nil && !ext.HasProxy() {
+		if ext.Control == nil && ext.Port == 0 {
 			continue // 没有可管的，也没有可查的
 		}
 		c := newController(m, id, ext)
@@ -246,7 +253,7 @@ func (c *controller) check(ctx context.Context) supervisor.State {
 		default:
 			c.set(supervisor.StateStopped, firstLine(out))
 		}
-	case c.ext.HasProxy():
+	case c.ext.Port != 0:
 		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(c.ext.Port)), 2*time.Second)
 		if err != nil {
 			c.set(supervisor.StateStopped, "")

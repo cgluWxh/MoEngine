@@ -375,13 +375,15 @@ func TestExternalConfigErrors(t *testing.T) {
 	// 端口和另一个外部应用、平台冲突。
 	writeExternal(t, e.appsDir, "dup", "port: "+strconv.Itoa(e.ext.open)+"\naccess: public\n", map[string]string{})
 	writeExternal(t, e.appsDir, "platform", "port: 41000\naccess: public\n", map[string]string{})
+	// 只占端口、不代理的程序也参与冲突检查。
+	writeExternal(t, e.appsDir, "portonly", "port: "+strconv.Itoa(e.ext.open)+"\n", map[string]string{})
 	// 目录里同时有两种配置。
 	writeApp(t, e.appsDir, "both", "name: both\n", nil)
 	writeExternal(t, e.appsDir, "both", "port: "+strconv.Itoa(freePort(t))+"\naccess: public\n", map[string]string{})
 	// 主机名和别的应用重复。
 	writeExternal(t, e.appsDir, "samehost", "port: "+strconv.Itoa(freePort(t))+"\naccess: public\nhosts: [api]\n", map[string]string{})
 	result := e.manager.Reload(ctx)
-	for id, want := range map[string]string{"dup": "already used by the external app", "platform": "platform", "both": "keep only one", "samehost": "already used by"} {
+	for id, want := range map[string]string{"dup": "already used by the external app", "portonly": "already used by the external app", "platform": "platform", "both": "keep only one", "samehost": "already used by"} {
 		if !strings.Contains(result.Errors[id], want) {
 			t.Errorf("%s: %q, want %q", id, result.Errors[id], want)
 		}

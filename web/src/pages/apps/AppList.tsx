@@ -33,7 +33,7 @@ function AppRow({ app, active, showOwner }: { app: AppInfo; active: boolean; sho
             {!app.enabled && <Chip>已禁用</Chip>}
             {look.tone === 'danger' && <Chip tone="danger">{look.label}</Chip>}
           </div>
-          {meta && <div className="mt-0.5 truncate text-[13px] text-muted">{meta}</div>}
+          {meta && <div className="mt-0.5 line-clamp-2 text-[13px] break-all text-muted">{meta}</div>}
         </div>
         <ChevronRight className="size-4 shrink-0 text-muted md:hidden" />
       </Link>

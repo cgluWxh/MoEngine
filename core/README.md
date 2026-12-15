@@ -197,10 +197,10 @@ App 后端必须监听 `127.0.0.1:$PORT`。进程拿到的环境变量只有 `PA
 不属于 MoEngine 体系的程序（navidrome、filebrowser、frpc 等）也能让 core 反向代理、启停、收日志。放在 `apps/<id>/` 下，配置文件叫 `moe_external.yaml`（和 `current/moe.yaml` 二选一）；目录里放程序本身即可，没有部署、git 刷新和 `build`，更新程序就是自己替换文件再重启。
 
 ```yaml
-hosts: [music]        # 可选，默认目录名，拼 .831.moe；没有 port 时忽略
-port: 4533            # 可选。写了才反向代理，core 不分配端口
-access: public        # 写了 port 就必填：public | login | private
-health: /ping         # 可选，默认 GET /
+port: 4533            # 可选。程序占用的端口，core 不分配；显示、排序、冲突检查都用它。只写 port 不反向代理
+access: public        # 可选。写了才反向代理（需要 port）：public | login | private
+hosts: [music]        # 反向代理时的域名，默认目录名，拼 .831.moe
+health: /ping         # 反向代理时的检查路径，默认 GET /
 
 # 进程管理，三选一；都不写 = 只反向代理，进程由别的东西管
 run: ./navidrome      # A：core 直接管（前台运行），日志进 data/logs/<id>.log，崩溃自动重启，core 退出时一起停
@@ -214,13 +214,13 @@ dir: .                # 可选，工作目录，默认应用目录
 env: {ND_ADDRESS: 127.0.0.1}   # 仅 A
 ```
 
-- 没写 `port` 的（frpc、ssserver）是纯进程管理：没有域名和访问控制。
-- 网关原样透传：**不拦截 `/auth` 和 `/_moe`**（navidrome 自己用 `/auth/login`），不写 `X-Moe-*` 头。`access` 不是 public 时前面加 MoEngine 登录，登录接口在 `/_moe/auth/` 下。`access` 必填，避免误公开。
+- 没写 `access` 的（frpc、ssserver）是纯进程管理：没有域名和访问控制；写了 `port` 的会显示端口、参与冲突检查，没有 `status` 脚本时也用它判断运行状态。
+- 网关原样透传：**不拦截 `/auth` 和 `/_moe`**（navidrome 自己用 `/auth/login`），不写 `X-Moe-*` 头。`access` 不是 public 时前面加 MoEngine 登录，登录接口在 `/_moe/auth/` 下。反向代理必须显式写 `access`（只写 `port` 不会公开），避免误公开。
 - 有访问控制时程序必须只监听 `127.0.0.1`，否则直接访问端口就绕过了。
 - 方式 A 的程序有 `DATA_DIR`（`data/apps/<id>/`，core 建好，权限 700），在 `run` 里用 `$DATA_DIR` 告诉程序把数据放这里，就会随整个 `data/` 一起备份；占空间又能重新生成的缓存不要放进去。例：`run: exec ./fb -d "$DATA_DIR/filebrowser.db"`。没有 `MOE_APP_URL`、内部接口 token 等 MoEngine 的东西。
 - 方式 B：core 只在启动时和 `enable` 时，状态不是运行就执行 `start`（`autostart: false` 时启动时不执行，开机顺序仍由原来的启动脚本负责）；崩了不会拉起。脚本输出写临时文件而不是管道（start-stop-daemon 留下的后台进程会占着管道），命令最多等 60 秒。
 - **不要把密钥写进 A 的 `run`**：core 会把完整命令写进日志，管理员能看到。有密钥的服务用 B。
-- 外部应用的端口不会被自动分配占用，也不能和平台或其他应用的端口冲突。
+- 外部应用写了 `port`（不管代理与否）就不会被自动分配占用，也不能和平台或其他应用的端口冲突。
 
 ## 启用、禁用、启动、停止
 

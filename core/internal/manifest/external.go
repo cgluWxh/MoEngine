@@ -59,8 +59,9 @@ type Control struct {
 // StartOnBoot 表示 core 启动时，脚本方式的服务没在运行就执行 start。
 func (e *External) StartOnBoot() bool { return e.AutoStart == nil || *e.AutoStart }
 
-// HasProxy 表示有端口要反向代理。
-func (e *External) HasProxy() bool { return e.Port != 0 }
+// HasProxy 表示要反向代理：写了 access。只写 port 的应用只是占着这个端口（显示、冲突检查、状态检查），
+// 没有域名，也不对外转发；要对外暴露必须显式写 access，避免把原本只在本机的服务误公开。
+func (e *External) HasProxy() bool { return e.Access != "" }
 
 // LoadExternal 读取 dir 下的 moe_external.yaml。id 是目录名。
 func LoadExternal(dir, id string) (*External, error) {
@@ -111,14 +112,18 @@ func (e *External) normalize(id string) error {
 	if e.Control != nil && (strings.TrimSpace(e.Control.Start) == "" || strings.TrimSpace(e.Control.Stop) == "") {
 		return errors.New("control needs both start and stop")
 	}
-	if e.Port != 0 {
-		if e.Port < 1 || e.Port > 65535 {
-			return fmt.Errorf("port must be between 1 and 65535")
+	if e.Port != 0 && (e.Port < 1 || e.Port > 65535) {
+		return errors.New("port must be between 1 and 65535")
+	}
+	if e.Access != "" || len(e.Hosts) > 0 || e.Health != "" {
+		if e.Access == "" {
+			return errors.New("hosts and health need access (public, login or private)")
+		}
+		if e.Port == 0 {
+			return errors.New("access needs port")
 		}
 		switch e.Access {
 		case AccessPublic, AccessLogin, AccessPrivate:
-		case "":
-			return errors.New("access is required when port is set (public, login or private)")
 		default:
 			return errors.New("access must be public, login or private")
 		}
@@ -143,8 +148,6 @@ func (e *External) normalize(id string) error {
 		case !strings.HasPrefix(e.Health, "/"):
 			return errors.New("health must start with /")
 		}
-	} else if len(e.Hosts) > 0 || e.Access != "" || e.Health != "" {
-		return errors.New("hosts, access and health need port")
 	}
 	if e.Run == "" && len(e.Env) > 0 {
 		return errors.New("env needs run")

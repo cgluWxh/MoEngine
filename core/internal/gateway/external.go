@@ -54,7 +54,7 @@ func (g *Gateway) serveExternal(w http.ResponseWriter, r *http.Request, app *app
 		}
 	}
 	port, up := g.opts.Apps.Upstream(app)
-	if app.External.Port == 0 {
+	if !app.External.HasProxy() {
 		http.NotFound(w, r)
 		return
 	}

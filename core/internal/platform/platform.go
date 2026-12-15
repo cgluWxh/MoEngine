@@ -759,7 +759,7 @@ func (h *Handler) view(ctx context.Context, app *apps.App, fresh bool) (appView,
 		if ext.Control != nil {
 			v.Command = ext.Control.Start
 		}
-		if v.Managed || ext.HasProxy() {
+		if v.Managed || ext.Port != 0 {
 			v.Status = h.opts.Apps.Status(app.ID)
 		}
 		return v, nil
