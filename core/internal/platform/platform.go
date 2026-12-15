@@ -11,6 +11,7 @@ import (
 	"errors"
 	"html/template"
 	"log/slog"
+	"moengine/core/internal/version"
 	"net/http"
 	"net/url"
 	"slices"
@@ -643,7 +644,7 @@ func (h *Handler) accountError(w http.ResponseWriter, err error) bool {
 // ---- 当前用户 ----
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request, user *auth.User) {
-	writeJSON(w, http.StatusOK, map[string]any{"user": user})
+	writeJSON(w, http.StatusOK, map[string]any{"user": user, "server_version": version.Version})
 }
 
 func (h *Handler) setTimezone(w http.ResponseWriter, r *http.Request, user *auth.User) {

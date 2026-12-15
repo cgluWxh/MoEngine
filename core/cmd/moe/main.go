@@ -52,6 +52,10 @@ Data (owner and admins; for debugging live data)
   moe curl [-X M] [-d body] [-H 'N: v'] [-i] <path>
                                   call the app itself as yourself (an owner)
 
+moe itself
+  moe version                     this moe's version (and the server's, when logged in)
+  moe update [--check] [--force]  update moe from the latest GitHub release
+
 Local
   moe init [name] [--kind static|flask]
                                   create a new project here (moe.yaml, example, AGENTS.md)
@@ -87,6 +91,8 @@ func run(args []string) error {
 		return runDev(args[1:])
 	case "login", "logout", "whoami", "deploy", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
 		return runRemote(args[0], args[1:])
+	case "version", "update":
+		return runSelf(args[0], args[1:])
 	case "init":
 		return runInit(args[1:])
 	case "check":

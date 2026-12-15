@@ -19,6 +19,8 @@ MoEngine 是自托管的小应用平台，跑在一台共用的服务器上。�
 6. `moe deploy` 发布；用 `moe status`、`moe logs`、`moe deploys` 确认。
 7. 以后改动重复 5–6。线上的密钥和配置用 `moe env set`。线上数据有问题时，用 `moe kv`、`moe files`、`moe data`、`moe sql`、`moe curl` 查看（`moe guide data`），改之前先问用户。
 
+`moe version` 看版本，`moe update` 从 GitHub release 更新 `moe` 自己（`--check` 只看有没有新版本）。指南的内容跟着 `moe` 走，命令对不上时先 `moe update`。
+
 ## 最重要的规则
 
 - **不要自己做账号系统。** 登录、会话、权限由平台处理；后端从请求头里拿到用户（`moe guide auth`）。

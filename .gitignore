@@ -21,7 +21,7 @@ core/bin/
 # local planning notes
 plans/
 
-# web console build output (yarn build, see build.sh); only the placeholder is tracked
+# web console build output (yarn build, see run.sh); only the placeholder is tracked
 core/internal/platform/webdist/*
 !core/internal/platform/webdist/.gitkeep
 web/node_modules/

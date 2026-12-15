@@ -120,6 +120,17 @@ func (c *Client) WhoAmI(ctx context.Context) error {
 	return nil
 }
 
+// ServerVersion 返回服务器（moe-core）的版本；没登录或服务器太旧时返回空。
+func (c *Client) ServerVersion(ctx context.Context) string {
+	var me struct {
+		Version string `json:"server_version"`
+	}
+	if c.Config.Token == "" || c.call(ctx, http.MethodGet, "/api/v1/me", nil, &me) != nil {
+		return ""
+	}
+	return me.Version
+}
+
 // Notify 给自己发一条通知（moe dev --notify）。
 func (c *Client) Notify(ctx context.Context, app, title, body, link string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)

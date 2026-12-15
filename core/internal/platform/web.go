@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// webdist 是 web/ 里 yarn build 的产物（见 build.sh），不进 git，目录里只有一个占位文件，
+// webdist 是 web/ 里 yarn build 的产物（见 run.sh），不进 git，目录里只有一个占位文件，
 // 保证没构建前 go build 和 go test 也能通过。
 //
 //go:embed all:webdist
@@ -38,7 +38,7 @@ func (h *webHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		name = "index.html"
 		if data, err = fs.ReadFile(h.dist, name); err != nil {
-			http.Error(w, "控制台前端还没有构建：在仓库根目录运行 ./build.sh（或 cd web && yarn build）后重新编译 moe-core。", http.StatusServiceUnavailable)
+			http.Error(w, "控制台前端还没有构建：在仓库根目录运行 ./run.sh build（或 cd web && yarn build）后重新编译 moe-core。", http.StatusServiceUnavailable)
 			return
 		}
 	}

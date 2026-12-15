@@ -1,0 +1,50 @@
+# 推送 v* 标签时编译 moe 命令行并发布到 GitHub Releases：
+#   git tag v0.1.0 && git push origin v0.1.0
+# 产物 moe_<os>_<arch>.tar.gz（里面只有 moe）和 checksums.txt；install.sh 和 moe update 都从这里下载。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Test
+        working-directory: core
+        run: go vet ./... && go test ./...
+
+      - name: Build
+        working-directory: core
+        env:
+          CGO_ENABLED: "0"
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -e
+          mkdir -p ../dist
+          for target in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64; do
+            os=${target%/*}; arch=${target#*/}
+            dir=$(mktemp -d)
+            GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags="-s -w -X moengine/core/internal/version.Version=$VERSION" \
+              -o "$dir/moe" ./cmd/moe
+            tar -C "$dir" -czf "../dist/moe_${os}_${arch}.tar.gz" moe
+          done
+          cd ../dist
+          sha256sum *.tar.gz > checksums.txt
+          cat checksums.txt
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes

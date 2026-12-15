@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"moengine/core/internal/version"
 	"net"
 	"net/http"
 	"net/url"
@@ -81,7 +82,12 @@ func loadConfig() (*config, error) {
 	flag.StringVar(&publicOrigin, "public-origin", "", "platform origin (default: public_origin in config.json)")
 	flag.StringVar(&c.appSuffix, "app-suffix", "", "suffix for bare app hostnames (default: app_hostname_suffix in config.json)")
 	flag.StringVar(&portRange, "app-ports", "20000-20999", "range for automatically assigned app ports")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("moe-core", version.Version)
+		os.Exit(0)
+	}
 
 	root, err := filepath.Abs(c.root)
 	if err != nil {
@@ -257,6 +263,7 @@ func run() error {
 		return fmt.Errorf("recover deploys: %w", err)
 	}
 	result := manager.Reload(context.Background())
+	logger.Info("moe-core started", "version", version.Version)
 	logger.Info("apps loaded", "apps", len(manager.List()), "started", result.Started, "errors", result.Errors)
 	logger.Info("moe-core listening", "listen", c.listen, "platform", c.publicOrigin.String(),
 		"app_suffix", c.appSuffix, "internal", c.internal, "default_tz", c.defaultTZ)

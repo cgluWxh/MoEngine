@@ -47,8 +47,11 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 源码在仓库根的 `web/`（React + Vite + TypeScript + Tailwind v4 + Radix + TanStack Query + motion）。产物输出到 `core/internal/platform/webdist/`（不进 git），由 `go:embed` 打进 `moe-core`；没构建时 `/console/` 提示“前端还没构建”，`go build` 和 `go test` 照常能过。
 
 ```bash
-./build.sh            # yarn build，再编译本机的 moe-core 和 moe
-./build.sh arm64      # 同时编译 linux/arm64（前端和架构无关，只构建一次）
+./run.sh              # 构建前端、moe-core 和 moe，然后在本机运行 moe-core（本地测试）
+./run.sh test         # go vet、go test、前端的类型检查和测试
+./run.sh build        # 只构建
+./run.sh build arm64  # 同时编译 linux/arm64（前端和架构无关，只构建一次）
+./release.sh patch    # 发布 moe 命令行：检查、测试、打 v* 标签并推送，GitHub Actions 发布 release
 cd web && yarn dev    # 本地开发：Vite 在 :5173，/api 等代理到本机 moe-core（MOE_DEV_TARGET / MOE_DEV_HOST 可改）
 yarn typecheck && yarn test
 ```
