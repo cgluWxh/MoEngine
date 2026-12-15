@@ -4,61 +4,35 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
-	"moengine/core/internal/applog"
+	"moengine/core/internal/apps"
+	"moengine/core/internal/auth"
 	"moengine/core/internal/identity"
-	"moengine/core/internal/services"
-	"moengine/core/internal/supervisor"
+	"moengine/core/internal/notify"
 )
 
 const testWechatToken = "test-wechat-token"
 
-// startServices 用仓库里的 services/ 和 .venv 拉起 moe-services（不轮询渠道，配置里没有真实密钥）。
-func startServices(t *testing.T, root, dataDir, internalURL string) *services.Services {
+func startNotify(t *testing.T, dataDir string, manager *apps.Manager, authService *auth.Service) *notify.Service {
 	t.Helper()
-	repo, _ := filepath.Abs("../../..")
-	python := filepath.Join(repo, ".venv", "bin", "python")
-	if _, err := os.Stat(python); err != nil {
-		t.Skip("no .venv at the repository root; moe-services tests need it")
-	}
-	config := filepath.Join(root, "config.json")
-	os.WriteFile(config, []byte(`{"wechat_token": "`+testWechatToken+`"}`), 0o644)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	svc, err := notify.New(notify.Options{
+		Database: filepath.Join(dataDir, "services.sqlite"),
+		Config:   notify.Config{WeChatToken: testWechatToken},
+		Apps:     notify.CoreApps{Manager: manager, Auth: authService},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	listen := l.Addr().String()
-	l.Close()
-	logPath := filepath.Join(dataDir, "logs", "moe-services.log")
-	log, err := applog.Open(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc, err := services.Start(services.Options{
-		Dir: filepath.Join(repo, "services"), Python: python, Listen: listen, DataDir: dataDir,
-		ConfigPath: config, InternalURL: internalURL, Polling: false, Marker: "gateway-test-svc-" + t.Name(),
-	}, log)
-	if err != nil {
+	if err := svc.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Stop)
-	deadline := time.Now().Add(20 * time.Second)
-	for svc.Status().State != supervisor.StateRunning {
-		if time.Now().After(deadline) {
-			data, _ := os.ReadFile(logPath)
-			t.Fatalf("moe-services not running: %+v\n%s", svc.Status(), data)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 	return svc
 }
 
@@ -69,8 +43,8 @@ func wechatQuery(timestamp, nonce string) string {
 	return url.Values{"signature": {hex.EncodeToString(sum[:])}, "timestamp": {timestamp}, "nonce": {nonce}}.Encode()
 }
 
-func TestServices(t *testing.T) {
-	e := setup(t, withServices)
+func TestNotifications(t *testing.T) {
+	e := setup(t, withNotify)
 	cookie := map[string]string{"Cookie": identity.CookieName + "=" + e.login("carol", "password-carol")}
 	write := map[string]string{"Cookie": cookie["Cookie"], "Origin": platformOrigin, "Content-Type": "application/json"}
 	call := func(method, path, body string, header map[string]string, want int) map[string]any {
@@ -84,17 +58,9 @@ func TestServices(t *testing.T) {
 		return out
 	}
 
-	// 登录和 Origin 由 core 检查；services 不接受绕过 core 的请求。
+	// 登录和 Origin 在平台层检查。
 	call("GET", "/api/v1/notifications/endpoints", "", nil, http.StatusUnauthorized)
 	call("POST", "/api/v1/notifications/endpoints", `{}`, map[string]string{"Cookie": cookie["Cookie"], "Origin": "https://evil.example"}, http.StatusForbidden)
-	direct, err := http.Get(e.services.URL.String() + "/api/v1/notifications/endpoints")
-	if err != nil {
-		t.Fatal(err)
-	}
-	direct.Body.Close()
-	if direct.StatusCode != http.StatusForbidden {
-		t.Fatalf("direct request to services: %d", direct.StatusCode)
-	}
 	spoofed := map[string]string{"Cookie": cookie["Cookie"], "X-Moe-User-Id": itoa(e.users["alice"].ID)}
 	if list := call("GET", "/api/v1/notifications/endpoints", "", spoofed, http.StatusOK)["endpoints"].([]any); len(list) != 0 {
 		t.Fatalf("carol sees endpoints: %v", list)
@@ -119,8 +85,7 @@ func TestServices(t *testing.T) {
 	r := e.do(req{method: "POST", host: "app.test.local", path: "/inbound/wechat?" + wechatQuery("1700000000", "n1"), body: xml})
 	want := "inbound@" + itoa(e.users["carol"].ID) + ": hello"
 	if r.status != http.StatusOK || !strings.Contains(r.body, want) {
-		logs, _ := os.ReadFile(filepath.Join(e.appsDir, "..", "data", "logs", "moe-services.log"))
-		t.Fatalf("wechat inbound: %d %s (want %q)\n%s", r.status, r.body, want, logs)
+		t.Fatalf("wechat inbound: %d %s (want %q)", r.status, r.body, want)
 	}
 	// 同一条消息重复投递不再处理。
 	if r := e.do(req{method: "POST", host: "app.test.local", path: "/inbound/wechat?" + wechatQuery("1700000001", "n2"), body: xml}); strings.Contains(r.body, want) {
@@ -161,13 +126,6 @@ func TestServices(t *testing.T) {
 	sort.Strings(titles)
 	if strings.Join(titles, ",") != "default|Ping,worker|Worker: Done" {
 		t.Fatalf("history: %v", titles)
-	}
-
-	// 内部接口里 services 专用的部分，App 的 token 用不了。
-	apps, _ := http.NewRequest("GET", e.internalURL+"/v1/services/apps", nil)
-	apps.Header.Set("Authorization", "Bearer "+tok.Token)
-	if res, err := http.DefaultClient.Do(apps); err != nil || res.StatusCode != http.StatusNotFound {
-		t.Fatalf("app token on services api: %v %v", res, err)
 	}
 
 	// PWA 资源不需要登录（service worker 更新时可能没有会话）。

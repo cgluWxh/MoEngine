@@ -142,7 +142,7 @@ func (m *Manifest) normalize() error {
 	if !namePattern.MatchString(m.Name) {
 		return fmt.Errorf("name %q must be 1-40 lowercase letters, digits or '-'", m.Name)
 	}
-	if m.Name == "moe-services" || m.Name == "moengine-console" {
+	if m.Name == "moe-notify" || m.Name == "moengine-console" {
 		return fmt.Errorf("name %q is reserved by the platform", m.Name)
 	}
 	if len(m.Hosts) == 0 {

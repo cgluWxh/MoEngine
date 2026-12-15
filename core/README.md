@@ -6,8 +6,8 @@ MoEngine v2 的核心进程，设计见 `../plans/2026-12-14-moe-v2.md`。已完
 - 管理 App 进程：随 core 启动和停止，崩溃自动重启，日志写入 `data/logs/<id>.log`。端口存在 `data/core.sqlite`，默认从 20000–20999 分配，可在控制台修改。
 - 存储：App 域名上的 `/_moe/v1` KV 和 Files，浏览器客户端 `/_moe/client.js`。
 - 定时任务和内部接口：App 后端通过 `MOE_INTERNAL_URL` 创建定时任务、读写任意用户的 KV/Files、查用户、发通知。
-- 通知：core 拉起 `../services`（moe-services，Python），转发通知设置、快速通知 URL、微信公众号回调；App 用 `POST /v1/notify` 发通知，用 `moe.yaml` 的 `inbound` 接收消息。
-- 控制台：通知中心、设置中心（时区、快速通知、渠道、通知分配、已授权设备）、系统管理（用户、moe-services、App 状态 / 访问 / 成员 / 端口 / 定时任务 / 日志）。
+- 通知（`internal/notify`）：通知设置、快速通知 URL、微信公众号回调、Web Push / 企业微信 / iLink / Telegram；App 用 `POST /v1/notify` 发通知，用 `moe.yaml` 的 `inbound` 接收消息。
+- 控制台：通知中心、设置中心（时区、快速通知、渠道、通知分配、已授权设备）、系统管理（用户、通知服务、App 状态 / 访问 / 成员 / 端口 / 定时任务 / 日志）。
 - 账号：浏览器会话 cookie（每个域名各一个，App 会话靠静默跳转建立）和 SSO 换 token（跨域、原生 App、用户脚本）两种方式；访问模式 public / login / private 加成员。
 
 ## 构建和运行
@@ -26,9 +26,7 @@ bin/moe-core --root ..
 | `--public-origin` / `--app-suffix` | 读 `config.json` | 平台地址、裸 hostname 的后缀 |
 | `--app-ports` | `20000-20999` | 自动分配端口的范围 |
 | `--internal-listen` | `127.0.0.1:4531` | 内部接口，只能是本机地址 |
-| `--services` | `true` | 是否拉起 moe-services；`false` 时通知相关接口返回 503 |
-| `--services-listen` | `127.0.0.1:4530` | moe-services 地址，只能是本机地址 |
-| `--python` | `<root>/.venv/bin/python`，没有时 `python3` | 运行 moe-services 的 Python（需要 `services/requirements.txt` 里的包） |
+| `--notifications` | `true` | 是否启用通知、渠道和 inbound；`false` 时相关接口返回 503 |
 | `--channel-polling` | `true` | 是否轮询 iLink / Telegram。**用线上数据的副本在本地测试时必须设成 `false`**，否则会抢走线上机器人的消息 |
 | `--default-tz` | `config.json` 的 `default_timezone`，否则 UTC | `moe.yaml` 里没写 `tz` 的 cron 用的时区 |
 
@@ -39,7 +37,7 @@ bin/moe-core --root ..
 ```bash
 bin/moe-core --root .. migrate-users ../data/engine.db        # 全部用户，保留 ID；管理员取 config.json 的 admin_user_ids
 bin/moe-core --root .. migrate-kv ../data/engine.db gugu gptweb  # 旧 records 里的 kv 记录
-cd ../services && ../.venv/bin/python -m moe_services.migrate ../data/engine.db ../data/services.sqlite  # 通知渠道、偏好、快速通知 URL、inbound 路由
+bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道、偏好、快速通知 URL、inbound 路由
 ```
 
 控制台：`<平台地址>/console/`。
@@ -112,13 +110,13 @@ App 进程启动时拿到 `MOE_INTERNAL_URL` 和 `MOE_INTERNAL_TOKEN`（每次�
 - 连续 5 次失败自动停用；一次性任务失败后按 1、2、4、8 分钟重试。结果写进 App 日志。
 - 控制台 API：`GET /api/v1/admin/apps/<id>/cron`、`PUT .../cron/<job>/enabled`、`POST .../cron/<job>/run`。
 
-## 通知和 inbound（moe-services）
+## 通知和 inbound
 
-moe-services 是 core 的子进程（日志 `data/logs/moe-services.log`，数据 `data/services.sqlite`，渠道密钥读 `config.json`）。只监听本机，拒绝不带 core token 的请求。core 在平台域名上转发：
+数据在 `data/services.sqlite`（和 `core.sqlite` 分开，备份要一起带上），日志在 `data/logs/moe-notify.log`，渠道密钥读 `config.json`（改了要重启 core）。平台域名上的入口：
 
 | 路径 | 说明 |
 |---|---|
-| `/api/v1/notifications/...` | 当前用户的通知设置，core 校验会话和 Origin 后带 `X-Moe-User-Id` 转发 |
+| `/api/v1/notifications/...` | 当前用户的通知设置，要求平台会话，写请求检查 Origin |
 | `/api/push/<token>` | 快速通知 URL（GET / POST，不需要登录） |
 | `/inbound/wechat` | 微信公众号回调（签名校验用 `config.json` 的 `wechat_token`） |
 | `/console/sw.js`、`/console/manifest.webmanifest` | WebPush 的 service worker；路径不能变，已有订阅绑在上面 |
@@ -155,6 +153,4 @@ App 后端必须监听 `127.0.0.1:$PORT`。进程拿到的环境变量只有 `PA
 go test ./...
 ```
 
-supervisor 和 gateway 的测试会用 `python3 -m http.server` 起真实进程；`TestServices` 用仓库根目录的 `.venv` 拉起真正的 moe-services（不轮询渠道），没有 `.venv` 时跳过。
-
-moe-services 自己的单元测试：`cd ../services && ../.venv/bin/python -m unittest`。
+supervisor 和 gateway 的测试会用 `python3 -m http.server` 等起真实进程；`internal/notify` 的测试用本机的假服务器代替推送服务和机器人接口，不联网。

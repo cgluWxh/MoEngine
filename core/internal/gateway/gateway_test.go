@@ -24,9 +24,9 @@ import (
 	"moengine/core/internal/internalapi"
 	"moengine/core/internal/manifest"
 	"moengine/core/internal/moeapi"
+	"moengine/core/internal/notify"
 	"moengine/core/internal/platform"
 	"moengine/core/internal/ports"
-	"moengine/core/internal/services"
 	"moengine/core/internal/store"
 	"moengine/core/internal/supervisor"
 )
@@ -59,7 +59,7 @@ type env struct {
 	server      *httptest.Server
 	users       map[string]auth.User
 	internalURL string
-	services    *services.Services
+	notify      *notify.Service
 	// App 域名会话 cookie 的缓存，见 on。
 	appCookies map[string]string
 }
@@ -79,11 +79,11 @@ func writeApp(t *testing.T, appsDir, id, manifestText string, files map[string]s
 }
 
 type setupConfig struct {
-	services bool
+	notify bool
 }
 
-// withServices 让 setup 拉起真正的 moe-services（需要仓库根目录的 .venv）。
-func withServices(c *setupConfig) { c.services = true }
+// withNotify 让 setup 启用通知模块（不轮询渠道，配置里没有真实密钥）。
+func withNotify(c *setupConfig) { c.notify = true }
 
 func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	t.Helper()
@@ -141,22 +141,22 @@ func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	accessStore := access.New(db.DB())
 	resolver := &identity.Resolver{Auth: authService, PublicOrigin: origin}
 	moeAPI := &moeapi.Handler{KV: moeapi.NewKV(db.DB()), Files: moeapi.NewFiles(db.DB(), dataDir, 1<<20), Logger: logger}
-	var svc *services.Services
-	if cfg.services {
-		svc = startServices(t, root, dataDir, internalServer.URL)
+	var notifier *notify.Service
+	if cfg.notify {
+		notifier = startNotify(t, dataDir, manager, authService)
 	}
-	internal.h = internalapi.New(internalapi.Options{Apps: manager, Auth: authService, Moe: moeAPI, Crons: cronStore, Logger: logger, Services: svc})
+	internal.h = internalapi.New(internalapi.Options{Apps: manager, Auth: authService, Moe: moeAPI, Crons: cronStore, Logger: logger, Notify: notifier})
 	handler := gateway.New(gateway.Options{
 		Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, PlatformHost: "app.test.local",
 		Platform: platform.New(platform.Options{Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, Logger: logger,
-			Crons: cronStore, Runner: cronRunner, Services: svc}),
+			Crons: cronStore, Runner: cronRunner, Notify: notifier}),
 		Moe:    moeAPI,
 		Logger: logger,
 	})
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	e := &env{t: t, services: svc, internalURL: internalServer.URL, appsDir: appsDir, manager: manager, auth: authService, access: accessStore, server: server, users: map[string]auth.User{}, appCookies: map[string]string{}}
+	e := &env{t: t, notify: notifier, internalURL: internalServer.URL, appsDir: appsDir, manager: manager, auth: authService, access: accessStore, server: server, users: map[string]auth.User{}, appCookies: map[string]string{}}
 	ctx := context.Background()
 	for name, admin := range map[string]bool{"alice": true, "bob": false, "carol": false} {
 		u, err := authService.CreateUser(ctx, name, "password-"+name, admin)

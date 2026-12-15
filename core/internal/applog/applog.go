@@ -72,6 +72,19 @@ func (f *File) Line(source string, text string) {
 // Printf 写一条平台自己的日志（如启动、退出、重启）。
 func (f *File) Printf(format string, args ...any) { f.Line("moe", fmt.Sprintf(format, args...)) }
 
+// Writer 返回把每次写入记成一行的 io.Writer（给 slog 用）。
+func (f *File) Writer(source string) io.Writer { return lineWriter{f, source} }
+
+type lineWriter struct {
+	file   *File
+	source string
+}
+
+func (w lineWriter) Write(p []byte) (int, error) {
+	w.file.Line(w.source, strings.TrimRight(string(p), "\n"))
+	return len(p), nil
+}
+
 func (f *File) rotate() {
 	f.file.Close()
 	for i := f.keep - 1; i >= 1; i-- {

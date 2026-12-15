@@ -701,16 +701,15 @@ async function showJobs(appId, card) {
   )
 }
 
-async function loadServices() {
-  const info = await api('GET', '/api/v1/admin/services?n=1')
-  const root = $('#services-card')
+async function loadNotifyStatus() {
+  const info = await api('GET', '/api/v1/admin/notify?n=1')
+  const root = $('#notify-card')
   if (!info.enabled) {
-    root.innerHTML = '<article class="card"><strong>moe-services</strong> <span class="badge">未启用</span><div class="muted" style="margin-top:4px">通知、渠道和 inbound 不可用（moe-core --services=false）。</div></article>'
+    root.innerHTML = '<article class="card"><strong>通知服务</strong> <span class="badge">未启用</span><div class="muted" style="margin-top:4px">通知、渠道和 inbound 不可用（moe-core --notifications=false）。</div></article>'
     return
   }
-  const s = info.status
-  root.innerHTML = `<article class="card"><div class="app-head"><div><div class="row" style="justify-content:flex-start"><strong>moe-services</strong> <span class="badge ${esc(s.state)}" title="${esc(s.last_exit || '')}">${esc(STATE_LABELS[s.state] || s.state)}</span></div><div class="muted" style="margin-top:4px">通知、渠道、inbound${s.pid ? ` · pid ${s.pid} · 重启 ${s.restarts} 次` : ''}</div></div><div class="app-actions"><button class="btn small" id="services-log">日志</button></div></div></article>`
-  $('#services-log').onclick = () => openLog('moe-services 日志', '/api/v1/admin/services?n=500')
+  root.innerHTML = `<article class="card"><div class="app-head"><div><div class="row" style="justify-content:flex-start"><strong>通知服务</strong> <span class="badge running">运行中</span></div><div class="muted" style="margin-top:4px">通知、渠道、inbound${info.polling ? '' : ' · 未轮询 iLink / Telegram（--channel-polling=false）'}</div></div><div class="app-actions"><button class="btn small" id="notify-log">日志</button></div></div></article>`
+  $('#notify-log').onclick = () => openLog('通知服务日志', '/api/v1/admin/notify?n=500')
 }
 
 async function loadUsers() {
@@ -804,7 +803,7 @@ async function activatePage(page) {
     else if (page === 'settings') {
       timezoneSetting()
       await Promise.all([endpoints(), quickEndpoint(), deliverySettings(), tokens()])
-    } else await Promise.all([loadUsers(), loadServices(), loadAdminApps()])
+    } else await Promise.all([loadUsers(), loadNotifyStatus(), loadAdminApps()])
   } catch (err) {
     toast('读取页面失败：' + err.message)
   }
@@ -843,7 +842,7 @@ window.addEventListener('hashchange', syncPageFromHash)
   setInterval(() => {
     if (currentPage === 'admin' && !document.hidden && !$('#log-dialog').open) {
       loadAdminApps().catch(() => {})
-      loadServices().catch(() => {})
+      loadNotifyStatus().catch(() => {})
     }
   }, 5000)
   setInterval(() => {

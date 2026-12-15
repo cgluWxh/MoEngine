@@ -26,7 +26,7 @@ import (
 	"moengine/core/internal/identity"
 	"moengine/core/internal/manifest"
 	"moengine/core/internal/moeapi"
-	"moengine/core/internal/services"
+	"moengine/core/internal/notify"
 	"moengine/core/internal/store"
 	"moengine/core/internal/supervisor"
 )
@@ -50,9 +50,9 @@ type Options struct {
 	Auth     *auth.Service
 	Identity *identity.Resolver
 	Logger   *slog.Logger
-	Crons    *cron.Store        // 可为 nil
-	Runner   *cron.Runner       // 可为 nil
-	Services *services.Services // 可为 nil：通知不可用
+	Crons    *cron.Store     // 可为 nil
+	Runner   *cron.Runner    // 可为 nil
+	Notify   *notify.Service // 可为 nil：通知不可用
 }
 
 type Handler struct {
@@ -87,10 +87,10 @@ func New(opts Options) *Handler {
 	m.HandleFunc("GET /console/maskable-icon.png", servePWA("maskable-icon.png", "image/png"))
 	m.HandleFunc("GET /favicon.ico", servePWA("maskable-icon.png", "image/png"))
 
-	// 通知、渠道、inbound 在 moe-services 里；core 校验身份后转发。
+	// 通知、渠道、inbound：这里校验身份，处理在 notify 包。
 	m.HandleFunc("/api/v1/notifications/", h.user(h.notifications))
-	m.HandleFunc("/api/push/{token}", h.publicServices)
-	m.HandleFunc("/inbound/wechat", h.publicServices)
+	m.HandleFunc("/api/push/{token}", h.publicNotify)
+	m.HandleFunc("/inbound/wechat", h.publicNotify)
 
 	m.HandleFunc("GET /api/v1/me", h.user(h.me))
 	m.HandleFunc("PUT /api/v1/me/timezone", h.user(h.setTimezone))
@@ -108,7 +108,7 @@ func New(opts Options) *Handler {
 	m.HandleFunc("PUT /api/v1/admin/apps/{id}/access", h.admin(h.setAccess))
 	m.HandleFunc("POST /api/v1/admin/apps/{id}/members", h.admin(h.addMember))
 	m.HandleFunc("DELETE /api/v1/admin/apps/{id}/members/{user}", h.admin(h.removeMember))
-	m.HandleFunc("GET /api/v1/admin/services", h.admin(h.servicesStatus))
+	m.HandleFunc("GET /api/v1/admin/notify", h.admin(h.notifyStatus))
 	m.HandleFunc("GET /api/v1/admin/users", h.admin(h.listUsers))
 	m.HandleFunc("PUT /api/v1/admin/users/{id}/admin", h.admin(h.setUserAdmin))
 	m.HandleFunc("POST /api/v1/admin/account-codes", h.admin(h.createAccountCode))
@@ -146,22 +146,22 @@ func servePWA(name, contentType string) http.HandlerFunc {
 	}
 }
 
-// ---- 通知（转发给 moe-services） ----
+// ---- 通知 ----
 
 func (h *Handler) notifications(w http.ResponseWriter, r *http.Request, user *auth.User) {
-	if h.opts.Services == nil {
+	if h.opts.Notify == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "notifications_unavailable"})
 		return
 	}
-	h.opts.Services.Forward(w, r, map[string]string{"X-Moe-User-Id": strconv.FormatInt(user.ID, 10)})
+	h.opts.Notify.ServeUser(w, r, user.ID)
 }
 
-func (h *Handler) publicServices(w http.ResponseWriter, r *http.Request) {
-	if h.opts.Services == nil {
+func (h *Handler) publicNotify(w http.ResponseWriter, r *http.Request) {
+	if h.opts.Notify == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "notifications_unavailable"})
 		return
 	}
-	h.opts.Services.Forward(w, r, nil)
+	h.opts.Notify.ServePublic(w, r)
 }
 
 // ---- 会话 ----
@@ -690,9 +690,9 @@ func (h *Handler) logs(w http.ResponseWriter, r *http.Request, _ *auth.User) {
 	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
 }
 
-// servicesStatus 返回 moe-services 的进程状态和日志末尾。
-func (h *Handler) servicesStatus(w http.ResponseWriter, r *http.Request, _ *auth.User) {
-	if h.opts.Services == nil {
+// notifyStatus 返回通知模块是否启用、是否轮询渠道，以及日志末尾。
+func (h *Handler) notifyStatus(w http.ResponseWriter, r *http.Request, _ *auth.User) {
+	if h.opts.Notify == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
 		return
 	}
@@ -700,7 +700,7 @@ func (h *Handler) servicesStatus(w http.ResponseWriter, r *http.Request, _ *auth
 	if err != nil || n <= 0 {
 		n = 200
 	}
-	lines, err := applog.Tail(h.opts.Apps.LogPath(services.ProcessID), min(n, 5000))
+	lines, err := applog.Tail(h.opts.Apps.LogPath(notify.LogID), min(n, 5000))
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -708,7 +708,7 @@ func (h *Handler) servicesStatus(w http.ResponseWriter, r *http.Request, _ *auth
 	if lines == nil {
 		lines = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "status": h.opts.Services.Status(), "lines": lines})
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "polling": h.opts.Notify.Polling(), "lines": lines})
 }
 
 func (h *Handler) setAccess(w http.ResponseWriter, r *http.Request, _ *auth.User) {

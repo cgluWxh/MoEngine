@@ -7,6 +7,7 @@
 //	moe-core account-code                     生成一次性注册 / 改密链接
 //	moe-core migrate-users <engine.db>        从旧引擎导入全部用户（只能导入到没有用户的 core.sqlite）
 //	moe-core migrate-kv <engine.db> <app>...  导入旧引擎里这些 App 的 KV 记录
+//	moe-core migrate-notifications <engine.db>  从旧引擎导入通知数据（只能导入到空的 services.sqlite）
 package main
 
 import (
@@ -18,12 +19,14 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -38,9 +41,9 @@ import (
 	"moengine/core/internal/identity"
 	"moengine/core/internal/internalapi"
 	"moengine/core/internal/moeapi"
+	"moengine/core/internal/notify"
 	"moengine/core/internal/platform"
 	"moengine/core/internal/ports"
-	"moengine/core/internal/services"
 	"moengine/core/internal/store"
 	"moengine/core/internal/supervisor"
 )
@@ -58,7 +61,8 @@ type config struct {
 	dataDir      string
 	listen       string
 	internal     string
-	services     servicesConfig
+	notify       bool
+	polling      bool
 	defaultTZ    string
 	publicOrigin *url.URL
 	appSuffix    string
@@ -75,10 +79,8 @@ func loadConfig() (*config, error) {
 	flag.StringVar(&c.dataDir, "data", "", "data directory (default <root>/data)")
 	flag.StringVar(&c.listen, "listen", "127.0.0.1:4532", "HTTP listen address (put a TLS reverse proxy in front)")
 	flag.StringVar(&c.internal, "internal-listen", "127.0.0.1:4531", "internal API for app backends (MOE_INTERNAL_URL; loopback only)")
-	flag.BoolVar(&c.services.enabled, "services", true, "run moe-services (notifications, channels, inbound)")
-	flag.StringVar(&c.services.listen, "services-listen", "127.0.0.1:4530", "moe-services listen address (loopback only)")
-	flag.StringVar(&c.services.python, "python", "", "Python for moe-services (default <root>/.venv/bin/python, else python3)")
-	flag.BoolVar(&c.services.polling, "channel-polling", true, "poll iLink / Telegram bots; use --channel-polling=false when testing with copies of production data")
+	flag.BoolVar(&c.notify, "notifications", true, "run notifications, channels and inbound")
+	flag.BoolVar(&c.polling, "channel-polling", true, "poll iLink / Telegram bots; use --channel-polling=false when testing with copies of production data")
 	flag.StringVar(&c.defaultTZ, "default-tz", "", "time zone for moe.yaml cron entries without tz (default: config.json default_timezone, else UTC)")
 	flag.StringVar(&publicOrigin, "public-origin", "", "platform origin (default: public_origin in config.json)")
 	flag.StringVar(&c.appSuffix, "app-suffix", "", "suffix for bare app hostnames (default: app_hostname_suffix in config.json)")
@@ -141,22 +143,10 @@ func loadConfig() (*config, error) {
 	if _, err := time.LoadLocation(c.defaultTZ); err != nil {
 		return nil, fmt.Errorf("default time zone: %w", err)
 	}
-	for name, addr := range map[string]string{"--internal-listen": c.internal, "--services-listen": c.services.listen} {
-		if host, _, err := net.SplitHostPort(addr); err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		} else if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-			return nil, fmt.Errorf("%s must be a loopback address", name)
-		}
-	}
-	c.services.dir = filepath.Join(root, "services")
-	if c.services.python == "" {
-		c.services.python = filepath.Join(root, ".venv", "bin", "python")
-		if _, err := os.Stat(c.services.python); err != nil {
-			c.services.python = "python3"
-		}
-	}
-	if _, err := os.Stat(filepath.Join(root, "config.json")); err == nil {
-		c.services.configPath = filepath.Join(root, "config.json")
+	if host, _, err := net.SplitHostPort(c.internal); err != nil {
+		return nil, fmt.Errorf("--internal-listen: %w", err)
+	} else if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return nil, errors.New("--internal-listen must be a loopback address")
 	}
 
 	lo, hi, ok := strings.Cut(portRange, "-")
@@ -184,9 +174,6 @@ func reservedPorts(c *config) map[int]string {
 	}
 	add(c.listen, "moe-core")
 	add(c.internal, "moe-core internal")
-	if c.services.enabled {
-		add(c.services.listen, "moe-services")
-	}
 	return reserved
 }
 
@@ -248,11 +235,12 @@ func run() error {
 		Logger: logger,
 	}
 	cronRunner := cron.NewRunner(cronStore, manager, logger)
-	svc, err := startServices(c, marker, logger)
+	notifier, err := newNotifier(c, manager, authService)
 	if err != nil {
 		return err
 	}
-	defer svc.Stop()
+	// 注册在 server.Shutdown 之后执行：先停止接收请求和 cron，再关闭通知。
+	defer notifier.Stop()
 	handler := gateway.New(gateway.Options{
 		Apps:         manager,
 		Access:       accessStore,
@@ -261,7 +249,7 @@ func run() error {
 		PlatformHost: platformHost,
 		Platform: platform.New(platform.Options{
 			Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, Logger: logger,
-			Crons: cronStore, Runner: cronRunner, Services: svc,
+			Crons: cronStore, Runner: cronRunner, Notify: notifier,
 		}),
 		Moe:    moeAPI,
 		Logger: logger,
@@ -278,7 +266,7 @@ func run() error {
 	}
 	internalServer := &http.Server{
 		Handler: internalapi.New(internalapi.Options{
-			Apps: manager, Auth: authService, Moe: moeAPI, Crons: cronStore, Logger: logger, Services: svc,
+			Apps: manager, Auth: authService, Moe: moeAPI, Crons: cronStore, Logger: logger, Notify: notifier,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
@@ -296,6 +284,13 @@ func run() error {
 		"app_suffix", c.appSuffix, "internal", c.internal, "default_tz", c.defaultTZ)
 	if users, err := authService.Users(context.Background()); err == nil && len(users) == 0 {
 		logger.Warn("no users yet; create an admin with: moe-core user add <name> --admin")
+	}
+
+	// 在 App 加载之后启动：要给已有的 inbound 渠道补上 moe.yaml 声明的路由。
+	if notifier != nil {
+		if err := notifier.Start(); err != nil {
+			return fmt.Errorf("start notifications: %w", err)
+		}
 	}
 
 	stopCleanup := make(chan struct{})
@@ -371,6 +366,14 @@ func command(ctx context.Context, c *config, a *auth.Service, args []string) err
 				return err
 			}
 		}
+	case len(args) == 2 && args[0] == "migrate-notifications":
+		counts, err := notify.Migrate(ctx, args[1], filepath.Join(c.dataDir, notifyDB))
+		if err != nil {
+			return err
+		}
+		for _, name := range slices.Sorted(maps.Keys(counts)) {
+			fmt.Printf("%s: %d\n", name, counts[name])
+		}
 	case len(args) == 2 && args[0] == "migrate-users":
 		return migrateUsers(ctx, c, a, args[1])
 	case len(args) == 1 && args[0] == "account-code":
@@ -407,33 +410,28 @@ func readLine(f *os.File) (string, error) {
 	return strings.TrimRight(b.String(), "\r"), nil
 }
 
-type servicesConfig struct {
-	enabled    bool
-	listen     string
-	python     string
-	polling    bool
-	dir        string
-	configPath string
-}
+// notifyDB 是通知数据库的文件名（在 data/ 下），和 core.sqlite 分开。
+const notifyDB = "services.sqlite"
 
-// startServices 拉起 moe-services；--services=false 时返回 nil（通知接口返回 503）。
-func startServices(c *config, marker string, logger *slog.Logger) (*services.Services, error) {
-	if !c.services.enabled {
-		logger.Warn("moe-services disabled; notifications are unavailable")
+// newNotifier 打开通知模块；--notifications=false 时返回 nil（通知接口返回 503）。
+func newNotifier(c *config, manager *apps.Manager, authService *auth.Service) (*notify.Service, error) {
+	if !c.notify {
+		slog.Warn("notifications disabled")
 		return nil, nil
 	}
-	if _, err := os.Stat(filepath.Join(c.services.dir, "moe_services")); err != nil {
-		return nil, fmt.Errorf("moe-services not found in %s (use --services=false to run without it)", c.services.dir)
-	}
-	log, err := applog.Open(filepath.Join(c.dataDir, "logs", services.ProcessID+".log"))
+	channels, err := notify.LoadConfig(filepath.Join(c.root, "config.json"))
 	if err != nil {
 		return nil, err
 	}
-	if !c.services.polling {
-		logger.Warn("channel polling disabled: iLink / Telegram messages are not received")
+	log, err := applog.Open(manager.LogPath(notify.LogID))
+	if err != nil {
+		return nil, err
 	}
-	return services.Start(services.Options{
-		Dir: c.services.dir, Python: c.services.python, Listen: c.services.listen, DataDir: c.dataDir,
-		ConfigPath: c.services.configPath, InternalURL: "http://" + c.internal, Polling: c.services.polling, Marker: marker,
-	}, log)
+	return notify.New(notify.Options{
+		Database: filepath.Join(c.dataDir, notifyDB),
+		Config:   channels,
+		Apps:     notify.CoreApps{Manager: manager, Auth: authService},
+		Logger:   slog.New(slog.NewTextHandler(log.Writer("notify"), nil)),
+		Polling:  c.polling,
+	})
 }
