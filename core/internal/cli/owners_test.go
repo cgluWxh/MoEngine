@@ -57,11 +57,15 @@ func TestOwners(t *testing.T) {
 		return c.Deploy(ctx, cli.DeployOptions{Dir: dir, Upload: true, Yes: true})
 	}
 
-	// boss 的 App 没有 owner；ann 部署新名字，就是她的。
+	// 第一次部署一个新名字，就归部署的人（管理员也一样）；之后改成没有 owner，当作平台自己的 App 来测。
 	must(t, deployUpload(boss, project(t, "site", "")))
 	must(t, deployUpload(ann, project(t, "annsite", "")))
 	bossOut.take()
 	annOut.take()
+	if owner, _ := core.Access.Owner(ctx, "site"); owner == 0 {
+		t.Error("the app an administrator deployed first has no owner")
+	}
+	must(t, core.Access.SetOwner(ctx, "site", 0))
 	// listed 返回 apps 命令输出里每行第一列和第二列（App 和 owner）。
 	listed := func(c *cli.Client, out *buffer) map[string]string {
 		m := map[string]string{}

@@ -25,26 +25,25 @@ func (h *Handler) deployApp(w http.ResponseWriter, r *http.Request, user *auth.U
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid app name"})
 		return
 	}
-	// 先判断权限再读上传的内容。自己的 App 或管理员直接通过；还不存在的名字，认领给自己。
-	claimed := false
-	ok, err := h.canManage(r.Context(), id, user)
+	// 先判断权限再读上传的内容。还不存在的名字，认领给部署的人（管理员也一样，owner 之后可以用 moe owner 改）；
+	// 已经存在的，自己的 App 或管理员直接通过，别人的名字不能覆盖。
+	canDeploy, err := h.canManage(r.Context(), id, user)
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
-	if !ok {
-		owner, err := h.opts.Access.Owner(r.Context(), id)
-		if err == nil && owner == 0 && h.opts.Apps.Get(id) == nil && !h.opts.Apps.AppDirExists(id) {
-			claimed, err = h.opts.Access.Claim(r.Context(), id, user.ID)
-		}
-		if err != nil {
-			h.fail(w, err)
-			return
-		}
-		if !claimed {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "the name " + id + " is already taken"})
-			return
-		}
+	claimed := false
+	owner, err := h.opts.Access.Owner(r.Context(), id)
+	if err == nil && owner == 0 && h.opts.Apps.Get(id) == nil && !h.opts.Apps.AppDirExists(id) {
+		claimed, err = h.opts.Access.Claim(r.Context(), id, user.ID)
+	}
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	if !canDeploy && !claimed {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the name " + id + " is already taken"})
+		return
 	}
 	// 认领后又失败（参数不对、有部署在进行）时，把名字放回去。
 	released := false
