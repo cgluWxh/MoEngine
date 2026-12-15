@@ -40,7 +40,7 @@ Server
 Data (owner and admins; for debugging live data)
   moe kv ls|get|set|rm [key [json]] [--scope app|user] [--user U] [--prefix P] [--values]
                                   platform KV; --user U reads or writes that user's data
-  moe files ls|get|put|rm [id|file] [--scope app|user] [--user U] [-o out] [--name N]
+  moe files ls|get|put|rm [id|file] [--scope app|user] [--user U] [-o out] [--as NAME]
                                   platform Files
   moe data ls                     files in the app's DATA_DIR
   moe data pull <path> [-o file] [--force]

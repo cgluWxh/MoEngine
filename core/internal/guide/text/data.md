@@ -78,7 +78,7 @@ moe kv rm config/theme
 moe kv ls --user alice --values                   # 加 --user 看某个用户的 user 作用域（用户名或 ID）
 moe files ls [--user alice]
 moe files get <id> [-o 文件]                      # 默认存成原文件名，已存在就报错
-moe files put ./a.png [--user alice] [--name N]
+moe files put ./a.png [--user alice] [--as 文件名]
 moe files rm <id>
 ```
 

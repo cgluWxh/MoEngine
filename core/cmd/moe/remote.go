@@ -44,7 +44,7 @@ func runRemote(command string, args []string) error {
 		prefix      = flags.String("prefix", "", "moe kv ls: only keys with this prefix")
 		values      = flags.Bool("values", false, "moe kv ls: show the values")
 		outFlag     = flags.String("o", "", "moe files get / data pull: output file (- = stdout)")
-		nameFlag    = flags.String("name", "", "moe files put: file name (default: the file's name)")
+		nameFlag    = flags.String("as", "", "moe files put: file name (default: the file's name)")
 		dbFlag      = flags.String("db", "", "moe sql: database path in DATA_DIR (default: the only one)")
 		write       = flags.Bool("write", false, "moe sql: allow statements that change data")
 		limit       = flags.Int("limit", 0, "moe sql: most rows to return (default 1000)")
@@ -374,7 +374,7 @@ func runData(ctx context.Context, client *cli.Client, command string, rest []str
 		}
 		return client.FilesGet(ctx, app, rest[0], f.out)
 	case "files put":
-		if err := need(1, "moe files put <file> [--scope app|user] [--user U] [--name N]"); err != nil {
+		if err := need(1, "moe files put <file> [--scope app|user] [--user U] [--as NAME]"); err != nil {
 			return err
 		}
 		return client.FilesPut(ctx, app, f.scope, rest[0], f.fileName)
