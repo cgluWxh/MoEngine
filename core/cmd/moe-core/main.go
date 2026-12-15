@@ -32,18 +32,13 @@ import (
 	"syscall"
 	"time"
 
-	"moengine/core/internal/access"
 	"moengine/core/internal/applog"
 	"moengine/core/internal/apps"
 	"moengine/core/internal/auth"
-	"moengine/core/internal/cron"
-	"moengine/core/internal/gateway"
-	"moengine/core/internal/identity"
 	"moengine/core/internal/internalapi"
-	"moengine/core/internal/moeapi"
 	"moengine/core/internal/notify"
 	"moengine/core/internal/platform"
-	"moengine/core/internal/ports"
+	"moengine/core/internal/server"
 	"moengine/core/internal/store"
 	"moengine/core/internal/supervisor"
 )
@@ -205,56 +200,28 @@ func run() error {
 		logger.Warn("killed processes left by a previous run", "pids", killed)
 	}
 
-	allocator, err := ports.New(db, c.portMin, c.portMax, reservedPorts(c))
+	core, err := server.New(server.Options{
+		DB: db, AppsDir: c.appsDir, DataDir: c.dataDir, PublicOrigin: c.publicOrigin, AppSuffix: c.appSuffix,
+		DefaultTZ: c.defaultTZ, InternalURL: "http://" + c.internal, Marker: marker,
+		PortMin: c.portMin, PortMax: c.portMax, Reserved: reservedPorts(c), Logger: logger,
+	})
 	if err != nil {
 		return err
 	}
-	platformHost := strings.ToLower(c.publicOrigin.Hostname())
-	cronStore := cron.NewStore(db.DB(), c.defaultTZ)
-	manager := apps.New(apps.Options{
-		InternalURL:  "http://" + c.internal,
-		Crons:        cronStore,
-		AppsDir:      c.appsDir,
-		DataDir:      c.dataDir,
-		LogDir:       filepath.Join(c.dataDir, "logs"),
-		PublicOrigin: c.publicOrigin,
-		PlatformHost: platformHost,
-		AppSuffix:    c.appSuffix,
-		Logger:       logger,
-	}, allocator, supervisor.New(marker))
+	manager, authService, cronRunner := core.Apps, core.Auth, core.Runner
 	defer manager.Shutdown()
 
-	accessStore := access.New(db.DB())
-	resolver := &identity.Resolver{
-		Auth:         authService,
-		PublicOrigin: c.publicOrigin,
-	}
-	moeAPI := &moeapi.Handler{
-		KV:     moeapi.NewKV(db.DB()),
-		Files:  moeapi.NewFiles(db.DB(), c.dataDir, moeapi.DefaultMaxFileBytes),
-		Logger: logger,
-	}
-	cronRunner := cron.NewRunner(cronStore, manager, logger)
 	notifier, err := newNotifier(c, manager, authService)
 	if err != nil {
 		return err
 	}
 	// 注册在 server.Shutdown 之后执行：先停止接收请求和 cron，再关闭通知。
 	defer notifier.Stop()
-	handler := gateway.New(gateway.Options{
-		Apps:         manager,
-		Access:       accessStore,
-		Auth:         authService,
-		Identity:     resolver,
-		PlatformHost: platformHost,
-		Platform: platform.New(platform.Options{
-			Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, Logger: logger,
-			Crons: cronStore, Runner: cronRunner, Notify: notifier,
-		}),
-		Moe:    moeAPI,
-		Logger: logger,
-	})
-	server := &http.Server{
+	handler := core.Gateway(platform.New(platform.Options{
+		Apps: manager, Access: core.Access, Auth: authService, Identity: core.Identity, Logger: logger,
+		Crons: core.Crons, Runner: cronRunner, Notify: notifier,
+	}), nil)
+	httpServer := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
@@ -264,10 +231,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var internalNotify internalapi.Notifier
+	if notifier != nil {
+		internalNotify = notifier
+	}
 	internalServer := &http.Server{
-		Handler: internalapi.New(internalapi.Options{
-			Apps: manager, Auth: authService, Moe: moeAPI, Crons: cronStore, Logger: logger, Notify: notifier,
-		}),
+		Handler:           core.InternalAPI(internalNotify),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
@@ -317,7 +286,7 @@ func run() error {
 	defer func() { stopCron(); <-cronDone }()
 
 	errs := make(chan error, 1)
-	go func() { errs <- server.Serve(listener) }()
+	go func() { errs <- httpServer.Serve(listener) }()
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	select {
@@ -328,7 +297,7 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	server.Shutdown(ctx)
+	httpServer.Shutdown(ctx)
 	return nil
 }
 

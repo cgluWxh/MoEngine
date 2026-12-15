@@ -24,6 +24,9 @@ type File struct {
 	maxBytes int64
 	keep     int
 
+	// Echo 非 nil 时，每一行同时写到这里（moe dev 打印到终端）。开始写日志前设置。
+	Echo io.Writer
+
 	mu   sync.Mutex
 	file *os.File
 	size int64
@@ -67,6 +70,9 @@ func (f *File) Line(source string, text string) {
 	}
 	n, _ := f.file.WriteString(line)
 	f.size += int64(n)
+	if f.Echo != nil {
+		fmt.Fprintf(f.Echo, "%s | %s\n", source, text)
+	}
 }
 
 // Printf 写一条平台自己的日志（如启动、退出、重启）。

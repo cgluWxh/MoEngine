@@ -147,6 +147,27 @@ data/logs/<id>.log             进程输出
 
 App 后端必须监听 `127.0.0.1:$PORT`。进程拿到的环境变量只有 `PATH`、`HOME`、`LANG` 等少数系统变量，加上 `PORT`、`DATA_DIR`、`MOE_APP_ID`、`MOE_APP_URL`、`MOE_INTERNAL_URL`、`MOE_INTERNAL_TOKEN`。
 
+## moe dev（本地开发）
+
+```bash
+cd core && go build -o bin/moe ./cmd/moe
+cd <项目目录> && moe dev           # 目录里要有 moe.yaml
+```
+
+在进程内启动和线上同一套 gateway、账号、KV/Files、内部接口和 supervisor，不需要服务器。地址是 `http://<host>.localhost:3000`（完整域名的 host 也加 `.localhost`），数据在项目的 `.moe/dev/`。启动时执行一次 `build`，改 `moe.yaml` 自动重新加载，输入 `r` 回车重启后端。
+
+| 参数 / 命令 | 说明 |
+|---|---|
+| `--port`、`--no-build`、`--reset` | 端口、跳过构建、清空本地数据 |
+| `--user owner\|alice\|bob\|guest` | 默认身份：管理员（默认）、成员、其他登录用户、未登录 |
+| `/__dev/user?name=alice` | 在浏览器里切换身份；`curl` 用 `-H 'X-Dev-User: alice'` |
+| `moe dev cron list` / `run <name\|path>` | 定时任务不自动触发，手动执行 |
+| `moe dev inbound [--user U] "文本"` | 按 `inbound` 声明投递给本地后端，打印回复 |
+
+通知（`/v1/notify`）只打印在终端。和线上一样，带会话的写请求要有正确的 `Origin`；`curl` 带上 `X-Dev-User` 即可。
+
+前端热更新：`moe.yaml` 加 `dev`，写前端开发服务器的命令，它要监听 `$PORT`，例如 `cd frontend && vite --port $PORT --strictPort --host 127.0.0.1`。`backend_paths`（默认 `/api/*`）交给后端，其余请求（含 WebSocket）交给它。线上忽略 `dev`，但**服务器上的 core 要先更新到认识这个字段的版本**，否则加载 `moe.yaml` 会报未知字段。
+
 ## 测试
 
 ```bash

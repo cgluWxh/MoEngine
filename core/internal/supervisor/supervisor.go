@@ -8,9 +8,11 @@
 package supervisor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -62,6 +64,7 @@ type Spec struct {
 	Command     string
 	Port        int
 	HealthPath  string
+	HealthHost  string // 健康检查访问的主机，默认 127.0.0.1
 	StopTimeout time.Duration
 	Env         map[string]string // 额外的环境变量，如 DATA_DIR
 	Log         *applog.File
@@ -230,7 +233,7 @@ func (p *proc) runOnce(ctx context.Context) (exitErr error, stopped bool) {
 	defer stdout.Close()
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	cmd.SysProcAttr = procAttr()
 
 	p.set(func(st *Status) { st.State, st.Port = StateStarting, spec.Port })
 	if err := p.sup.startCmd(cmd); err != nil {
@@ -247,7 +250,7 @@ func (p *proc) runOnce(ctx context.Context) (exitErr error, stopped bool) {
 	healthCtx, stopHealth := context.WithCancel(ctx)
 	defer stopHealth()
 	healthy := make(chan error, 1)
-	go func() { healthy <- waitHealthy(healthCtx, spec.Port, spec.HealthPath) }()
+	go func() { healthy <- waitHealthy(healthCtx, spec.HealthHost, spec.Port, spec.HealthPath) }()
 
 	for {
 		select {
@@ -325,7 +328,7 @@ func (s *Supervisor) env(spec Spec) []string {
 }
 
 // waitHealthy 轮询健康检查路径，直到返回状态码小于 500。
-func waitHealthy(ctx context.Context, port int, healthPath string) error {
+func waitHealthy(ctx context.Context, host string, port int, healthPath string) error {
 	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
 	client := &http.Client{
@@ -334,7 +337,7 @@ func waitHealthy(ctx context.Context, port int, healthPath string) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	url := "http://127.0.0.1:" + strconv.Itoa(port) + healthPath
+	url := "http://" + net.JoinHostPort(cmp.Or(host, "127.0.0.1"), strconv.Itoa(port)) + healthPath
 	var lastErr error
 	for {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

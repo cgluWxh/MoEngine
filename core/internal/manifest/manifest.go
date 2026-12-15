@@ -46,14 +46,16 @@ const (
 )
 
 type Manifest struct {
-	Name         string     `yaml:"name"`
-	Title        string     `yaml:"title"` // 显示名，如通知标题前缀；默认用 name
-	Hosts        []string   `yaml:"hosts"`
-	Access       Access     `yaml:"access"` // 空表示由数据库决定
-	PublicPaths  []string   `yaml:"public_paths"`
-	Run          string     `yaml:"run"`
-	Health       string     `yaml:"health"`
-	Build        string     `yaml:"build"`
+	Name        string   `yaml:"name"`
+	Title       string   `yaml:"title"` // 显示名，如通知标题前缀；默认用 name
+	Hosts       []string `yaml:"hosts"`
+	Access      Access   `yaml:"access"` // 空表示由数据库决定
+	PublicPaths []string `yaml:"public_paths"`
+	Run         string   `yaml:"run"`
+	Health      string   `yaml:"health"`
+	Build       string   `yaml:"build"`
+	// Dev 是 moe dev 用的前端开发服务器命令（监听 $PORT）；线上忽略。
+	Dev          string     `yaml:"dev"`
 	Static       string     `yaml:"static"`
 	SPA          bool       `yaml:"spa"`
 	BackendPaths []string   `yaml:"backend_paths"`

@@ -28,7 +28,6 @@ import (
 	"moengine/core/internal/auth"
 	"moengine/core/internal/cron"
 	"moengine/core/internal/identity"
-	"moengine/core/internal/notify"
 )
 
 // MoeAPI 是 /_moe/v1 的实现（KV、Files）。
@@ -43,7 +42,12 @@ type Options struct {
 	Crons  *cron.Store
 	Logger *slog.Logger
 	// Notify 为 nil 表示通知不可用。
-	Notify *notify.Service
+	Notify Notifier
+}
+
+// Notifier 处理 POST /v1/notify。线上是 notify.Service，moe dev 打印到终端。
+type Notifier interface {
+	ServeNotify(w http.ResponseWriter, r *http.Request, appID string)
 }
 
 type Handler struct {

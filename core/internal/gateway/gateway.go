@@ -49,6 +49,9 @@ type Options struct {
 	Platform     http.Handler // 平台域名上的请求
 	Moe          MoeAPI       // 可为 nil
 	Logger       *slog.Logger
+	// Frontend 返回 App 的前端开发服务器端口（moe dev）。有它时，backend_paths（默认 /api/*）以外的请求都交给它，
+	// 不再读静态文件。线上为 nil。
+	Frontend func(appID string) (port int, ok bool)
 }
 
 type Gateway struct {
@@ -62,8 +65,8 @@ func New(opts Options) *Gateway {
 	g := &Gateway{opts: opts}
 	g.backend = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			port := pr.In.Context().Value(ctxKey{}).(int)
-			pr.SetURL(&url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(port)})
+			addr := pr.In.Context().Value(ctxKey{}).(string)
+			pr.SetURL(&url.URL{Scheme: "http", Host: addr})
 			pr.Out.Host = pr.In.Host
 			pr.SetXForwarded()
 		},
@@ -164,6 +167,20 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, app *apps.App
 		return
 	}
 
+	if g.opts.Frontend != nil {
+		if port, ok := g.opts.Frontend(app.ID); ok {
+			backendPaths := mf.BackendPaths
+			if len(backendPaths) == 0 {
+				backendPaths = []string{"/api/*"}
+			}
+			if !mf.HasBackend() || !manifest.MatchPath(backendPaths, requestPath) {
+				// 用 localhost：有些开发服务器只监听 ::1。
+				g.proxy(w, r, "localhost:"+strconv.Itoa(port), id, role)
+				return
+			}
+		}
+	}
+
 	toBackend := mf.HasBackend() && (mf.Static == "" || manifest.MatchPath(mf.BackendPaths, requestPath))
 	if !toBackend {
 		if mf.Static != "" {
@@ -185,9 +202,14 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, app *apps.App
 		http.Error(w, "app is not running", http.StatusServiceUnavailable)
 		return
 	}
+	g.proxy(w, r, "127.0.0.1:"+strconv.Itoa(port), id, role)
+}
+
+// proxy 删除平台凭证、写可信头，然后转发。
+func (g *Gateway) proxy(w http.ResponseWriter, r *http.Request, addr string, id identity.Identity, role access.Role) {
 	identity.StripCredentials(r, id)
 	setTrustedHeaders(r, id.User, role)
-	g.backend.ServeHTTP(w, r.WithContext(context.WithValue(ctx, ctxKey{}, port)))
+	g.backend.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, addr)))
 }
 
 func setTrustedHeaders(r *http.Request, user *auth.User, role access.Role) {

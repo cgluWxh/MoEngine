@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/url"
@@ -38,6 +39,11 @@ type Options struct {
 	PlatformHost string
 	AppSuffix    string // 裸 hostname 拼接的后缀，如 831.moe
 	Logger       *slog.Logger
+	// ProjectDir 非空时只加载这一个项目目录（moe dev），忽略 AppsDir；App ID 取 moe.yaml 的 name。
+	// 这时所有 host 都拼上 AppSuffix，完整域名也能在本地访问。
+	ProjectDir string
+	// LogEcho 非 nil 时，App 日志同时写到这里。
+	LogEcho io.Writer
 	// InternalURL 是内部接口地址，注入为 MOE_INTERNAL_URL；空表示不提供。
 	InternalURL string
 	// Crons 在每次加载后接收 moe.yaml 的 cron；可为 nil。
@@ -90,7 +96,7 @@ func New(opts Options, allocator *ports.Allocator, sup *supervisor.Supervisor) *
 
 // ResolveHost 把 moe.yaml 里的 host 变成完整 hostname。
 func (m *Manager) ResolveHost(claim string) string {
-	if strings.Contains(claim, ".") {
+	if strings.Contains(claim, ".") && m.opts.ProjectDir == "" {
 		return claim
 	}
 	return claim + "." + m.opts.AppSuffix
@@ -133,33 +139,11 @@ func (m *Manager) Reload(ctx context.Context) ReloadResult {
 	result := ReloadResult{Errors: map[string]string{}}
 	old := m.state.Load()
 
-	entries, err := os.ReadDir(m.opts.AppsDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	next, err := m.discover(old)
+	if err != nil {
 		m.opts.Logger.Error("scan apps", "error", err)
 		result.Errors[""] = err.Error()
 		return result
-	}
-	next := map[string]*App{}
-	for _, entry := range entries {
-		id := entry.Name()
-		if !entry.IsDir() || strings.HasPrefix(id, ".") || strings.HasPrefix(id, "_") {
-			continue
-		}
-		dir := filepath.Join(m.opts.AppsDir, id, CurrentDir)
-		if _, err := os.Stat(filepath.Join(dir, manifest.FileName)); err != nil {
-			continue // 不是 v2 App（例如旧引擎的 App 目录）
-		}
-		app := &App{ID: id, Dir: dir, DataDir: filepath.Join(m.opts.DataDir, "apps", id)}
-		loaded, err := manifest.Load(dir, id)
-		if err != nil {
-			app.Error = err.Error()
-			if prev := old.apps[id]; prev != nil {
-				app.Manifest, app.Hosts = prev.Manifest, prev.Hosts
-			}
-		} else {
-			app.Manifest = loaded
-		}
-		next[id] = app
 	}
 
 	// hostname 冲突：按 ID 顺序先到先得，后来的 App 报错。
@@ -251,6 +235,58 @@ func (m *Manager) Reload(ctx context.Context) ReloadResult {
 	return result
 }
 
+// discover 读取每个 App 的 moe.yaml。加载失败的沿用上一次成功的 Manifest。
+func (m *Manager) discover(old *state) (map[string]*App, error) {
+	if m.opts.ProjectDir != "" {
+		return m.discoverProject(old)
+	}
+	entries, err := os.ReadDir(m.opts.AppsDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	next := map[string]*App{}
+	for _, entry := range entries {
+		id := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(id, ".") || strings.HasPrefix(id, "_") {
+			continue
+		}
+		dir := filepath.Join(m.opts.AppsDir, id, CurrentDir)
+		if _, err := os.Stat(filepath.Join(dir, manifest.FileName)); err != nil {
+			continue // 不是 v2 App（例如旧引擎的 App 目录）
+		}
+		app := &App{ID: id, Dir: dir, DataDir: filepath.Join(m.opts.DataDir, "apps", id)}
+		loaded, err := manifest.Load(dir, id)
+		if err != nil {
+			app.Error = err.Error()
+			if prev := old.apps[id]; prev != nil {
+				app.Manifest, app.Hosts = prev.Manifest, prev.Hosts
+			}
+		} else {
+			app.Manifest = loaded
+		}
+		next[id] = app
+	}
+	return next, nil
+}
+
+func (m *Manager) discoverProject(old *state) (map[string]*App, error) {
+	loaded, err := manifest.Load(m.opts.ProjectDir, "")
+	if err != nil {
+		if len(old.apps) == 0 {
+			return nil, err
+		}
+		next := map[string]*App{}
+		for id, prev := range old.apps {
+			app := *prev
+			app.Error = err.Error()
+			next[id] = &app
+		}
+		return next, nil
+	}
+	id := loaded.Name
+	return map[string]*App{id: {ID: id, Dir: m.opts.ProjectDir, DataDir: filepath.Join(m.opts.DataDir, "apps", id), Manifest: loaded}}, nil
+}
+
 func (m *Manager) claimHosts(app *App, taken map[string]string) ([]string, string) {
 	resolved := make([]string, 0, len(app.Manifest.Hosts))
 	for _, claim := range app.Manifest.Hosts {
@@ -324,6 +360,7 @@ func (m *Manager) logFile(id string) (*applog.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	f.Echo = m.opts.LogEcho
 	m.logs[id] = f
 	return f, nil
 }

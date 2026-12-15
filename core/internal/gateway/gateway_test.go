@@ -145,7 +145,11 @@ func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	if cfg.notify {
 		notifier = startNotify(t, dataDir, manager, authService)
 	}
-	internal.h = internalapi.New(internalapi.Options{Apps: manager, Auth: authService, Moe: moeAPI, Crons: cronStore, Logger: logger, Notify: notifier})
+	internalOptions := internalapi.Options{Apps: manager, Auth: authService, Moe: moeAPI, Crons: cronStore, Logger: logger}
+	if notifier != nil {
+		internalOptions.Notify = notifier
+	}
+	internal.h = internalapi.New(internalOptions)
 	handler := gateway.New(gateway.Options{
 		Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, PlatformHost: "app.test.local",
 		Platform: platform.New(platform.Options{Apps: manager, Access: accessStore, Auth: authService, Identity: resolver, Logger: logger,
