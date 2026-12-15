@@ -3,7 +3,7 @@
 #   ./run.sh                构建前端和 moe-core、moe，然后在本机运行 moe-core（根目录是仓库根）
 #   ./run.sh test           运行全部测试：go vet、go test，以及前端的类型检查和测试
 #   ./run.sh build          只构建（bin/moe-core、bin/moe）
-#   ./run.sh build arm64    同时交叉编译 linux/arm64（服务器用）
+#   ./run.sh build arm64    同时交叉编译 linux/arm64（服务器用）；./run.sh arm64 是同样的意思（旧 build.sh 的写法）
 # 运行时多余的参数原样传给 moe-core，例如 ./run.sh --listen 127.0.0.1:4600。
 # 本地默认 --channel-polling=false，避免用线上数据的副本测试时抢走线上机器人的消息；要开就自己传 --channel-polling=true。
 set -e
@@ -41,7 +41,10 @@ case "${1:-run}" in
 	build)
 		build "$2"
 		;;
-	*)
+	arm64)
+		build arm64
+		;;
+	run | -*)
 		[ "${1:-}" = run ] && shift
 		build >/dev/null
 		extra="--channel-polling=false"
@@ -50,5 +53,9 @@ case "${1:-run}" in
 		done
 		echo "运行 moe-core（根目录 $root），Ctrl+C 退出"
 		exec core/bin/moe-core --root "$root" $extra "$@"
+		;;
+	*)
+		echo "用法：./run.sh [run|test|build [arm64]|arm64] [moe-core 的参数]" >&2
+		exit 2
 		;;
 esac
