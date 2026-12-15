@@ -325,6 +325,12 @@ func (d *devServer) ServeNotify(w http.ResponseWriter, r *http.Request, appID st
 		writeError(w, http.StatusNotFound, "unknown user")
 		return
 	}
+	if d.opts.Forward != nil {
+		// 服务器会给标题加 App 名，这里传原标题。
+		if err := d.opts.Forward(r.Context(), appID, strings.TrimSpace(body.Title), body.Body, body.URL); err != nil {
+			fmt.Fprintln(d.out, "notify: forwarding failed:", err)
+		}
+	}
 	title := strings.TrimSpace(body.Title)
 	if app := d.app(); title != "" && app != nil && app.Manifest != nil {
 		title = app.Manifest.DisplayName() + ": " + title

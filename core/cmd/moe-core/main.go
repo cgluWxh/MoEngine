@@ -35,6 +35,7 @@ import (
 	"moengine/core/internal/applog"
 	"moengine/core/internal/apps"
 	"moengine/core/internal/auth"
+	"moengine/core/internal/deploy"
 	"moengine/core/internal/internalapi"
 	"moengine/core/internal/notify"
 	"moengine/core/internal/platform"
@@ -210,6 +211,9 @@ func run() error {
 	}
 	manager, authService, cronRunner := core.Apps, core.Auth, core.Runner
 	defer manager.Shutdown()
+	deployer := deploy.New(deploy.Options{Apps: manager, DB: db.DB(), AppsDir: c.appsDir, DataDir: c.dataDir, Logger: logger})
+	// 在停 App 之前执行：取消进行中的部署。
+	defer deployer.Close()
 
 	notifier, err := newNotifier(c, manager, authService)
 	if err != nil {
@@ -219,7 +223,7 @@ func run() error {
 	defer notifier.Stop()
 	handler := core.Gateway(platform.New(platform.Options{
 		Apps: manager, Access: core.Access, Auth: authService, Identity: core.Identity, Logger: logger,
-		Crons: core.Crons, Runner: cronRunner, Notify: notifier,
+		Crons: core.Crons, Runner: cronRunner, Notify: notifier, Deploys: deployer,
 	}), nil)
 	httpServer := &http.Server{
 		Handler:           handler,
@@ -247,6 +251,10 @@ func run() error {
 	go internalServer.Serve(internalListener)
 	defer internalServer.Close()
 
+	// 端口已经占住，不会有另一个实例在部署。
+	if err := deployer.Recover(context.Background()); err != nil {
+		return fmt.Errorf("recover deploys: %w", err)
+	}
 	result := manager.Reload(context.Background())
 	logger.Info("apps loaded", "apps", len(manager.List()), "started", result.Started, "errors", result.Errors)
 	logger.Info("moe-core listening", "listen", c.listen, "platform", c.publicOrigin.String(),

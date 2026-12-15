@@ -335,7 +335,7 @@ async function tokens() {
   root.innerHTML = list
     .map(
       (t) =>
-        `<article class="card row endpoint"><div><strong>${esc(t.device_name || t.app_id)}</strong><div class="muted">${esc(t.app_id)} · 创建于 ${fmtISO(t.created_at)} · 最近使用 ${fmtISO(t.last_used_at)}</div></div><div class="endpoint-actions"><button class="btn" data-revoke="${esc(t.id)}">吊销</button></div></article>`
+        `<article class="card row endpoint"><div><strong>${esc(t.device_name || t.app_id)}</strong><div class="muted">${t.app_id === '_cli' ? 'moe 命令行' : esc(t.app_id)} · 创建于 ${fmtISO(t.created_at)} · 最近使用 ${fmtISO(t.last_used_at)}</div></div><div class="endpoint-actions"><button class="btn" data-revoke="${esc(t.id)}">吊销</button></div></article>`
     )
     .join('')
   root.querySelectorAll('[data-revoke]').forEach((b) =>

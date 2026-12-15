@@ -59,6 +59,8 @@ type Options struct {
 	Reset   bool
 	In      io.Reader // 读 r / q 命令；可为 nil
 	Out     io.Writer
+	// Forward 非 nil 时，App 发的通知同时发给开发者自己（moe dev --notify）。
+	Forward func(ctx context.Context, app, title, body, url string) error
 }
 
 type devServer struct {

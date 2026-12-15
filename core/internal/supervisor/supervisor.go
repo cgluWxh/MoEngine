@@ -310,13 +310,19 @@ func (p *proc) signal(pid int, sig syscall.Signal) {
 	}
 }
 
-func (s *Supervisor) env(spec Spec) []string {
-	env := make([]string, 0, len(inheritedEnv)+len(spec.Env)+3)
+// BaseEnv 返回白名单里的系统环境变量。
+func BaseEnv() []string {
+	env := make([]string, 0, len(inheritedEnv))
 	for _, name := range inheritedEnv {
 		if value, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+value)
 		}
 	}
+	return env
+}
+
+func (s *Supervisor) env(spec Spec) []string {
+	env := BaseEnv()
 	for name, value := range spec.Env {
 		env = append(env, name+"="+value)
 	}

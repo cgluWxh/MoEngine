@@ -1,9 +1,4 @@
-// moe 是 MoEngine 的命令行工具。
-//
-//	moe dev [--dir DIR] [--port 3000] [--user owner] [--no-build] [--reset]
-//	moe dev cron list
-//	moe dev cron run <name|path>
-//	moe dev inbound [--user alice] <text>
+// moe 是 MoEngine 的命令行工具。命令列表见 usage。
 package main
 
 import (
@@ -18,14 +13,32 @@ import (
 
 const usage = `moe — MoEngine command line
 
-  moe dev [--port 3000] [--user owner|alice|bob|guest] [--no-build] [--reset]
+Server
+  moe login <server>              sign in with a code confirmed in the browser
+  moe logout | whoami
+  moe deploy [--upload] [--yes] [--force]
+                                  deploy the project in the current directory
+                                  (from git when committed and pushed)
+  moe pull [app] [--force]        update from the server's git checkout and restart
+  moe apps                        list apps
+  moe status [app]
+  moe logs [app] [-n 200] [-f]
+  moe deploys [app]               recent deploys
+  moe deploys show <id>           log of one deploy
+  moe restart [app]
+  moe access [public|login|private] [--add user] [--remove user] [--app name]
+  moe port [N] [--app name]
+  moe git key                     the server's SSH public key
+
+Local
+  moe dev [--port 3000] [--user owner|alice|bob|guest] [--no-build] [--reset] [--notify]
                                   run the app in the current directory locally
   moe dev cron list               list the app's cron jobs
   moe dev cron run <name|path>    run one cron job now
   moe dev inbound [--user U] <text>
                                   simulate an incoming message
 
-All commands accept --dir to point at a project directory.
+[app] defaults to the name in moe.yaml. --dir points at another project directory.
 `
 
 func main() {
@@ -46,6 +59,8 @@ func run(args []string) error {
 	switch args[0] {
 	case "dev":
 		return runDev(args[1:])
+	case "login", "logout", "whoami", "deploy", "pull", "apps", "status", "logs", "deploys", "restart", "access", "port", "git":
+		return runRemote(args[0], args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
@@ -71,5 +86,20 @@ func projectDir(dir string) (string, error) {
 			return "", errors.New("no moe.yaml in this directory or above")
 		}
 		current = parent
+	}
+}
+
+// parse 允许参数出现在位置参数后面（标准库遇到第一个位置参数就停止解析）。
+func parse(flags *flag.FlagSet, args []string) ([]string, error) {
+	var rest []string
+	for {
+		if err := flags.Parse(args); err != nil {
+			return nil, err
+		}
+		if flags.NArg() == 0 {
+			return rest, nil
+		}
+		rest = append(rest, flags.Arg(0))
+		args = flags.Args()[1:]
 	}
 }

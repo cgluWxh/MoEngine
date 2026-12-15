@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"moengine/core/internal/cli"
 	"moengine/core/internal/dev"
 )
 
@@ -31,6 +32,7 @@ func runDev(args []string) error {
 		flags.StringVar(&opts.User, "user", "owner", "default identity: owner, alice, bob or guest")
 		flags.BoolVar(&opts.NoBuild, "no-build", false, "skip the build command")
 		flags.BoolVar(&opts.Reset, "reset", false, "delete local data in .moe/dev first")
+		notify := flags.Bool("notify", false, "also send notifications to your own devices through the server")
 		rest, err := parse(flags, args)
 		if err != nil {
 			return err
@@ -43,6 +45,16 @@ func runDev(args []string) error {
 			return err
 		}
 		opts.Dir = project
+		if *notify {
+			config, err := cli.LoadConfig()
+			if err != nil {
+				return err
+			}
+			if config.Token == "" {
+				return cli.ErrNotLoggedIn
+			}
+			opts.Forward = cli.New(config, os.Stdout).Notify
+		}
 		return dev.Run(ctx, opts)
 
 	case "cron":
@@ -109,20 +121,5 @@ func runDev(args []string) error {
 			fmt.Println("(no reply)")
 		}
 		return nil
-	}
-}
-
-// parse 允许参数出现在位置参数后面（标准库遇到第一个位置参数就停止解析）。
-func parse(flags *flag.FlagSet, args []string) ([]string, error) {
-	var rest []string
-	for {
-		if err := flags.Parse(args); err != nil {
-			return nil, err
-		}
-		if flags.NArg() == 0 {
-			return rest, nil
-		}
-		rest = append(rest, flags.Arg(0))
-		args = flags.Args()[1:]
 	}
 }

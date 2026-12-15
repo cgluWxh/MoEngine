@@ -147,6 +147,36 @@ data/logs/<id>.log             进程输出
 
 App 后端必须监听 `127.0.0.1:$PORT`。进程拿到的环境变量只有 `PATH`、`HOME`、`LANG` 等少数系统变量，加上 `PORT`、`DATA_DIR`、`MOE_APP_ID`、`MOE_APP_URL`、`MOE_INTERNAL_URL`、`MOE_INTERNAL_TOKEN`。
 
+## 部署
+
+三种来源走同一流程：在 `apps/<id>/staging/` 准备代码并执行 `build`，停旧进程，与 `current/` 交换，启动后通过健康检查才删掉旧代码，否则换回。只有管理员能调用（浏览器会话或 `moe` 的 token）；`current` 是软链接的 App 不能部署。
+
+| 请求（平台域名） | 说明 |
+|---|---|
+| `POST /api/v1/admin/apps/<id>/deploy` | JSON `{"source":"git","repo","branch","commit"}` 或 `{"source":"pull"}`；或 `Content-Type: application/gzip` 的项目包（根目录有 `moe.yaml`，≤ 200 MiB）。返回 `{"deploy_id"}` |
+| `GET /api/v1/admin/deploys/<deploy_id>?offset=N` | `{deploy, log, offset}`，每秒轮询到 `deploy.status` 不是 `running` |
+| `GET /api/v1/admin/apps/<id>/deploys` | 最近 20 次部署 |
+| `GET /api/v1/admin/git-key` | 运行 core 的用户的 SSH 公钥 |
+
+- git 只接受 https 和 ssh 地址，用运行 core 的用户的 SSH key 和 git 配置；需要输入密码时直接失败。
+- 服务器检出里已跟踪的文件被改过时拒绝部署，`pull` 还要求能快进；请求加 `"force": true` 丢弃。
+- 已有检出时复制一份再 fetch，`node_modules` 和 `.git/objects` 用硬链接。重新 clone 和上传会丢掉 `current/` 里未跟踪的文件，运行数据要放 `DATA_DIR`。
+- `build` 的环境变量和 App 进程一样走白名单（另带代理变量和 `CI=true`），超时 20 分钟。
+- 在 `staging/` 里建的 venv，命令行脚本的 shebang 指向 `staging/`，交换后失效；`run` 里用 `.venv/bin/python -m ...`。
+- 反向代理要放宽上传大小（nginx 的 `client_max_body_size 200m`）。
+
+## moe 命令行
+
+```bash
+cd core && go build -o bin/moe ./cmd/moe
+moe login app.example.com          # 打开浏览器确认登录码
+cd <项目目录> && moe deploy        # 或 moe pull <app>、moe logs -f
+```
+
+`moe help` 列出全部命令。`moe deploy` 在仓库根目录且改动已提交、推送时走 git 部署；有没提交或没推送的改动时退出，`--upload` 改为上传；不是仓库根目录时直接上传。上传遵守 `.gitignore` 和 `.moeignore`，`.env*`、`node_modules`、`.venv`、`.git`、`.moe` 总是不传。
+
+登录凭证在 `~/.config/moe/config.json`（权限 600），也可以用环境变量 `MOE_SERVER`、`MOE_TOKEN`。token 有效期 90 天，在控制台“已授权设备”里可以吊销；它只能管理应用和部署，不能管理账号。
+
 ## moe dev（本地开发）
 
 ```bash
@@ -159,12 +189,13 @@ cd <项目目录> && moe dev           # 目录里要有 moe.yaml
 | 参数 / 命令 | 说明 |
 |---|---|
 | `--port`、`--no-build`、`--reset` | 端口、跳过构建、清空本地数据 |
+| `--notify` | App 发的通知同时发到你自己的设备（要先 `moe login`） |
 | `--user owner\|alice\|bob\|guest` | 默认身份：管理员（默认）、成员、其他登录用户、未登录 |
 | `/__dev/user?name=alice` | 在浏览器里切换身份；`curl` 用 `-H 'X-Dev-User: alice'` |
 | `moe dev cron list` / `run <name\|path>` | 定时任务不自动触发，手动执行 |
 | `moe dev inbound [--user U] "文本"` | 按 `inbound` 声明投递给本地后端，打印回复 |
 
-通知（`/v1/notify`）只打印在终端。和线上一样，带会话的写请求要有正确的 `Origin`；`curl` 带上 `X-Dev-User` 即可。
+通知（`/v1/notify`）默认只打印在终端。和线上一样，带会话的写请求要有正确的 `Origin`；`curl` 带上 `X-Dev-User` 即可。
 
 前端热更新：`moe.yaml` 加 `dev`，写前端开发服务器的命令，它要监听 `$PORT`，例如 `cd frontend && vite --port $PORT --strictPort --host 127.0.0.1`。`backend_paths`（默认 `/api/*`）交给后端，其余请求（含 WebSocket）交给它。线上忽略 `dev`，但**服务器上的 core 要先更新到认识这个字段的版本**，否则加载 `moe.yaml` 会报未知字段。
 

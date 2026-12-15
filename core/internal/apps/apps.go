@@ -136,6 +136,44 @@ type ReloadResult struct {
 func (m *Manager) Reload(ctx context.Context) ReloadResult {
 	m.reloadMu.Lock()
 	defer m.reloadMu.Unlock()
+	return m.reload(ctx)
+}
+
+// CheckHosts 检查 mf 声明的 hostname 能否给 App id 使用。
+func (m *Manager) CheckHosts(id string, mf *manifest.Manifest) error {
+	st := m.state.Load()
+	taken := map[string]string{}
+	for host, owner := range st.hosts {
+		if owner != id {
+			taken[host] = owner
+		}
+	}
+	if _, conflict := m.claimHosts(&App{ID: id, Manifest: mf}, taken); conflict != "" {
+		return errors.New(conflict)
+	}
+	return nil
+}
+
+// Replace 停掉 App 的进程，执行 swap（换掉代码目录），然后重新加载并启动它。部署用。
+// 整个过程持有加载锁，其他的重新扫描和重启插不进来。swap 失败时旧代码照常启动。
+// 返回值是 swap 或加载这个 App 的错误。
+func (m *Manager) Replace(ctx context.Context, id string, swap func() error) error {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	m.sup.Stop(id)
+	m.setToken(id, "")
+	swapErr := swap()
+	result := m.reload(ctx)
+	if swapErr != nil {
+		return swapErr
+	}
+	if message := result.Errors[id]; message != "" {
+		return errors.New(message)
+	}
+	return nil
+}
+
+func (m *Manager) reload(ctx context.Context) ReloadResult {
 	result := ReloadResult{Errors: map[string]string{}}
 	old := m.state.Load()
 

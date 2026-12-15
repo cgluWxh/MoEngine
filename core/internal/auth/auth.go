@@ -452,12 +452,16 @@ type execer interface {
 }
 
 func (s *Service) createToken(ctx context.Context, db execer, userID int64, appID, device string) (string, Token, error) {
+	return s.issueToken(ctx, db, userID, appID, device, TokenTTL)
+}
+
+func (s *Service) issueToken(ctx context.Context, db execer, userID int64, appID, device string, ttl time.Duration) (string, Token, error) {
 	secret := newSecret("mot_")
 	now := s.now()
 	if len(device) > 120 {
 		device = device[:120]
 	}
-	tok := Token{AppID: appID, Device: device, CreatedAt: now, ExpiresAt: now.Add(TokenTTL)}
+	tok := Token{AppID: appID, Device: device, CreatedAt: now, ExpiresAt: now.Add(ttl)}
 	res, err := db.ExecContext(ctx, `INSERT INTO tokens(token_hash, user_id, app_id, device_name, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		hashSecret(secret), userID, appID, device, now.Unix(), tok.ExpiresAt.Unix())
 	if err != nil {

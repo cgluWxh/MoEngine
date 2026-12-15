@@ -140,11 +140,16 @@ func Parse(data []byte) (*Manifest, error) {
 	return &m, nil
 }
 
+// ValidName 表示 name 可以用作 App ID。
+func ValidName(name string) bool { return namePattern.MatchString(name) && !reserved(name) }
+
+func reserved(name string) bool { return name == "moe-notify" || name == "moengine-console" }
+
 func (m *Manifest) normalize() error {
 	if !namePattern.MatchString(m.Name) {
 		return fmt.Errorf("name %q must be 1-40 lowercase letters, digits or '-'", m.Name)
 	}
-	if m.Name == "moe-notify" || m.Name == "moengine-console" {
+	if reserved(m.Name) {
 		return fmt.Errorf("name %q is reserved by the platform", m.Name)
 	}
 	if len(m.Hosts) == 0 {

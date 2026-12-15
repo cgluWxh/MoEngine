@@ -125,6 +125,30 @@ var migrations = []string{
 		UNIQUE (app_id, source, key)
 	);
 	CREATE INDEX crons_due ON crons(enabled, next_run_at)`,
+	// 0006：部署记录。日志在 data/logs/deploys/。
+	`CREATE TABLE deploys (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		app_id      TEXT NOT NULL,
+		source      TEXT NOT NULL CHECK (source IN ('git', 'upload', 'pull')),
+		repo        TEXT NOT NULL DEFAULT '',
+		branch      TEXT NOT NULL DEFAULT '',
+		commit_hash TEXT NOT NULL DEFAULT '',
+		status      TEXT NOT NULL CHECK (status IN ('running', 'success', 'failed')),
+		error       TEXT NOT NULL DEFAULT '',
+		user_id     INTEGER NOT NULL,
+		created_at  INTEGER NOT NULL,
+		finished_at INTEGER
+	);
+	CREATE INDEX deploys_app ON deploys(app_id, id)`,
+	// 0007：命令行的设备码登录。确认后 user_id 非空，领走 token 时删除。
+	`CREATE TABLE device_codes (
+		device_hash TEXT PRIMARY KEY,
+		user_code   TEXT NOT NULL UNIQUE,
+		name        TEXT NOT NULL DEFAULT '',
+		user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+		created_at  INTEGER NOT NULL,
+		expires_at  INTEGER NOT NULL
+	)`,
 }
 
 type Store struct {

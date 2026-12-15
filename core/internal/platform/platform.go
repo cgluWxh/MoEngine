@@ -23,6 +23,7 @@ import (
 	"moengine/core/internal/apps"
 	"moengine/core/internal/auth"
 	"moengine/core/internal/cron"
+	"moengine/core/internal/deploy"
 	"moengine/core/internal/identity"
 	"moengine/core/internal/manifest"
 	"moengine/core/internal/moeapi"
@@ -50,9 +51,10 @@ type Options struct {
 	Auth     *auth.Service
 	Identity *identity.Resolver
 	Logger   *slog.Logger
-	Crons    *cron.Store     // 可为 nil
-	Runner   *cron.Runner    // 可为 nil
-	Notify   *notify.Service // 可为 nil：通知不可用
+	Crons    *cron.Store      // 可为 nil
+	Runner   *cron.Runner     // 可为 nil
+	Notify   *notify.Service  // 可为 nil：通知不可用
+	Deploys  *deploy.Deployer // 可为 nil：不提供部署
 }
 
 type Handler struct {
@@ -92,23 +94,35 @@ func New(opts Options) *Handler {
 	m.HandleFunc("/api/push/{token}", h.publicNotify)
 	m.HandleFunc("/inbound/wechat", h.publicNotify)
 
-	m.HandleFunc("GET /api/v1/me", h.user(h.me))
+	m.HandleFunc("GET /api/v1/me", h.cliUser(h.me))
+	m.HandleFunc("GET /cli/device", h.devicePage)
+	m.HandleFunc("POST /cli/device", h.deviceApprove)
+	m.HandleFunc("POST /api/v1/cli/device", h.deviceStart)
+	m.HandleFunc("POST /api/v1/cli/device/token", h.deviceToken)
+	m.HandleFunc("POST /api/v1/cli/logout", h.cliUser(h.cliLogout))
+	m.HandleFunc("POST /api/v1/me/notify", h.cliUser(h.notifySelf))
 	m.HandleFunc("PUT /api/v1/me/timezone", h.user(h.setTimezone))
 	m.HandleFunc("GET /api/v1/me/tokens", h.user(h.tokens))
 	m.HandleFunc("DELETE /api/v1/me/tokens/{id}", h.user(h.revokeToken))
 
-	m.HandleFunc("GET /api/v1/admin/apps", h.admin(h.listApps))
-	m.HandleFunc("POST /api/v1/admin/apps/reload", h.admin(h.reloadApps))
-	m.HandleFunc("POST /api/v1/admin/apps/{id}/restart", h.admin(h.restartApp))
-	m.HandleFunc("PUT /api/v1/admin/apps/{id}/port", h.admin(h.setPort))
-	m.HandleFunc("GET /api/v1/admin/apps/{id}/logs", h.admin(h.logs))
-	m.HandleFunc("GET /api/v1/admin/apps/{id}/cron", h.admin(h.cronList))
-	m.HandleFunc("PUT /api/v1/admin/apps/{id}/cron/{job}/enabled", h.admin(h.cronEnabled))
-	m.HandleFunc("POST /api/v1/admin/apps/{id}/cron/{job}/run", h.admin(h.cronRun))
-	m.HandleFunc("PUT /api/v1/admin/apps/{id}/access", h.admin(h.setAccess))
-	m.HandleFunc("POST /api/v1/admin/apps/{id}/members", h.admin(h.addMember))
-	m.HandleFunc("DELETE /api/v1/admin/apps/{id}/members/{user}", h.admin(h.removeMember))
+	m.HandleFunc("GET /api/v1/admin/apps", h.appAdmin(h.listApps))
+	m.HandleFunc("POST /api/v1/admin/apps/reload", h.appAdmin(h.reloadApps))
+	m.HandleFunc("POST /api/v1/admin/apps/{id}/restart", h.appAdmin(h.restartApp))
+	m.HandleFunc("PUT /api/v1/admin/apps/{id}/port", h.appAdmin(h.setPort))
+	m.HandleFunc("GET /api/v1/admin/apps/{id}/logs", h.appAdmin(h.logs))
+	m.HandleFunc("GET /api/v1/admin/apps/{id}/cron", h.appAdmin(h.cronList))
+	m.HandleFunc("PUT /api/v1/admin/apps/{id}/cron/{job}/enabled", h.appAdmin(h.cronEnabled))
+	m.HandleFunc("POST /api/v1/admin/apps/{id}/cron/{job}/run", h.appAdmin(h.cronRun))
+	m.HandleFunc("PUT /api/v1/admin/apps/{id}/access", h.appAdmin(h.setAccess))
+	m.HandleFunc("POST /api/v1/admin/apps/{id}/members", h.appAdmin(h.addMember))
+	m.HandleFunc("DELETE /api/v1/admin/apps/{id}/members/{user}", h.appAdmin(h.removeMember))
 	m.HandleFunc("GET /api/v1/admin/notify", h.admin(h.notifyStatus))
+	if opts.Deploys != nil {
+		m.HandleFunc("POST /api/v1/admin/apps/{id}/deploy", h.appAdmin(h.deployApp))
+		m.HandleFunc("GET /api/v1/admin/apps/{id}/deploys", h.appAdmin(h.deployList))
+		m.HandleFunc("GET /api/v1/admin/deploys/{deploy}", h.appAdmin(h.deployStatus))
+		m.HandleFunc("GET /api/v1/admin/git-key", h.appAdmin(h.gitKey))
+	}
 	m.HandleFunc("GET /api/v1/admin/users", h.admin(h.listUsers))
 	m.HandleFunc("PUT /api/v1/admin/users/{id}/admin", h.admin(h.setUserAdmin))
 	m.HandleFunc("POST /api/v1/admin/account-codes", h.admin(h.createAccountCode))
@@ -120,7 +134,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	// /api/v1/auth/exchange 凭授权码跨域调用；其余改变状态的请求必须来自平台自己的页面。
-	if !identity.Safe(r.Method) && !crossOriginAllowed(r.URL.Path) && !h.opts.Identity.SameOrigin(r) {
+	if !identity.Safe(r.Method) && !crossOriginAllowed(r.URL.Path) && !hasToken(r) && !h.opts.Identity.SameOrigin(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross_origin"})
 		return
 	}
@@ -130,7 +144,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // crossOriginAllowed 列出可以跨域（或没有 Origin）调用的改变状态的接口：
 // 授权码兑换，以及给外部系统用的快速通知 URL 和微信公众号回调（自己校验 token / 签名）。
 func crossOriginAllowed(path string) bool {
-	return path == "/api/v1/auth/exchange" || path == "/inbound/wechat" || strings.HasPrefix(path, "/api/push/")
+	return path == "/api/v1/auth/exchange" || path == "/inbound/wechat" || strings.HasPrefix(path, "/api/push/") ||
+		path == "/api/v1/cli/device" || path == "/api/v1/cli/device/token"
 }
 
 func servePWA(name, contentType string) http.HandlerFunc {
@@ -205,14 +220,42 @@ func (h *Handler) user(next userHandler) http.HandlerFunc {
 	}
 }
 
-func (h *Handler) admin(next userHandler) http.HandlerFunc {
-	return h.user(func(w http.ResponseWriter, r *http.Request, user *auth.User) {
+// cliUser 接受浏览器会话或命令行 token。带了平台 token 的请求只按 token 认身份。
+func (h *Handler) cliUser(next userHandler) http.HandlerFunc {
+	browser := h.user(next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !hasToken(r) {
+			browser(w, r)
+			return
+		}
+		user, err := h.opts.Auth.TokenUser(r.Context(), bearerToken(r), auth.CLIApp)
+		if err != nil {
+			h.fail(w, err)
+			return
+		}
+		if user == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login_required"})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		next(w, r, user)
+	}
+}
+
+// appAdmin 是 App 和部署的管理接口：管理员的浏览器会话或命令行 token。
+func (h *Handler) appAdmin(next userHandler) http.HandlerFunc { return h.cliUser(requireAdmin(next)) }
+
+// admin 是账号管理接口：只认管理员的浏览器会话，命令行 token 泄露也不能改账号。
+func (h *Handler) admin(next userHandler) http.HandlerFunc { return h.user(requireAdmin(next)) }
+
+func requireAdmin(next userHandler) userHandler {
+	return func(w http.ResponseWriter, r *http.Request, user *auth.User) {
 		if !user.IsAdmin {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin_required"})
 			return
 		}
 		next(w, r, user)
-	})
+	}
 }
 
 // safeReturn 只允许跳回平台自己的相对路径，或已注册 App 的地址。
@@ -597,6 +640,10 @@ type appView struct {
 	Dir          string            `json:"dir"`
 	DataDir      string            `json:"data_dir"`
 	LoadFailed   bool              `json:"load_failed"`
+
+	// 代码来源和最近一次部署；不提供部署时为空。
+	Source     *deploy.SourceInfo `json:"source,omitempty"`
+	LastDeploy *deploy.Deploy     `json:"last_deploy,omitempty"`
 }
 
 func (h *Handler) view(ctx context.Context, app *apps.App) (appView, error) {
@@ -608,6 +655,17 @@ func (h *Handler) view(ctx context.Context, app *apps.App) (appView, error) {
 		return v, err
 	}
 	v.Access, v.AccessSource = string(mode), source
+	if d := h.opts.Deploys; d != nil {
+		info := d.Source(ctx, app.ID)
+		v.Source = &info
+		deploys, err := d.List(ctx, app.ID)
+		if err != nil {
+			return v, err
+		}
+		if len(deploys) > 0 {
+			v.LastDeploy = &deploys[0]
+		}
+	}
 	if v.Members, err = h.opts.Access.Members(ctx, app.ID); err != nil {
 		return v, err
 	}
