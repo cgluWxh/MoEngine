@@ -209,6 +209,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	defer core.Close()
 	manager, authService, cronRunner := core.Apps, core.Auth, core.Runner
 	defer manager.Shutdown()
 	deployer := deploy.New(deploy.Options{Apps: manager, DB: db.DB(), AppsDir: c.appsDir, DataDir: c.dataDir, Logger: logger})

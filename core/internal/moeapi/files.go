@@ -24,20 +24,19 @@ const DefaultMaxFileBytes = 200 << 20
 
 var ErrTooLarge = errors.New("file is too large")
 
-// Files 保存 App 上传的文件。内容按 SHA-256 存在 <DataDir>/files/<app>/ 下，同一 App 内相同内容只存一份。
+// Files 保存 App 上传的文件。内容按 SHA-256 存在 <DataDir>/moe/<app>/blobs/ 下，登记在同目录的 moe.sqlite，同一 App 内相同内容只存一份。
 type Files struct {
-	db       *sql.DB
-	dataDir  string
+	stores   *Stores
 	maxBytes int64
 	// 保护“内容是否存在 / 还有没有引用”的判断，避免并发上传相同内容时内容被删除。
 	mu sync.Mutex
 }
 
-func NewFiles(db *sql.DB, dataDir string, maxBytes int64) *Files {
+func NewFiles(stores *Stores, maxBytes int64) *Files {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxFileBytes
 	}
-	return &Files{db: db, dataDir: dataDir, maxBytes: maxBytes}
+	return &Files{stores: stores, maxBytes: maxBytes}
 }
 
 type File struct {
@@ -53,8 +52,8 @@ type File struct {
 	app       string
 }
 
-// 文件放在 data/files/<app>/，不放进 App 自己的 DATA_DIR，App 进程改不到它。
-func (f *Files) dir(app string) string { return filepath.Join(f.dataDir, "files", app) }
+// 文件放在 data/moe/<app>/blobs，不放进 App 自己的 DATA_DIR，App 进程不该碰它。
+func (f *Files) dir(app string) string { return f.stores.blobDir(app) }
 
 func (f *Files) blobPath(app, sum string) string { return filepath.Join(f.dir(app), sum[:2], sum) }
 
@@ -84,6 +83,10 @@ func cleanName(name string) string {
 
 // Save 从 r 读取内容并登记文件。
 func (f *Files) Save(ctx context.Context, app string, owner, createdBy int64, name, contentType string, r io.Reader) (File, error) {
+	db, err := f.stores.DB(app)
+	if err != nil {
+		return File{}, err
+	}
 	dir := f.dir(app)
 	incoming := filepath.Join(dir, ".incoming")
 	if err := os.MkdirAll(incoming, 0o700); err != nil {
@@ -124,8 +127,8 @@ func (f *Files) Save(ctx context.Context, app string, owner, createdBy int64, na
 	if createdBy > 0 {
 		creator = createdBy
 	}
-	_, err = f.db.ExecContext(ctx, `INSERT INTO files(id, app_id, owner_id, name, mime, size, sha256, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		file.ID, app, owner, file.Name, file.Mime, file.Size, sum, creator, file.CreatedAt)
+	_, err = db.ExecContext(ctx, `INSERT INTO files(id, owner_id, name, mime, size, sha256, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		file.ID, owner, file.Name, file.Mime, file.Size, sum, creator, file.CreatedAt)
 	return file, err
 }
 
@@ -152,7 +155,11 @@ func detectMime(name, declared, path string) string {
 
 func (f *Files) Get(ctx context.Context, app, id string) (File, error) {
 	file := File{ID: id, app: app}
-	err := f.db.QueryRowContext(ctx, `SELECT owner_id, name, mime, size, sha256, created_at FROM files WHERE id = ? AND app_id = ?`, id, app).
+	db, err := f.stores.DB(app)
+	if err != nil {
+		return file, err
+	}
+	err = db.QueryRowContext(ctx, `SELECT owner_id, name, mime, size, sha256, created_at FROM files WHERE id = ?`, id).
 		Scan(&file.owner, &file.Name, &file.Mime, &file.Size, &file.sha, &file.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return file, ErrNotFound
@@ -165,9 +172,13 @@ func (f *Files) Open(file File) (*os.File, error) { return os.Open(f.blobPath(fi
 
 // Delete 删除登记，没有其他登记引用同一内容时删除内容。
 func (f *Files) Delete(ctx context.Context, file File) error {
+	db, err := f.stores.DB(file.app)
+	if err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	tx, err := f.db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -176,7 +187,7 @@ func (f *Files) Delete(ctx context.Context, file File) error {
 		return err
 	}
 	var refs int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM files WHERE app_id = ? AND sha256 = ?`, file.app, file.sha).Scan(&refs); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM files WHERE sha256 = ?`, file.sha).Scan(&refs); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -193,15 +204,19 @@ func (f *Files) List(ctx context.Context, app string, owner int64, cursor string
 	if limit <= 0 || limit > maxListLimit {
 		limit = 100
 	}
-	query := `SELECT id, name, mime, size, created_at FROM files WHERE app_id = ? AND owner_id = ?`
-	args := []any{app, owner}
+	db, err := f.stores.DB(app)
+	if err != nil {
+		return nil, "", err
+	}
+	query := `SELECT id, name, mime, size, created_at FROM files WHERE owner_id = ?`
+	args := []any{owner}
 	if cursor != "" {
-		query += ` AND (created_at, id) < (SELECT created_at, id FROM files WHERE id = ? AND app_id = ?)`
-		args = append(args, cursor, app)
+		query += ` AND (created_at, id) < (SELECT created_at, id FROM files WHERE id = ?)`
+		args = append(args, cursor)
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
 	args = append(args, limit+1)
-	rows, err := f.db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, "", err
 	}

@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -50,8 +51,12 @@ type Core struct {
 	Identity *identity.Resolver
 	Moe      *moeapi.Handler
 
-	opts Options
+	opts   Options
+	stores *moeapi.Stores
 }
+
+// Close 关闭 App 的 KV / 文件库。
+func (c *Core) Close() error { return c.stores.Close() }
 
 func New(opts Options) (*Core, error) {
 	allocator, err := ports.New(opts.DB, opts.PortMin, opts.PortMax, opts.Reserved)
@@ -74,9 +79,13 @@ func New(opts Options) (*Core, error) {
 		Logger:       opts.Logger,
 	}, allocator, supervisor.New(opts.Marker))
 	c.Identity = &identity.Resolver{Auth: c.Auth, PublicOrigin: opts.PublicOrigin}
+	c.stores = moeapi.NewStores(opts.DataDir)
+	if err := c.stores.MigrateLegacy(context.Background(), db, opts.DataDir); err != nil {
+		return nil, err
+	}
 	c.Moe = &moeapi.Handler{
-		KV:     moeapi.NewKV(db),
-		Files:  moeapi.NewFiles(db, opts.DataDir, moeapi.DefaultMaxFileBytes),
+		KV:     moeapi.NewKV(c.stores),
+		Files:  moeapi.NewFiles(c.stores, moeapi.DefaultMaxFileBytes),
 		Logger: opts.Logger,
 	}
 	c.Runner = cron.NewRunner(c.Crons, c.Apps, opts.Logger)

@@ -183,6 +183,7 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	defer core.Close()
 	d := &devServer{opts: opts, out: out, core: core, users: map[string]auth.User{}, sessions: map[string]string{},
 		frontend: supervisor.New(marker + "-frontend")}
 	if err := d.ensureUsers(ctx); err != nil {

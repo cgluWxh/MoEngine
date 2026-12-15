@@ -75,29 +75,8 @@ var migrations = []string{
 		created_at INTEGER NOT NULL,
 		PRIMARY KEY (app_id, user_id)
 	)`,
-	// 0003：/_moe/v1 的 KV 和 Files。owner_id = 0 表示 app 作用域，否则是用户 ID。
-	`CREATE TABLE kv (
-		app_id     TEXT NOT NULL,
-		owner_id   INTEGER NOT NULL,
-		key        TEXT NOT NULL,
-		value      TEXT NOT NULL,
-		version    INTEGER NOT NULL,
-		updated_at INTEGER NOT NULL,
-		PRIMARY KEY (app_id, owner_id, key)
-	);
-	CREATE TABLE files (
-		id         TEXT PRIMARY KEY,
-		app_id     TEXT NOT NULL,
-		owner_id   INTEGER NOT NULL,
-		name       TEXT NOT NULL,
-		mime       TEXT NOT NULL,
-		size       INTEGER NOT NULL,
-		sha256     TEXT NOT NULL,
-		created_by INTEGER,
-		created_at INTEGER NOT NULL
-	);
-	CREATE INDEX files_owner ON files(app_id, owner_id, created_at);
-	CREATE INDEX files_blob ON files(app_id, sha256)`,
+	// 0003：曾经是 kv 和 files 表，现在每个 App 一个库（moeapi.Stores），旧库启动时由 MigrateLegacy 搬走并删表。
+	`SELECT 1`,
 	// 0004：App 域名的会话挂在平台会话下面（parent_hash），平台会话删除时一起删除。
 	// 授权码记录签发它的平台会话，用来建立 App 会话。
 	`ALTER TABLE sessions ADD COLUMN app_id TEXT NOT NULL DEFAULT '';

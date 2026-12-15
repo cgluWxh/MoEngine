@@ -64,7 +64,7 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 | `GET /_moe/v1/files/<id>[?download=1 \| ?meta=1]`、`DELETE` | 支持 Range；HTML、SVG 等一律作为附件下载 |
 | `GET /_moe/v1/files?scope=&cursor=&limit=` | 按上传时间倒序 |
 
-文件内容存在 `data/files/<app>/`（按 SHA-256 去重），不在 App 的 `DATA_DIR` 里。
+KV 和文件登记按 App 分库，存在 `data/moe/<app>/moe.sqlite`，文件内容在同目录 `blobs/`（按 SHA-256 去重），不在 App 的 `DATA_DIR` 里，备份要连 `data/moe/` 一起带上。旧版放在 `core.sqlite` 里的 kv/files 表会在 core 启动时自动搬过去并删除旧表。
 
 客户端不需要登录就能下载，App 域名和平台域名上都有：`/_moe/client.mjs`（ES 模块）、`/_moe/client.js`（脚本，全局变量 `Moe`）。
 

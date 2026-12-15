@@ -140,7 +140,9 @@ func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	authService := auth.New(db.DB())
 	accessStore := access.New(db.DB())
 	resolver := &identity.Resolver{Auth: authService, PublicOrigin: origin}
-	moeAPI := &moeapi.Handler{KV: moeapi.NewKV(db.DB()), Files: moeapi.NewFiles(db.DB(), dataDir, 1<<20), Logger: logger}
+	stores := moeapi.NewStores(dataDir)
+	t.Cleanup(func() { stores.Close() })
+	moeAPI := &moeapi.Handler{KV: moeapi.NewKV(stores), Files: moeapi.NewFiles(stores, 1<<20), Logger: logger}
 	var notifier *notify.Service
 	if cfg.notify {
 		notifier = startNotify(t, dataDir, manager, authService)
