@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strconv"
@@ -27,16 +28,18 @@ func runRemote(command string, args []string) error {
 	defer stop()
 	flags := flag.NewFlagSet("moe "+command, flag.ContinueOnError)
 	var (
-		dir     = flags.String("dir", "", "project directory (default: nearest one with moe.yaml)")
-		appFlag = flags.String("app", "", "app name (default: name in moe.yaml)")
-		upload  = flags.Bool("upload", false, "upload the files instead of deploying from git")
-		yes     = flags.Bool("yes", false, "create the app without asking")
-		force   = flags.Bool("force", false, "discard local changes in the server's checkout")
-		lines   = flags.Int("n", 200, "number of log lines")
-		follow  = flags.Bool("f", false, "keep printing new log lines")
-		noOpen  = flags.Bool("no-browser", false, "do not open a browser")
-		add     list
-		remove  list
+		dir         = flags.String("dir", "", "project directory (default: nearest one with moe.yaml)")
+		appFlag     = flags.String("app", "", "app name (default: name in moe.yaml)")
+		upload      = flags.Bool("upload", false, "upload the files instead of deploying from git")
+		yes         = flags.Bool("yes", false, "create the app without asking")
+		force       = flags.Bool("force", false, "discard local changes in the server's checkout")
+		lines       = flags.Int("n", 200, "number of log lines")
+		follow      = flags.Bool("f", false, "keep printing new log lines")
+		noOpen      = flags.Bool("no-browser", false, "do not open a browser")
+		confirmName = flags.String("confirm", "", "app name, to confirm moe delete without a prompt")
+		none        = flags.Bool("none", false, "moe owner: make it a platform app without an owner")
+		add         list
+		remove      list
 	)
 	flags.Var(&add, "add", "add a member (repeatable)")
 	flags.Var(&remove, "remove", "remove a member (repeatable)")
@@ -124,8 +127,8 @@ func runRemote(command string, args []string) error {
 		return withApp(func(name string) error { return client.Pull(ctx, name, *force) })
 	case "status":
 		return withApp(func(name string) error { return client.Status(ctx, name) })
-	case "restart":
-		return withApp(func(name string) error { return client.Restart(ctx, name) })
+	case "restart", "start", "stop", "enable", "disable":
+		return withApp(func(name string) error { return client.Action(ctx, name, command) })
 	case "logs":
 		return withApp(func(name string) error { return client.Logs(ctx, name, *lines, *follow) })
 	case "deploys":
@@ -169,6 +172,42 @@ func runRemote(command string, args []string) error {
 			return err
 		}
 		return client.Port(ctx, name, port)
+	case "delete":
+		name, err := app(true)
+		if err != nil {
+			return err
+		}
+		if err := done(); err != nil {
+			return err
+		}
+		answer := *confirmName
+		if answer == "" {
+			if info, err := os.Stdin.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
+				return fmt.Errorf("deleting %s cannot be undone; pass --confirm %s", name, name)
+			}
+			fmt.Fprintf(os.Stderr, "删除 %s 的代码、数据、KV 和文件，之后找不回。输入应用名确认：", name)
+			answer, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+			answer = strings.TrimSpace(answer)
+		}
+		return client.Delete(ctx, name, answer)
+	case "owner":
+		username := ""
+		if len(rest) > 0 {
+			username, rest = rest[0], rest[1:]
+		}
+		if username == "" && !*none {
+			return errors.New("usage: moe owner <user> [--app name] | moe owner --none [--app name]")
+		}
+		name, err := app(false)
+		if err != nil {
+			return err
+		}
+		if err := done(); err != nil {
+			return err
+		}
+		return client.SetOwner(ctx, name, username)
+	case "env":
+		return runEnv(ctx, client, rest, app)
 	case "git":
 		if len(rest) != 1 || rest[0] != "key" {
 			return errors.New("usage: moe git key")
@@ -183,4 +222,63 @@ func confirm(question string) bool {
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes"
+}
+
+// runEnv 处理 moe env：不带子命令列出名字；set KEY=value ...；rm KEY ...。
+// set KEY（不带 =）从标准输入读值，避免密钥留在 shell 历史里。
+func runEnv(ctx context.Context, client *cli.Client, rest []string, app func(bool) (string, error)) error {
+	action := ""
+	if len(rest) > 0 && (rest[0] == "set" || rest[0] == "rm" || rest[0] == "list") {
+		action, rest = rest[0], rest[1:]
+	}
+	switch action {
+	case "", "list":
+		name, err := app(action == "")
+		if err != nil {
+			return err
+		}
+		return client.EnvList(ctx, name)
+	case "set":
+		vars := map[string]string{}
+		for _, arg := range rest {
+			name, value, found := strings.Cut(arg, "=")
+			if !found {
+				data, err := readSecret()
+				if err != nil {
+					return fmt.Errorf("%s: %w", arg, err)
+				}
+				value = data
+			}
+			vars[name] = value
+		}
+		if len(vars) == 0 {
+			return errors.New("usage: moe env set KEY=value ... [--app name]   (KEY alone reads the value from stdin)")
+		}
+		name, err := app(false)
+		if err != nil {
+			return err
+		}
+		return client.EnvSet(ctx, name, vars)
+	default: // rm
+		if len(rest) == 0 {
+			return errors.New("usage: moe env rm KEY ... [--app name]")
+		}
+		name, err := app(false)
+		if err != nil {
+			return err
+		}
+		return client.EnvRemove(ctx, name, rest)
+	}
+}
+
+// readSecret 从标准输入读一个值（去掉末尾换行）。终端里不读，要求用 KEY=value 或管道。
+func readSecret() (string, error) {
+	if info, err := os.Stdin.Stat(); err != nil || info.Mode()&os.ModeCharDevice != 0 {
+		return "", errors.New("write KEY=value, or pipe the value in: printf %s \"$VALUE\" | moe env set KEY")
+	}
+	data, err := io.ReadAll(io.LimitReader(os.Stdin, 32<<10))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(data), "\r\n"), nil
 }

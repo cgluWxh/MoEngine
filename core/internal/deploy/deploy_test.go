@@ -230,7 +230,7 @@ func TestGitDeployAndPull(t *testing.T) {
 	if v.Commit != third.Commit || e.file(e.app("site", "current", "dist", "index.html")) != "three" {
 		t.Fatalf("pull: %+v", v)
 	}
-	if info := e.deploys.Source(context.Background(), "site"); info.Type != SourceGit || info.Commit != third.Commit || info.Branch != "main" {
+	if info := e.deploys.Source(context.Background(), "site", true); info.Type != SourceGit || info.Commit != third.Commit || info.Branch != "main" {
 		t.Errorf("source = %+v", info)
 	}
 
@@ -332,7 +332,7 @@ func TestUpload(t *testing.T) {
 	if e.file(e.app("up", "current", "dist", "alias.html")) != "hello" {
 		t.Fatal("upload not installed")
 	}
-	if info := e.deploys.Source(context.Background(), "up"); info.Type != SourceUpload {
+	if info := e.deploys.Source(context.Background(), "up", true); info.Type != SourceUpload {
 		t.Errorf("source = %+v", info)
 	}
 	outside := filepath.Join(e.root, "outside")
@@ -383,6 +383,11 @@ func TestRejected(t *testing.T) {
 		if _, err := d.Start(ctx, req); err == nil {
 			t.Errorf("%+v accepted", req)
 		}
+	}
+	// 外部应用的文件自己管，不能部署。
+	write(t, e.app("ext"), map[string]string{"moe_external.yaml": "port: 9\naccess: public\n"})
+	if _, err := d.Start(ctx, Request{AppID: "ext", Source: SourceUpload, Archive: "x"}); err == nil || !strings.Contains(err.Error(), "external") {
+		t.Errorf("deploying an external app: %v", err)
 	}
 	// current 是软链接。
 	os.MkdirAll(e.app("linked"), 0o755)

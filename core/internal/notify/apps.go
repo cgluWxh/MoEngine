@@ -53,7 +53,7 @@ type CoreApps struct {
 func (c CoreApps) List() []AppInfo {
 	var list []AppInfo
 	for _, a := range c.Manager.List() {
-		if a.Manifest == nil {
+		if a.Manifest == nil || a.External != nil {
 			continue
 		}
 		info := AppInfo{ID: a.ID, Name: a.Manifest.DisplayName()}

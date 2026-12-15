@@ -62,6 +62,7 @@ type env struct {
 	notify      *notify.Service
 	// App 域名会话 cookie 的缓存，见 on。
 	appCookies map[string]string
+	ext        externalApps
 }
 
 func writeApp(t *testing.T, appsDir, id, manifestText string, files map[string]string) {
@@ -79,8 +80,12 @@ func writeApp(t *testing.T, appsDir, id, manifestText string, files map[string]s
 }
 
 type setupConfig struct {
-	notify bool
+	notify   bool
+	external bool
 }
+
+// withExternal 加上三个外部应用，见 external_test.go。
+func withExternal(c *setupConfig) { c.external = true }
 
 // withNotify 让 setup 启用通知模块（不轮询渠道，配置里没有真实密钥）。
 func withNotify(c *setupConfig) { c.notify = true }
@@ -109,6 +114,11 @@ func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	writeApp(t, appsDir, "zclash", "name: zclash\naccess: public\nhosts: [site]\nstatic: dist\n",
 		map[string]string{"dist/index.html": "clash"})
 
+	var ext externalApps
+	if cfg.external {
+		ext = writeExternalApps(t, appsDir)
+	}
+
 	db, err := store.Open(filepath.Join(dataDir, "core.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +138,7 @@ func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	manager := apps.New(apps.Options{
 		AppsDir: appsDir, DataDir: dataDir, LogDir: filepath.Join(dataDir, "logs"),
 		PublicOrigin: origin, PlatformHost: "app.test.local", AppSuffix: "test.local", Logger: logger,
-		InternalURL: internalServer.URL, Crons: cronStore,
+		InternalURL: internalServer.URL, Crons: cronStore, State: db,
 	}, allocator, supervisor.New("gateway-test-"+t.Name()))
 	t.Cleanup(manager.Shutdown)
 	cronRunner := cron.NewRunner(cronStore, manager, logger)
@@ -162,7 +172,7 @@ func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	e := &env{t: t, notify: notifier, internalURL: internalServer.URL, appsDir: appsDir, manager: manager, auth: authService, access: accessStore, server: server, users: map[string]auth.User{}, appCookies: map[string]string{}}
+	e := &env{t: t, notify: notifier, internalURL: internalServer.URL, appsDir: appsDir, manager: manager, auth: authService, access: accessStore, server: server, users: map[string]auth.User{}, appCookies: map[string]string{}, ext: ext}
 	ctx := context.Background()
 	for name, admin := range map[string]bool{"alice": true, "bob": false, "carol": false} {
 		u, err := authService.CreateUser(ctx, name, "password-"+name, admin)
@@ -180,6 +190,11 @@ func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	}
 	for _, id := range []string{"api", "mixed", "priv", "worker"} {
 		e.waitRunning(id)
+	}
+	if cfg.external {
+		e.waitRunning("ext-open")
+		e.waitRunning("ext-login")
+		e.waitUp("ext-ctl")
 	}
 	return e
 }
@@ -429,11 +444,22 @@ func TestLoginPage(t *testing.T) {
 		t.Errorf("console without login: %d", r.status)
 	}
 	alice := e.login("alice", "password-alice")
-	if r := e.do(req{host: "app.test.local", path: "/console/", header: cookie(alice)}); r.status != 200 || !strings.Contains(r.body, "MoEngine") {
-		t.Errorf("console: %d", r.status)
+	// 旧控制台在 /console/legacy/；新控制台是构建产物（没构建时是 503 提示页，构建后是 index.html）。
+	if r := e.do(req{host: "app.test.local", path: "/console/legacy/", header: cookie(alice)}); r.status != 200 || !strings.Contains(r.body, "MoEngine") {
+		t.Errorf("legacy console: %d", r.status)
+	}
+	if r := e.do(req{host: "app.test.local", path: "/console/apps/notekit", header: cookie(alice)}); r.status != 200 && r.status != 503 {
+		t.Errorf("console route: %d", r.status)
+	}
+	if r := e.do(req{host: "app.test.local", path: "/console/missing.js", header: cookie(alice)}); r.status != 404 {
+		t.Errorf("missing asset: %d", r.status)
 	}
 	bob := e.login("bob", "password-bob")
-	if r := e.do(req{host: "app.test.local", path: "/api/v1/admin/apps", header: cookie(bob)}); r.status != 403 {
+	// 应用列表对普通用户开放（只列自己的，这里一个也没有）；账号管理仍然只给管理员。
+	if r := e.do(req{host: "app.test.local", path: "/api/v1/admin/apps", header: cookie(bob)}); r.status != 200 || r.body != "{\"apps\":[]}\n" {
+		t.Errorf("non-admin app list: %d %q", r.status, r.body)
+	}
+	if r := e.do(req{host: "app.test.local", path: "/api/v1/admin/users", header: cookie(bob)}); r.status != 403 {
 		t.Errorf("non-admin admin api: %d", r.status)
 	}
 	if r := e.do(req{host: "app.test.local", path: "/api/v1/admin/apps", header: cookie(alice)}); r.status != 200 || !strings.Contains(r.body, `"access_source":"default"`) {
@@ -637,5 +663,33 @@ func TestPortsAndReload(t *testing.T) {
 	}
 	if r := e.do(req{host: "mixed.test.local", path: "/"}); r.status != 421 {
 		t.Errorf("removed app still served: %d", r.status)
+	}
+}
+
+// App 的 owner 在自己的 App 里是 owner（不是管理员也一样）。
+func TestAppOwnerRole(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	bob := e.login("bob", "password-bob")
+	// priv 是 private，bob 不是成员：403。
+	if r := e.do(req{host: "priv.test.local", path: "/", header: e.on("priv.test.local", bob)}); r.status != 403 {
+		t.Fatalf("before: %d", r.status)
+	}
+	if claimed, err := e.access.Claim(ctx, "priv", e.users["bob"].ID); err != nil || !claimed {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	if claimed, _ := e.access.Claim(ctx, "priv", e.users["carol"].ID); claimed {
+		t.Error("a second user claimed an owned app")
+	}
+	r := e.do(req{host: "priv.test.local", path: "/", header: e.on("priv.test.local", bob)})
+	if r.status != 200 || !strings.Contains(r.body, `"X-Moe-Role": "owner"`) {
+		t.Fatalf("owner: %d %s", r.status, r.body)
+	}
+	// 管理员改掉 owner 后失效。
+	if err := e.access.SetOwner(ctx, "priv", e.users["carol"].ID); err != nil {
+		t.Fatal(err)
+	}
+	if role, _ := e.access.RoleOf(ctx, "priv", &auth.User{ID: e.users["bob"].ID}); role == access.RoleOwner {
+		t.Error("the previous owner kept the owner role")
 	}
 }

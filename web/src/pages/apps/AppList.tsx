@@ -1,0 +1,112 @@
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
+import { AnimatePresence, motion } from 'motion/react'
+import { Boxes, ChevronRight, Plus, Search } from 'lucide-react'
+import { useApps, useMe } from '@/api/hooks'
+import type { AppInfo } from '@/api/types'
+import { Button } from '@/ui/Button'
+import { Card } from '@/ui/Card'
+import { cn } from '@/ui/cn'
+import { EmptyState, inputClass, Segmented, Skeleton } from '@/ui/misc'
+import { appLook, attention, Chip, StatusDot } from '@/ui/StatusBadge'
+import { NewAppModal } from './NewAppModal'
+import { sourceLabel } from './helpers'
+
+function AppRow({ app, active, showOwner }: { app: AppInfo; active: boolean; showOwner: boolean }) {
+  const look = appLook(app)
+  const host = app.hosts?.[0]
+  const meta = [showOwner && app.owner ? `@${app.owner}` : null, sourceLabel(app), host].filter(Boolean).join(' · ')
+  return (
+    <motion.li layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+      <Link
+        to={`/apps/${encodeURIComponent(app.id)}`}
+        className={cn(
+          'flex min-h-16 items-center gap-3 rounded-2xl border px-3.5 py-3 transition duration-150 active:scale-[0.99]',
+          active ? 'border-brand/40 bg-brand-soft/70 shadow-card' : 'border-line bg-surface shadow-card hover:-translate-y-px hover:shadow-lift',
+        )}
+      >
+        <StatusDot look={look} className="size-3" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="truncate font-bold">{app.id}</span>
+            {app.external && <Chip>外部</Chip>}
+            {!app.enabled && <Chip>已禁用</Chip>}
+            {look.tone === 'danger' && <Chip tone="danger">{look.label}</Chip>}
+          </div>
+          {meta && <div className="mt-0.5 truncate text-[13px] text-muted">{meta}</div>}
+        </div>
+        <ChevronRight className="size-4 shrink-0 text-muted md:hidden" />
+      </Link>
+    </motion.li>
+  )
+}
+
+export function AppList({ activeId }: { activeId?: string }) {
+  const apps = useApps()
+  const me = useMe()
+  const [query, setQuery] = useState('')
+  const [scope, setScope] = useState<'all' | 'mine'>('all')
+  const [creating, setCreating] = useState(false)
+  const admin = !!me.data?.is_admin
+
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return (apps.data ?? [])
+      .filter((a) => scope === 'all' || a.owner_id === me.data?.id)
+      .filter((a) => !q || a.id.includes(q) || (a.owner ?? '').toLowerCase().includes(q) || (a.hosts ?? []).some((h) => h.includes(q)))
+      .sort((a, b) => attention(appLook(a)) - attention(appLook(b)) || a.id.localeCompare(b.id))
+  }, [apps.data, query, scope, me.data?.id])
+
+  return (
+    <div>
+      <header className="mb-4 flex items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight">应用</h1>
+          <p className="mt-1 text-sm text-muted">{apps.data ? `${apps.data.length} 个` : ' '}</p>
+        </div>
+        <Button variant="primary" onClick={() => setCreating(true)}>
+          <Plus className="size-4" />
+          新建应用
+        </Button>
+      </header>
+
+      <div className="mb-3 space-y-2.5">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索应用、域名或用户" className={cn(inputClass, 'pl-10')} />
+        </div>
+        {admin && <Segmented value={scope} onChange={setScope} options={[{ value: 'all', label: '全部' }, { value: 'mine', label: '我的' }]} />}
+      </div>
+
+      {apps.isPending ? (
+        <div className="space-y-2.5">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-16" />
+          ))}
+        </div>
+      ) : apps.isError ? (
+        <Card>
+          <EmptyState title="读取失败" hint={apps.error.message} action={<Button onClick={() => apps.refetch()}>重试</Button>} />
+        </Card>
+      ) : list.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<Boxes className="size-7" />}
+            title={apps.data.length === 0 ? '还没有应用' : '没有匹配的应用'}
+            hint={apps.data.length === 0 ? '用命令行发布你的第一个应用，最省事的办法是交给 AI 助手。' : '换个关键词，或者切换“全部 / 我的”。'}
+            action={apps.data.length === 0 ? <Button variant="primary" onClick={() => setCreating(true)}>怎么发布</Button> : undefined}
+          />
+        </Card>
+      ) : (
+        <ul className="space-y-2.5">
+          <AnimatePresence initial={false}>
+            {list.map((app) => (
+              <AppRow key={app.id} app={app} active={app.id === activeId} showOwner={admin} />
+            ))}
+          </AnimatePresence>
+        </ul>
+      )}
+      <NewAppModal open={creating} onOpenChange={setCreating} />
+    </div>
+  )
+}

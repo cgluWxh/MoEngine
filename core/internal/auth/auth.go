@@ -638,3 +638,17 @@ func (s *Service) Cleanup(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE parent_hash IS NOT NULL AND parent_hash NOT IN (SELECT token_hash FROM sessions)`)
 	return err
 }
+
+// DeleteAppCredentials 删除某个 App 的全部会话、token 和授权码（App 被删除时）。
+func (s *Service) DeleteAppCredentials(ctx context.Context, appID string) error {
+	for _, stmt := range []string{
+		`DELETE FROM sessions WHERE app_id = ?`,
+		`DELETE FROM tokens WHERE app_id = ?`,
+		`DELETE FROM auth_codes WHERE app_id = ?`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt, appID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

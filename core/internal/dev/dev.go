@@ -179,6 +179,7 @@ func Run(ctx context.Context, opts Options) error {
 		DefaultTZ: "Local", InternalURL: "http://" + internalListener.Addr().String(), Marker: marker,
 		// 和本机可能在跑的 moe-core（20000 起）错开。
 		PortMin: 21000, PortMax: 21999, Reserved: map[int]string{port: "moe dev"}, Logger: logger, LogEcho: out,
+		Env: envFile{filepath.Join(moeDir, "env")},
 	})
 	if err != nil {
 		return err

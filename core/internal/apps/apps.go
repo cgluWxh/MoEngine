@@ -48,6 +48,15 @@ type Options struct {
 	InternalURL string
 	// Crons 在每次加载后接收 moe.yaml 的 cron；可为 nil。
 	Crons CronReconciler
+	// State 保存哪些 App 被禁用；为 nil 时只在内存里记。
+	State StateStore
+	// Env 提供 moe env 设置的环境变量，启动进程时注入；可为 nil。
+	Env EnvStore
+}
+
+// EnvStore 提供 App 的环境变量。
+type EnvStore interface {
+	AppEnv(ctx context.Context, appID string) (map[string]string, error)
 }
 
 // CronReconciler 让数据库里的 manifest 定时任务与 moe.yaml 一致。
@@ -63,6 +72,9 @@ type App struct {
 	Manifest *manifest.Manifest
 	Hosts    []string // 完整 hostname
 	Error    string   // 最近一次加载失败的原因；加载失败时沿用上一次成功的 Manifest
+	// External 非 nil 表示这是外部应用（apps/<id>/moe_external.yaml）：Manifest 是据此合成的，
+	// 只有 run 方式才有 Run。
+	External *manifest.External
 }
 
 type state struct {
@@ -85,11 +97,21 @@ type Manager struct {
 	tokensMu sync.Mutex
 	tokens   map[string]string
 	tokenOf  map[string]string // App ID → 当前 token
+
+	// 启用 / 停止状态。disabled 持久化，stopped 只在内存里（core 重启后恢复）。
+	stateMu  sync.Mutex
+	disabled map[string]bool
+	stopped  map[string]bool
+
+	// 脚本方式的外部应用。
+	ctlMu    sync.RWMutex
+	controls map[string]*controller
 }
 
 func New(opts Options, allocator *ports.Allocator, sup *supervisor.Supervisor) *Manager {
 	m := &Manager{opts: opts, ports: allocator, sup: sup, logs: map[string]*applog.File{},
-		tokens: map[string]string{}, tokenOf: map[string]string{}}
+		tokens: map[string]string{}, tokenOf: map[string]string{},
+		disabled: map[string]bool{}, stopped: map[string]bool{}, controls: map[string]*controller{}}
 	m.state.Store(&state{apps: map[string]*App{}, hosts: map[string]string{}})
 	return m
 }
@@ -184,13 +206,16 @@ func (m *Manager) reload(ctx context.Context) ReloadResult {
 		return result
 	}
 
-	// hostname 冲突：按 ID 顺序先到先得，后来的 App 报错。
-	hosts := map[string]string{}
+	m.refreshState(ctx)
 	ids := make([]string, 0, len(next))
 	for id := range next {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	m.claimExternalPorts(ctx, old, next, ids)
+
+	// hostname 冲突：按 ID 顺序先到先得，后来的 App 报错。
+	hosts := map[string]string{}
 	for _, id := range ids {
 		app := next[id]
 		if app.Manifest == nil {
@@ -252,13 +277,22 @@ func (m *Manager) reload(ctx context.Context) ReloadResult {
 			}
 		}
 	}
+	m.syncControllers(next, &result)
 	for _, id := range ids {
 		app := next[id]
 		if app.Manifest == nil || !app.Manifest.HasBackend() {
 			continue
 		}
+		if !m.wanted(id) { // 被禁用或手动停止的不拉起
+			if m.sup.Status(id).State != supervisor.StateStopped {
+				m.sup.Stop(id)
+				m.setToken(id, "")
+				result.Stopped = append(result.Stopped, id)
+			}
+			continue
+		}
 		prev := old.apps[id]
-		unchanged := prev != nil && prev.Manifest != nil && reflect.DeepEqual(prev.Manifest, app.Manifest)
+		unchanged := prev != nil && prev.Manifest != nil && reflect.DeepEqual(prev.Manifest, app.Manifest) && reflect.DeepEqual(prev.External, app.External)
 		if unchanged && m.sup.Status(id).State != supervisor.StateStopped {
 			continue
 		}
@@ -288,23 +322,38 @@ func (m *Manager) discover(old *state) (map[string]*App, error) {
 		if !entry.IsDir() || strings.HasPrefix(id, ".") || strings.HasPrefix(id, "_") {
 			continue
 		}
-		dir := filepath.Join(m.opts.AppsDir, id, CurrentDir)
-		if _, err := os.Stat(filepath.Join(dir, manifest.FileName)); err != nil {
-			continue // 不是 v2 App（例如旧引擎的 App 目录）
-		}
-		app := &App{ID: id, Dir: dir, DataDir: filepath.Join(m.opts.DataDir, "apps", id)}
-		loaded, err := manifest.Load(dir, id)
-		if err != nil {
-			app.Error = err.Error()
-			if prev := old.apps[id]; prev != nil {
-				app.Manifest, app.Hosts = prev.Manifest, prev.Hosts
+		base := filepath.Join(m.opts.AppsDir, id)
+		dir := filepath.Join(base, CurrentDir)
+		_, errMoe := os.Stat(filepath.Join(dir, manifest.FileName))
+		_, errExternal := os.Stat(filepath.Join(base, manifest.ExternalFileName))
+		switch {
+		case errMoe == nil && errExternal == nil:
+			app := &App{ID: id, Dir: dir, Error: "both current/moe.yaml and " + manifest.ExternalFileName + " exist; keep only one"}
+			keepPrevious(app, old)
+			next[id] = app
+		case errExternal == nil:
+			next[id] = m.loadExternal(base, id, old)
+		case errMoe == nil:
+			app := &App{ID: id, Dir: dir, DataDir: filepath.Join(m.opts.DataDir, "apps", id)}
+			loaded, err := manifest.Load(dir, id)
+			if err != nil {
+				app.Error = err.Error()
+				keepPrevious(app, old)
+			} else {
+				app.Manifest = loaded
 			}
-		} else {
-			app.Manifest = loaded
+			next[id] = app
 		}
-		next[id] = app
 	}
 	return next, nil
+}
+
+// keepPrevious 加载失败时沿用上一次成功的配置。
+func keepPrevious(app *App, old *state) {
+	if prev := old.apps[app.ID]; prev != nil {
+		app.Manifest, app.Hosts, app.External = prev.Manifest, prev.Hosts, prev.External
+		app.Dir, app.DataDir = prev.Dir, prev.DataDir
+	}
 }
 
 func (m *Manager) discoverProject(old *state) (map[string]*App, error) {
@@ -341,6 +390,9 @@ func (m *Manager) claimHosts(app *App, taken map[string]string) ([]string, strin
 }
 
 func (m *Manager) start(ctx context.Context, app *App) error {
+	if app.External != nil {
+		return m.startExternal(app)
+	}
 	port, err := m.ports.Ensure(ctx, app.ID)
 	if err != nil {
 		return fmt.Errorf("allocate port: %w", err)
@@ -353,10 +405,18 @@ func (m *Manager) start(ctx context.Context, app *App) error {
 		return err
 	}
 	mf := app.Manifest
-	env := map[string]string{
-		"DATA_DIR":    app.DataDir,
-		"MOE_APP_URL": m.AppURL(app),
+	env := map[string]string{}
+	if m.opts.Env != nil {
+		vars, err := m.opts.Env.AppEnv(ctx, app.ID)
+		if err != nil {
+			return fmt.Errorf("read env: %w", err)
+		}
+		for name, value := range vars {
+			env[name] = value
+		}
 	}
+	// 平台的变量放在后面，覆盖同名的（moe env 不允许设置它们，这里再保险一次）。
+	env["DATA_DIR"], env["MOE_APP_URL"] = app.DataDir, m.AppURL(app)
 	if m.opts.InternalURL != "" {
 		token := newToken()
 		m.setToken(app.ID, token)
@@ -405,18 +465,13 @@ func (m *Manager) logFile(id string) (*applog.File, error) {
 
 func (m *Manager) LogPath(id string) string { return filepath.Join(m.opts.LogDir, id+".log") }
 
-// Restart 重新启动有后端的 App（包括 failed 状态的）。
-func (m *Manager) Restart(ctx context.Context, id string) error {
-	m.reloadMu.Lock()
-	defer m.reloadMu.Unlock()
-	app := m.Get(id)
-	if app == nil || app.Manifest == nil {
-		return ErrUnknownApp
+// TailLog 读日志末尾 n 行。脚本方式的外部应用配了 log_file 时读那个文件。
+func (m *Manager) TailLog(id string, n int) ([]string, error) {
+	path := m.LogPath(id)
+	if app := m.Get(id); app != nil && app.External != nil && app.External.LogFile != "" {
+		path = app.External.LogFile
 	}
-	if !app.Manifest.HasBackend() {
-		return errors.New("app has no backend process")
-	}
-	return m.start(ctx, app)
+	return applog.Tail(path, n)
 }
 
 var ErrUnknownApp = errors.New("unknown app")
@@ -428,6 +483,9 @@ func (m *Manager) SetPort(ctx context.Context, id string, port int) error {
 	app := m.Get(id)
 	if app == nil {
 		return ErrUnknownApp
+	}
+	if app.External != nil {
+		return errors.New("the port of an external app is set in " + manifest.ExternalFileName)
 	}
 	current := 0
 	if st := m.sup.Status(id); st.State != supervisor.StateStopped {
@@ -445,13 +503,22 @@ func (m *Manager) SetPort(ctx context.Context, id string, port int) error {
 	return nil
 }
 
-// Port 返回 App 在数据库里的端口；没有分配时为 0。
+// Port 返回 App 的端口：外部应用是配置里的，其余在数据库里；没有时为 0。
 func (m *Manager) Port(ctx context.Context, id string) int {
+	if app := m.Get(id); app != nil && app.External != nil {
+		return app.External.Port
+	}
 	port, _ := m.ports.Get(ctx, id)
 	return port
 }
 
-func (m *Manager) Status(id string) supervisor.Status { return m.sup.Status(id) }
+// Status 返回进程状态：core 直接管的来自 supervisor，脚本方式的来自状态检查。
+func (m *Manager) Status(id string) supervisor.Status {
+	if c := m.controller(id); c != nil {
+		return c.status()
+	}
+	return m.sup.Status(id)
+}
 
 // Running 返回可以转发请求的端口。
 func (m *Manager) Running(id string) (int, bool) { return m.sup.Running(id) }
@@ -459,6 +526,13 @@ func (m *Manager) Running(id string) (int, bool) { return m.sup.Running(id) }
 // Shutdown 停止所有进程并关闭日志文件。
 func (m *Manager) Shutdown() {
 	m.sup.StopAll()
+	// 脚本方式的服务不随 core 停止，只停止状态检查。
+	m.ctlMu.Lock()
+	for id, c := range m.controls {
+		c.close()
+		delete(m.controls, id)
+	}
+	m.ctlMu.Unlock()
 	m.logsMu.Lock()
 	defer m.logsMu.Unlock()
 	for _, f := range m.logs {

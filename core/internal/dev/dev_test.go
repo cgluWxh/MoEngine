@@ -32,7 +32,7 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def do_GET(self):
-        self.reply({"role": self.headers.get("X-Moe-Role"), "cookie": self.headers.get("Cookie")})
+        self.reply({"role": self.headers.get("X-Moe-Role"), "cookie": self.headers.get("Cookie"), "greeting": os.environ.get("GREETING")})
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
         self.reply({"reply": "got " + body.get("text", "")})
@@ -81,6 +81,11 @@ inbound:
   - {prefix: "d ", path: /api/in}
 `)
 	write("app.py", testApp)
+	// .moe/env 模拟线上的 moe env。
+	if err := os.MkdirAll(filepath.Join(dir, ".moe"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(".moe/env", "# 注释\nGREETING=hello world\n\n")
 
 	port := freePort(t)
 	out := &buffer{}
@@ -125,6 +130,9 @@ inbound:
 		time.Sleep(100 * time.Millisecond)
 	}
 
+	if _, body := do("GET", "/api/x", host, nil); !strings.Contains(body, `"greeting": "hello world"`) {
+		t.Errorf(".moe/env not applied: %s", body)
+	}
 	for user, want := range map[string]int{"owner": 200, "alice": 200, "bob": 403, "guest": 401} {
 		status, body := do("GET", "/api/x", host, map[string]string{userHeader: user})
 		if status != want {

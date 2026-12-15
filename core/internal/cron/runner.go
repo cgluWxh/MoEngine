@@ -28,6 +28,8 @@ type Target interface {
 	Backend(appID string) (addr string, ok bool)
 	// Log 写入 App 的日志。
 	Log(appID, text string)
+	// Paused 表示 App 被停止或禁用。这时任务直接跳过，不算失败（否则连续失败会把任务停用）。
+	Paused(appID string) bool
 }
 
 type Runner struct {
@@ -90,6 +92,16 @@ func (r *Runner) poll(ctx context.Context) {
 
 func (r *Runner) dispatch(ctx context.Context, j Job, now time.Time) {
 	scheduled := *j.NextRunAt
+	if r.target.Paused(j.AppID) {
+		next := now.Add(time.Minute) // 一次性任务过一会儿再看，恢复后 24 小时内仍会补跑
+		if j.RunAt == nil {
+			if sched, err := Parse(j.Schedule, j.TZ); err == nil {
+				next = sched.Next(now)
+			}
+		}
+		r.store.skip(ctx, j.ID, next, "skipped: the app is stopped or disabled")
+		return
+	}
 	var next time.Time
 	if j.RunAt == nil {
 		sched, err := Parse(j.Schedule, j.TZ)

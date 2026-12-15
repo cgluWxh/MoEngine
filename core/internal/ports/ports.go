@@ -19,6 +19,7 @@ type Allocator struct {
 	store    *store.Store
 	min, max int
 	reserved map[int]string // 平台自己占用的端口，值是用途
+	external map[int]string // 外部应用固定使用的端口，值是应用 ID
 
 	mu sync.Mutex
 }
@@ -50,7 +51,7 @@ func (a *Allocator) Ensure(ctx context.Context, appID string) (int, error) {
 		taken[p] = true
 	}
 	for candidate := a.min; candidate <= a.max; candidate++ {
-		if taken[candidate] || a.reserved[candidate] != "" || !Free(candidate) {
+		if taken[candidate] || a.reserved[candidate] != "" || a.external[candidate] != "" || !Free(candidate) {
 			continue
 		}
 		if err := a.store.SetPort(ctx, appID, candidate); err != nil {
@@ -68,6 +69,9 @@ func (a *Allocator) Set(ctx context.Context, appID string, port, current int) er
 	defer a.mu.Unlock()
 	if port < 1024 || port > 65535 {
 		return fmt.Errorf("port must be between 1024 and 65535")
+	}
+	if owner := a.external[port]; owner != "" {
+		return fmt.Errorf("port %d is used by the external app %s", port, owner)
 	}
 	if use := a.reserved[port]; use != "" {
 		return fmt.Errorf("port %d is used by the platform (%s)", port, use)
@@ -102,4 +106,30 @@ func Free(port int) bool {
 	}
 	listener.Close()
 	return true
+}
+
+// SetExternal 登记外部应用固定使用的端口（整体替换），自动分配会避开它们。
+func (a *Allocator) SetExternal(ports map[int]string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.external = ports
+}
+
+// Conflict 说明 appID 的外部应用使用 port 时和谁冲突；没有冲突时返回空串。
+func (a *Allocator) Conflict(ctx context.Context, port int, appID string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if use := a.reserved[port]; use != "" {
+		return "the platform (" + use + ")", nil
+	}
+	assigned, err := a.store.Ports(ctx)
+	if err != nil {
+		return "", err
+	}
+	for id, p := range assigned {
+		if p == port && id != appID {
+			return "the app " + id, nil
+		}
+	}
+	return "", nil
 }

@@ -101,10 +101,13 @@ type Deployer struct {
 
 	mu   sync.Mutex
 	busy map[string]bool
+
+	sourceMu sync.Mutex
+	sources  map[string]cachedSource
 }
 
 func New(opts Options) *Deployer {
-	d := &Deployer{opts: opts, busy: map[string]bool{}}
+	d := &Deployer{opts: opts, busy: map[string]bool{}, sources: map[string]cachedSource{}}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	return d
 }
@@ -141,6 +144,27 @@ func (d *Deployer) Recover(ctx context.Context) error {
 	return nil
 }
 
+// Busy 表示 App 有部署正在进行。
+func (d *Deployer) Busy(appID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.busy[appID]
+}
+
+// Forget 删除 App 的全部部署记录和日志（App 被删除时）。
+func (d *Deployer) Forget(ctx context.Context, appID string) error {
+	d.forgetSource(appID)
+	list, err := d.query(ctx, `WHERE app_id=?`, appID)
+	if err != nil {
+		return err
+	}
+	for _, v := range list {
+		os.Remove(d.logPath(v.AppID, v.ID))
+	}
+	_, err = d.opts.DB.ExecContext(ctx, `DELETE FROM deploys WHERE app_id=?`, appID)
+	return err
+}
+
 // Close 取消进行中的部署并等它们结束。
 func (d *Deployer) Close() {
 	d.cancel()
@@ -162,6 +186,9 @@ func (d *Deployer) Start(ctx context.Context, req Request) (int64, error) {
 		return 0, invalid("invalid app name %q", req.AppID)
 	}
 	current := filepath.Join(d.opts.AppsDir, req.AppID, apps.CurrentDir)
+	if exists(filepath.Join(d.opts.AppsDir, req.AppID, manifest.ExternalFileName)) {
+		return 0, invalid("%s is an external app (%s); its files are managed by hand", req.AppID, manifest.ExternalFileName)
+	}
 	if info, err := os.Lstat(current); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 		return 0, invalid("%s is a symlink; replace it with a real directory before deploying", current)
 	}
@@ -229,6 +256,7 @@ func (d *Deployer) Start(ctx context.Context, req Request) (int64, error) {
 }
 
 func (d *Deployer) finish(appID string, id int64, failure error) {
+	d.forgetSource(appID)
 	status, message := StatusSuccess, ""
 	if failure != nil {
 		status, message = StatusFailed, redact(failure.Error())

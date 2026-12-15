@@ -3,11 +3,15 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -18,6 +22,7 @@ import (
 	"moengine/core/internal/gateway"
 	"moengine/core/internal/identity"
 	"moengine/core/internal/internalapi"
+	"moengine/core/internal/manifest"
 	"moengine/core/internal/moeapi"
 	"moengine/core/internal/ports"
 	"moengine/core/internal/store"
@@ -39,6 +44,8 @@ type Options struct {
 	Reserved     map[int]string
 	Logger       *slog.Logger
 	LogEcho      io.Writer
+	// Env 提供 App 的环境变量；为 nil 时用数据库里 moe env 设置的。moe dev 用 .moe/env 文件。
+	Env apps.EnvStore
 }
 
 type Core struct {
@@ -50,6 +57,7 @@ type Core struct {
 	Runner   *cron.Runner
 	Identity *identity.Resolver
 	Moe      *moeapi.Handler
+	DB       *store.Store
 
 	opts   Options
 	stores *moeapi.Stores
@@ -64,7 +72,7 @@ func New(opts Options) (*Core, error) {
 		return nil, err
 	}
 	db := opts.DB.DB()
-	c := &Core{opts: opts, Ports: allocator, Auth: auth.New(db), Access: access.New(db), Crons: cron.NewStore(db, opts.DefaultTZ)}
+	c := &Core{opts: opts, DB: opts.DB, Ports: allocator, Auth: auth.New(db), Access: access.New(db), Crons: cron.NewStore(db, opts.DefaultTZ)}
 	c.Apps = apps.New(apps.Options{
 		InternalURL:  opts.InternalURL,
 		Crons:        c.Crons,
@@ -77,6 +85,8 @@ func New(opts Options) (*Core, error) {
 		PlatformHost: c.platformHost(),
 		AppSuffix:    opts.AppSuffix,
 		Logger:       opts.Logger,
+		State:        opts.DB,
+		Env:          cmp.Or[apps.EnvStore](opts.Env, opts.DB),
 	}, allocator, supervisor.New(opts.Marker))
 	c.Identity = &identity.Resolver{Auth: c.Auth, PublicOrigin: opts.PublicOrigin}
 	c.stores = moeapi.NewStores(opts.DataDir)
@@ -90,6 +100,27 @@ func New(opts Options) (*Core, error) {
 	}
 	c.Runner = cron.NewRunner(c.Crons, c.Apps, opts.Logger)
 	return c, nil
+}
+
+// DeleteApp 删除 App 的代码、数据、KV 和文件、日志，以及各处的记录（端口、定时任务、访问、成员、owner、
+// 会话和 token）。外部应用不能删。部署记录和通知里的路由由调用方另外清理。
+func (c *Core) DeleteApp(ctx context.Context, id string) error {
+	// id 要拼进路径：只接受合法的 App 名。
+	if !manifest.ValidName(id) {
+		return fmt.Errorf("invalid app name %q", id)
+	}
+	return c.Apps.Remove(ctx, id, func() error {
+		errs := []error{
+			c.Crons.DeleteApp(ctx, id),
+			c.Access.DeleteApp(ctx, id),
+			c.Auth.DeleteAppCredentials(ctx, id),
+			func() error { _, err := c.opts.DB.DeleteAppEnv(ctx, id, ""); return err }(),
+			c.stores.Drop(id),
+			os.RemoveAll(filepath.Join(c.opts.AppsDir, id)),
+			os.RemoveAll(filepath.Join(c.opts.DataDir, "apps", id)),
+		}
+		return errors.Join(errs...)
+	})
 }
 
 func (c *Core) platformHost() string { return strings.ToLower(c.opts.PublicOrigin.Hostname()) }

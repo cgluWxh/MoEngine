@@ -40,7 +40,29 @@ bin/moe-core --root .. migrate-kv ../data/engine.db gugu gptweb  # 旧 records �
 bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道、偏好、快速通知 URL、inbound 路由
 ```
 
-控制台：`<平台地址>/console/`。
+控制台：`<平台地址>/console/`（新界面，React，源码在 `web/`，见下面“控制台前端”）。旧控制台临时放在 `/console/legacy/`，设置、渠道、管理这几页还没迁到新界面时用它。
+
+## 控制台前端
+
+源码在仓库根的 `web/`（React + Vite + TypeScript + Tailwind v4 + Radix + TanStack Query + motion）。产物输出到 `core/internal/platform/webdist/`（不进 git），由 `go:embed` 打进 `moe-core`；没构建时 `/console/` 提示“前端还没构建”，`go build` 和 `go test` 照常能过。
+
+```bash
+./build.sh            # yarn build，再编译本机的 moe-core 和 moe
+./build.sh arm64      # 同时编译 linux/arm64（前端和架构无关，只构建一次）
+cd web && yarn dev    # 本地开发：Vite 在 :5173，/api 等代理到本机 moe-core（MOE_DEV_TARGET / MOE_DEV_HOST 可改）
+yarn typecheck && yarn test
+```
+
+- 路由是路径路由（`/console/apps/<名字>/logs`），未知路径回退到 `index.html`；带 hash 的资源永久缓存，构建时预压缩成 gzip，core 按 `Accept-Encoding` 直接返回。
+- service worker、manifest 和图标仍由 core 在 `/console/sw.js` 等固定路径提供（已有的 Web Push 订阅绑在上面），前端不能改这几个路径。
+- 登录、设备确认、账号设置这几个页面仍是后端渲染（`templates/`）。
+- 颜色、阴影、圆角是 `web/src/index.css` 里的语义变量，以后做暗色模式在 `[data-theme='dark']` 下重新定义即可。
+- 页面出错时会直接显示错误和堆栈，可以一键复制。
+- 电脑：左侧栏 + 应用列表/详情分栏；手机：底部标签栏、列表和详情各占一页，弹窗和“更多操作”变成底部抽屉。
+
+## 接口路径
+
+应用相关接口在 `/api/v1/apps/...`（`GET /api/v1/apps` 列表、`GET /api/v1/apps/<id>` 详情、`/deploys/<id>`、`/git-key`）；真正只给管理员的在 `/api/v1/admin/...`（用户、账号链接、通知服务状态、`POST /api/v1/admin/reload-apps`）。旧路径 `/api/v1/admin/apps/...` 在旧控制台删除前继续可用。列表里的“代码来源”是服务器缓存 30 秒的，详情现取。
 
 ## 登录
 
@@ -147,9 +169,69 @@ data/logs/<id>.log             进程输出
 
 App 后端必须监听 `127.0.0.1:$PORT`。进程拿到的环境变量只有 `PATH`、`HOME`、`LANG` 等少数系统变量，加上 `PORT`、`DATA_DIR`、`MOE_APP_ID`、`MOE_APP_URL`、`MOE_INTERNAL_URL`、`MOE_INTERNAL_TOKEN`。
 
+## 每人自己的应用
+
+任何有账号的人都可以发布应用，管理员管所有应用。这是“君子协定”式的：平台只在接口层面挡住“操作别人的应用”，**不限制应用能做什么**——同学的后端和你的服务以同一个系统用户运行，技术上碰得到服务器上的一切，靠约定不去碰。
+
+| | 管理员 | App 的 owner | 其他人 |
+|---|---|---|---|
+| 部署（git / 上传 / git 刷新）、重启、启停、启用 / 禁用、日志、部署记录 | 所有应用 | 自己的 | 看不到（404） |
+| 访问模式、成员、端口、定时任务 | 所有应用 | 自己的 | 看不到 |
+| 删除 | 所有应用（外部应用除外） | 自己的 | 看不到 |
+| 转移 owner（`moe owner`）、检测 App 变化、用户和账号链接、通知服务状态 | 可以 | 不可以 | 不可以 |
+| 外部应用 | 可以 | 不可以 | 不可以 |
+
+- **一个 App 一个 owner**，没有 developer。owner 在自己的应用里的角色是 `owner`（`X-Moe-Role`、KV 的 app 作用域写权限都按这个算）。现有应用没有 owner，只有管理员能管。
+- **认领：** 部署一个还不存在的名字（磁盘上没有目录、也没人认领），这个应用就记在部署者名下；名字已被占用返回 409。管理员部署新名字不认领。第一次部署失败时认领保留，可以重试，或用 `moe delete` 放掉。
+- **`moe delete <app>`**（`DELETE /api/v1/admin/apps/<id>?confirm=<id>`）：停进程，删除代码目录、`data/apps/<id>/`、KV 和文件（`data/moe/<id>/`）、日志、部署记录、端口、定时任务、访问设置、成员、会话和 token、通知里指向它的 inbound 路由。**找不回。** 需要输入应用名确认（或 `--confirm <名字>`）。外部应用不能删。
+- **`moe owner <user> [--app 名字]`**（`PUT .../owner`）：只有管理员；`--none` 变回没有 owner 的平台应用。
+- `moe apps` 只列自己能管的，多一列 owner。
+
+## 外部应用
+
+不属于 MoEngine 体系的程序（navidrome、filebrowser、frpc 等）也能让 core 反向代理、启停、收日志。放在 `apps/<id>/` 下，配置文件叫 `moe_external.yaml`（和 `current/moe.yaml` 二选一）；目录里放程序本身即可，没有部署、git 刷新和 `build`，更新程序就是自己替换文件再重启。
+
+```yaml
+hosts: [music]        # 可选，默认目录名，拼 .831.moe；没有 port 时忽略
+port: 4533            # 可选。写了才反向代理，core 不分配端口
+access: public        # 写了 port 就必填：public | login | private
+health: /ping         # 可选，默认 GET /
+
+# 进程管理，三选一；都不写 = 只反向代理，进程由别的东西管
+run: ./navidrome      # A：core 直接管（前台运行），日志进 data/logs/<id>.log，崩溃自动重启，core 退出时一起停
+control:              # B：调用现有脚本，core 不监督进程，core 重启时服务不会断
+  start:  /etc/init.d/navidrome start
+  stop:   /etc/init.d/navidrome stop
+  status: /etc/init.d/navidrome status   # 可选；退出码 0 = 运行中，没有就看端口能不能连上
+autostart: false      # 仅 B：core 启动时不自己执行 start（默认 true），只有手动 start / enable 才会
+log_file: /root/Programs/navidrome/navidrome.log   # 仅 B：供控制台和 moe logs 读取
+dir: .                # 可选，工作目录，默认应用目录
+env: {ND_ADDRESS: 127.0.0.1}   # 仅 A
+```
+
+- 没写 `port` 的（frpc、ssserver）是纯进程管理：没有域名和访问控制。
+- 网关原样透传：**不拦截 `/auth` 和 `/_moe`**（navidrome 自己用 `/auth/login`），不写 `X-Moe-*` 头。`access` 不是 public 时前面加 MoEngine 登录，登录接口在 `/_moe/auth/` 下。`access` 必填，避免误公开。
+- 有访问控制时程序必须只监听 `127.0.0.1`，否则直接访问端口就绕过了。
+- 方式 A 的程序有 `DATA_DIR`（`data/apps/<id>/`，core 建好，权限 700），在 `run` 里用 `$DATA_DIR` 告诉程序把数据放这里，就会随整个 `data/` 一起备份；占空间又能重新生成的缓存不要放进去。例：`run: exec ./fb -d "$DATA_DIR/filebrowser.db"`。没有 `MOE_APP_URL`、内部接口 token 等 MoEngine 的东西。
+- 方式 B：core 只在启动时和 `enable` 时，状态不是运行就执行 `start`（`autostart: false` 时启动时不执行，开机顺序仍由原来的启动脚本负责）；崩了不会拉起。脚本输出写临时文件而不是管道（start-stop-daemon 留下的后台进程会占着管道），命令最多等 60 秒。
+- **不要把密钥写进 A 的 `run`**：core 会把完整命令写进日志，管理员能看到。有密钥的服务用 B。
+- 外部应用的端口不会被自动分配占用，也不能和平台或其他应用的端口冲突。
+
+## 启用、禁用、启动、停止
+
+所有应用（MoEngine 应用和外部应用）都适用，意思照 systemd：
+
+| 命令 | 持久 | 效果 |
+|---|---|---|
+| `moe enable <app>` | 是 | core 启动时拉起它；并且现在就启动 |
+| `moe disable <app>` | 是 | core 启动时不拉起；并且现在就停止 |
+| `moe start / stop <app>` | 否 | 只改现在的状态，core 重启后恢复；停止后“检测 App 变化”不会又拉起它 |
+
+被禁用的应用网关返回 503，域名仍然占着。被禁用或停止的应用，定时任务直接跳过，不算失败。控制台每个应用有“启用”开关和启动 / 停止按钮。
+
 ## 部署
 
-三种来源走同一流程：在 `apps/<id>/staging/` 准备代码并执行 `build`，停旧进程，与 `current/` 交换，启动后通过健康检查才删掉旧代码，否则换回。只有管理员能调用（浏览器会话或 `moe` 的 token）；`current` 是软链接的 App 不能部署。
+三种来源走同一流程：在 `apps/<id>/staging/` 准备代码并执行 `build`，停旧进程，与 `current/` 交换，启动后通过健康检查才删掉旧代码，否则换回。管理员或这个 App 的 owner 能调用（浏览器会话或 `moe` 的 token），见下一节；`current` 是软链接的 App 不能部署。
 
 | 请求（平台域名） | 说明 |
 |---|---|
@@ -173,7 +255,7 @@ moe login app.example.com          # 打开浏览器确认登录码
 cd <项目目录> && moe deploy        # 或 moe pull <app>、moe logs -f
 ```
 
-`moe help` 列出全部命令。`moe deploy` 在仓库根目录且改动已提交、推送时走 git 部署；有没提交或没推送的改动时退出，`--upload` 改为上传；不是仓库根目录时直接上传。上传遵守 `.gitignore` 和 `.moeignore`，`.env*`、`node_modules`、`.venv`、`.git`、`.moe` 总是不传。
+`moe help` 列出全部命令，包括 `enable / disable / start / stop`。`moe guide` 打印给 AI 助手看的发布指南（moe.yaml 写法、流程、规则），控制台“新建应用”里的提示词就是让 AI 先读它。`moe deploy` 在仓库根目录且改动已提交、推送时走 git 部署；有没提交或没推送的改动时退出，`--upload` 改为上传；不是仓库根目录时直接上传。上传遵守 `.gitignore` 和 `.moeignore`，`.env*`、`node_modules`、`.venv`、`.git`、`.moe` 总是不传。
 
 登录凭证在 `~/.config/moe/config.json`（权限 600），也可以用环境变量 `MOE_SERVER`、`MOE_TOKEN`。token 有效期 90 天，在控制台“已授权设备”里可以吊销；它只能管理应用和部署，不能管理账号。
 

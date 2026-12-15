@@ -84,16 +84,16 @@ func startPlatform(t *testing.T) (origin string, core *server.Core) {
 	u := &url.URL{Scheme: "http", Host: listener.Addr().String()}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	core, err = server.New(server.Options{
-		DB: db, AppsDir: filepath.Join(root, "apps"), DataDir: root, PublicOrigin: u, AppSuffix: "test.local",
+		DB: db, AppsDir: filepath.Join(root, "apps"), DataDir: filepath.Join(root, "data"), PublicOrigin: u, AppSuffix: "test.local",
 		DefaultTZ: "UTC", Marker: "cli-test", PortMin: 43000, PortMax: 43999, Logger: logger,
 	})
 	must(t, err)
 	t.Cleanup(core.Apps.Shutdown)
-	deployer := deploy.New(deploy.Options{Apps: core.Apps, DB: db.DB(), AppsDir: filepath.Join(root, "apps"), DataDir: root, Logger: logger, AllowFileProtocol: true})
+	deployer := deploy.New(deploy.Options{Apps: core.Apps, DB: db.DB(), AppsDir: filepath.Join(root, "apps"), DataDir: filepath.Join(root, "data"), Logger: logger, AllowFileProtocol: true})
 	t.Cleanup(deployer.Close)
 	handler := core.Gateway(platform.New(platform.Options{
 		Apps: core.Apps, Access: core.Access, Auth: core.Auth, Identity: core.Identity, Logger: logger,
-		Crons: core.Crons, Runner: core.Runner, Deploys: deployer,
+		Crons: core.Crons, Runner: core.Runner, Deploys: deployer, DeleteApp: core.DeleteApp, DB: db,
 	}), nil)
 	srv := &http.Server{Handler: handler}
 	go srv.Serve(listener)
@@ -248,6 +248,21 @@ func TestCommands(t *testing.T) {
 		t.Errorf("deploys: %s", got)
 	}
 
+	// 启用 / 禁用：持久，立刻生效；静态应用没有进程，不能 start / stop。
+	must(t, client.Action(ctx, "site", "disable"))
+	must(t, client.Apps(ctx))
+	if got := out.take(); !strings.Contains(got, "disabled") {
+		t.Errorf("apps after disable: %s", got)
+	}
+	if err := client.Action(ctx, "site", "stop"); err == nil || !strings.Contains(err.Error(), "no process") {
+		t.Errorf("stop a static app: %v", err)
+	}
+	must(t, client.Action(ctx, "site", "enable"))
+	must(t, client.Status(ctx, "site"))
+	if got := out.take(); strings.Contains(got, "disabled") {
+		t.Errorf("status after enable: %s", got)
+	}
+
 	// 命令行 token 不能管理账号。
 	req, _ := http.NewRequest("POST", origin+"/api/v1/admin/account-codes", nil)
 	req.Header.Set("Authorization", "Bearer "+saved.Token)
@@ -264,10 +279,11 @@ func TestCommands(t *testing.T) {
 		t.Errorf("revoked token: %v", err)
 	}
 
-	// 普通用户能登录，但不能管理 App。
-	other, _ := login(t, core, origin, "guest1")
-	if err := other.Apps(ctx); err == nil || !strings.Contains(err.Error(), "administrator") {
-		t.Errorf("non-admin: %v", err)
+	// 普通用户能登录；自己没有 App 时列表是空的，也管不了别人的（见 TestOwners）。
+	other, otherOut := login(t, core, origin, "guest1")
+	must(t, other.Apps(ctx))
+	if got := otherOut.take(); strings.Contains(got, "web") || strings.Contains(got, "site") {
+		t.Errorf("a non-admin sees other apps: %s", got)
 	}
 }
 

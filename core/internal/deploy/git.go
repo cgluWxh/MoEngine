@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var (
@@ -188,7 +189,37 @@ type SourceInfo struct {
 	Commit string `json:"commit,omitempty"`
 }
 
-func (d *Deployer) Source(ctx context.Context, appID string) SourceInfo {
+// sourceTTL 是列表里来源信息的缓存时间：来源要运行几次 git，列表又在轮询。
+const sourceTTL = 30 * time.Second
+
+// Source 返回 current 里的代码来源。fresh 为 false 时可以用最近 30 秒内的缓存；部署结束时缓存会作废。
+func (d *Deployer) Source(ctx context.Context, appID string, fresh bool) SourceInfo {
+	d.sourceMu.Lock()
+	cached, ok := d.sources[appID]
+	d.sourceMu.Unlock()
+	if ok && !fresh && time.Since(cached.at) < sourceTTL {
+		return cached.info
+	}
+	info := d.readSource(ctx, appID)
+	d.sourceMu.Lock()
+	d.sources[appID] = cachedSource{info, time.Now()}
+	d.sourceMu.Unlock()
+	return info
+}
+
+func (d *Deployer) forgetSource(appID string) {
+	d.sourceMu.Lock()
+	delete(d.sources, appID)
+	d.sourceMu.Unlock()
+}
+
+type cachedSource struct {
+	info SourceInfo
+	at   time.Time
+}
+
+func (d *Deployer) readSource(ctx context.Context, appID string) SourceInfo {
+
 	current := filepath.Join(d.opts.AppsDir, appID, "current")
 	if isCheckout(current) {
 		info := SourceInfo{Type: SourceGit}

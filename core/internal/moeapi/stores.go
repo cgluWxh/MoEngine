@@ -120,6 +120,20 @@ func migrateApp(db *sql.DB) error {
 	return nil
 }
 
+// Drop 关闭并删除 App 的 KV、文件库和文件内容（App 被删除时）。
+func (s *Stores) Drop(app string) error {
+	if !appIDPattern.MatchString(app) {
+		return fmt.Errorf("invalid app id %q", app)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if db, ok := s.dbs[app]; ok {
+		db.Close()
+		delete(s.dbs, app)
+	}
+	return os.RemoveAll(s.Dir(app))
+}
+
 func (s *Stores) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

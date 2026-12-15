@@ -55,6 +55,7 @@ const (
 	StateFailed   State = "failed"
 	StateStopping State = "stopping"
 	StateStopped  State = "stopped"
+	StateUnknown  State = "unknown" // 脚本方式的外部应用，无法判断
 )
 
 // Spec 描述怎样运行一个 App。
@@ -62,7 +63,7 @@ type Spec struct {
 	AppID       string
 	Dir         string
 	Command     string
-	Port        int
+	Port        int // 0 = 没有端口，不做健康检查
 	HealthPath  string
 	HealthHost  string // 健康检查访问的主机，默认 127.0.0.1
 	StopTimeout time.Duration
@@ -250,7 +251,11 @@ func (p *proc) runOnce(ctx context.Context) (exitErr error, stopped bool) {
 	healthCtx, stopHealth := context.WithCancel(ctx)
 	defer stopHealth()
 	healthy := make(chan error, 1)
-	go func() { healthy <- waitHealthy(healthCtx, spec.HealthHost, spec.Port, spec.HealthPath) }()
+	if spec.Port == 0 {
+		healthy <- nil // 没有端口的进程（外部应用）：启动了就算正常
+	} else {
+		go func() { healthy <- waitHealthy(healthCtx, spec.HealthHost, spec.Port, spec.HealthPath) }()
+	}
 
 	for {
 		select {
@@ -326,11 +331,10 @@ func (s *Supervisor) env(spec Spec) []string {
 	for name, value := range spec.Env {
 		env = append(env, name+"="+value)
 	}
-	return append(env,
-		"PORT="+strconv.Itoa(spec.Port),
-		"MOE_APP_ID="+spec.AppID,
-		MarkerEnv+"="+s.marker,
-	)
+	if spec.Port != 0 {
+		env = append(env, "PORT="+strconv.Itoa(spec.Port))
+	}
+	return append(env, "MOE_APP_ID="+spec.AppID, MarkerEnv+"="+s.marker)
 }
 
 // waitHealthy 轮询健康检查路径，直到返回状态码小于 500。

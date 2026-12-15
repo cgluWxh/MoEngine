@@ -24,8 +24,13 @@ type AppInfo struct {
 		UserID   int64  `json:"user_id"`
 		Username string `json:"username"`
 	} `json:"members"`
-	Port   int `json:"port"`
-	Status struct {
+	Owner    string `json:"owner"`
+	Enabled  bool   `json:"enabled"`
+	Stopped  bool   `json:"stopped"`
+	External bool   `json:"external"`
+	Managed  bool   `json:"managed"`
+	Port     int    `json:"port"`
+	Status   struct {
 		State    string `json:"state"`
 		LastExit string `json:"last_exit"`
 	} `json:"status"`
@@ -46,6 +51,8 @@ func (a AppInfo) sourceText() string {
 		return fmt.Sprintf("git %s@%s", s.Branch, short(s.Commit))
 	case s.Type == "upload":
 		return "上传（未对应 commit）"
+	case s.Type == "external":
+		return "外部应用"
 	default:
 		return "手动"
 	}
@@ -55,30 +62,36 @@ func (a AppInfo) state() string {
 	if a.Error != "" {
 		return "error"
 	}
+	if !a.Enabled {
+		return "disabled"
+	}
 	if a.Status.State == "" {
 		return a.Kind
 	}
 	return a.Status.State
 }
 
-func appPath(id, suffix string) string { return "/api/v1/admin/apps/" + url.PathEscape(id) + suffix }
+func appPath(id, suffix string) string { return "/api/v1/apps/" + url.PathEscape(id) + suffix }
 
 func (c *Client) list(ctx context.Context) ([]AppInfo, error) {
 	var out struct{ Apps []AppInfo }
-	err := c.call(ctx, http.MethodGet, "/api/v1/admin/apps", nil, &out)
+	err := c.call(ctx, http.MethodGet, "/api/v1/apps", nil, &out)
 	return out.Apps, err
 }
 
 // find 返回指定的 App；没有时返回 nil。
+// find 返回指定的 App 的详情；没有（或不是你的）时返回 nil。
 func (c *Client) find(ctx context.Context, id string) (*AppInfo, error) {
-	apps, err := c.list(ctx)
+	var out struct{ App AppInfo }
+	err := c.call(ctx, http.MethodGet, appPath(id, ""), nil, &out)
+	var api *APIError
+	if errors.As(err, &api) && api.Status == http.StatusNotFound {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	if i := slices.IndexFunc(apps, func(a AppInfo) bool { return a.ID == id }); i >= 0 {
-		return &apps[i], nil
-	}
-	return nil, nil
+	return &out.App, nil
 }
 
 func (c *Client) get(ctx context.Context, id string) (*AppInfo, error) {
@@ -97,9 +110,13 @@ func (c *Client) Apps(ctx context.Context) error {
 		return err
 	}
 	w := c.table()
-	fmt.Fprintln(w, "APP\tSTATE\tSOURCE\tURL")
+	fmt.Fprintln(w, "APP\tOWNER\tSTATE\tSOURCE\tURL")
 	for _, a := range apps {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", a.ID, a.state(), a.sourceText(), a.URL)
+		owner := a.Owner
+		if owner == "" {
+			owner = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", a.ID, owner, a.state(), a.sourceText(), a.URL)
 	}
 	return w.Flush()
 }
@@ -119,6 +136,10 @@ func (c *Client) Status(ctx context.Context, id string) error {
 	row("url", a.URL)
 	row("hosts", strings.Join(a.Hosts, ", "))
 	row("kind", a.Kind)
+	row("owner", a.Owner)
+	if !a.Enabled {
+		row("enabled", "no (disabled)")
+	}
 	row("access", fmt.Sprintf("%s (%s)", a.Access, a.AccessSource))
 	members := make([]string, len(a.Members))
 	for i, m := range a.Members {
@@ -146,11 +167,24 @@ func (c *Client) Status(ctx context.Context, id string) error {
 	return c.printDeploys(deploys[:min(len(deploys), 3)])
 }
 
-func (c *Client) Restart(ctx context.Context, id string) error {
-	if err := c.call(ctx, http.MethodPost, appPath(id, "/restart"), nil, nil); err != nil {
+func (c *Client) Restart(ctx context.Context, id string) error { return c.Action(ctx, id, "restart") }
+
+// actions 是 moe <动词> <app>：动词、接口名、完成后的提示。
+var actions = map[string]string{
+	"restart": "已重启", "start": "已启动", "stop": "已停止",
+	"enable": "已启用（core 启动时会拉起，现在已经启动）", "disable": "已禁用（core 启动时不拉起，现在已经停止）",
+}
+
+// Action 启用、禁用、启动、停止、重启。enable / disable 是持久的，start / stop 只管现在。
+func (c *Client) Action(ctx context.Context, id, verb string) error {
+	done, ok := actions[verb]
+	if !ok {
+		return fmt.Errorf("unknown action %q", verb)
+	}
+	if err := c.call(ctx, http.MethodPost, appPath(id, "/"+verb), nil, nil); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.Out, "%s 已重启\n", id)
+	fmt.Fprintf(c.Out, "%s %s\n", id, done)
 	return nil
 }
 
@@ -271,9 +305,34 @@ func (c *Client) GitKey(ctx context.Context) error {
 	var out struct {
 		PublicKey string `json:"public_key"`
 	}
-	if err := c.call(ctx, http.MethodGet, "/api/v1/admin/git-key", nil, &out); err != nil {
+	if err := c.call(ctx, http.MethodGet, "/api/v1/git-key", nil, &out); err != nil {
 		return err
 	}
 	fmt.Fprintln(c.Out, out.PublicKey)
+	return nil
+}
+
+// Delete 删除 App 的代码、数据、KV 和文件，删除后找不回。confirm 必须等于 App 名。
+func (c *Client) Delete(ctx context.Context, id, confirm string) error {
+	if confirm != id {
+		return fmt.Errorf("to delete %s, confirm by typing its name", id)
+	}
+	if err := c.call(ctx, http.MethodDelete, appPath(id, "?confirm="+url.QueryEscape(confirm)), nil, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.Out, "%s 已删除\n", id)
+	return nil
+}
+
+// SetOwner 修改 App 的 owner（只有管理员）；username 为空表示改成平台的 App。
+func (c *Client) SetOwner(ctx context.Context, id, username string) error {
+	if err := c.call(ctx, http.MethodPut, appPath(id, "/owner"), map[string]string{"username": username}, nil); err != nil {
+		return err
+	}
+	if username == "" {
+		fmt.Fprintf(c.Out, "%s 现在是平台的 App，只有管理员能管\n", id)
+	} else {
+		fmt.Fprintf(c.Out, "%s 的 owner 改为 %s\n", id, username)
+	}
 	return nil
 }

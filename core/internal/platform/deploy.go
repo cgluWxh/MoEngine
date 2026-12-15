@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -10,6 +11,7 @@ import (
 
 	"moengine/core/internal/auth"
 	"moengine/core/internal/deploy"
+	"moengine/core/internal/manifest"
 )
 
 // maxUploadBytes 是上传包（压缩后）的上限。反向代理的 client_max_body_size 要不小于它。
@@ -18,11 +20,46 @@ const maxUploadBytes = 200 << 20
 // deployApp 开始一次部署：JSON {source: "git"|"pull", repo, branch, commit, force}，
 // 或 Content-Type: application/gzip 的项目 tar.gz。部署在后台进行，返回记录 ID。
 func (h *Handler) deployApp(w http.ResponseWriter, r *http.Request, user *auth.User) {
+	id := r.PathValue("id")
+	if !manifest.ValidName(id) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid app name"})
+		return
+	}
+	// 先判断权限再读上传的内容。自己的 App 或管理员直接通过；还不存在的名字，认领给自己。
+	claimed := false
+	ok, err := h.canManage(r.Context(), id, user)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	if !ok {
+		owner, err := h.opts.Access.Owner(r.Context(), id)
+		if err == nil && owner == 0 && h.opts.Apps.Get(id) == nil && !h.opts.Apps.AppDirExists(id) {
+			claimed, err = h.opts.Access.Claim(r.Context(), id, user.ID)
+		}
+		if err != nil {
+			h.fail(w, err)
+			return
+		}
+		if !claimed {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "the name " + id + " is already taken"})
+			return
+		}
+	}
+	// 认领后又失败（参数不对、有部署在进行）时，把名字放回去。
+	released := false
+	release := func() {
+		if claimed && !released {
+			released = true
+			h.opts.Access.SetOwner(context.WithoutCancel(r.Context()), id, 0)
+		}
+	}
 	req := deploy.Request{}
 	switch kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind {
 	case "application/gzip":
 		archive, err := h.saveUpload(w, r)
 		if err != nil {
+			release()
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
 				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "the upload is larger than 200 MiB"})
@@ -34,23 +71,26 @@ func (h *Handler) deployApp(w http.ResponseWriter, r *http.Request, user *auth.U
 		req.Source, req.Archive = deploy.SourceUpload, archive
 	default:
 		if !readJSON(w, r, &req) {
+			release()
 			return
 		}
 		if req.Source == deploy.SourceUpload {
+			release()
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "upload needs an application/gzip body"})
 			return
 		}
 	}
-	req.AppID, req.UserID = r.PathValue("id"), user.ID
-	id, err := h.opts.Deploys.Start(r.Context(), req)
+	req.AppID, req.UserID = id, user.ID
+	deployID, err := h.opts.Deploys.Start(r.Context(), req)
 	if err != nil {
+		release()
 		if req.Archive != "" {
 			os.Remove(req.Archive)
 		}
 		h.deployError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]int64{"deploy_id": id})
+	writeJSON(w, http.StatusAccepted, map[string]int64{"deploy_id": deployID})
 }
 
 func (h *Handler) saveUpload(w http.ResponseWriter, r *http.Request) (string, error) {
@@ -70,7 +110,7 @@ func (h *Handler) saveUpload(w http.ResponseWriter, r *http.Request) (string, er
 }
 
 // deployStatus 返回部署状态和日志从 ?offset= 开始的部分；客户端用返回的 offset 继续取。
-func (h *Handler) deployStatus(w http.ResponseWriter, r *http.Request, _ *auth.User) {
+func (h *Handler) deployStatus(w http.ResponseWriter, r *http.Request, user *auth.User) {
 	id, err := strconv.ParseInt(r.PathValue("deploy"), 10, 64)
 	if err != nil {
 		h.deployError(w, deploy.ErrNotFound)
@@ -80,6 +120,13 @@ func (h *Handler) deployStatus(w http.ResponseWriter, r *http.Request, _ *auth.U
 	v, err := h.opts.Deploys.Get(r.Context(), id)
 	if err != nil {
 		h.deployError(w, err)
+		return
+	}
+	if ok, err := h.canManage(r.Context(), v.AppID, user); err != nil {
+		h.fail(w, err)
+		return
+	} else if !ok {
+		h.deployError(w, deploy.ErrNotFound)
 		return
 	}
 	offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)

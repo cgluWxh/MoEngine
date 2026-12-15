@@ -43,6 +43,17 @@ func (c *Client) Deploy(ctx context.Context, opts DeployOptions) error {
 	if opts.App != "" && opts.App != mf.Name {
 		return fmt.Errorf("moe.yaml is for %q, not %q", mf.Name, opts.App)
 	}
+	// 本地先检查：错误不用等到服务器上才发现。
+	if check := Check(ctx, opts.Dir); len(check.Errors)+len(check.Warnings) > 0 {
+		for _, w := range check.Warnings {
+			fmt.Fprintln(c.Out, "!", w)
+		}
+		if len(check.Errors) > 0 {
+			check.Warnings = nil
+			check.Print(c.Out)
+			return fmt.Errorf("moe check found %d problem(s); fix them and deploy again", len(check.Errors))
+		}
+	}
 	var git *gitSource
 	if !opts.Upload {
 		if git, err = detectGit(ctx, opts.Dir); err != nil {
@@ -116,7 +127,7 @@ func (c *Client) follow(ctx context.Context, id int64) error {
 			Log    string `json:"log"`
 			Offset int64  `json:"offset"`
 		}
-		err := c.call(ctx, http.MethodGet, "/api/v1/admin/deploys/"+strconv.FormatInt(id, 10)+"?offset="+strconv.FormatInt(offset, 10), nil, &out)
+		err := c.call(ctx, http.MethodGet, "/api/v1/deploys/"+strconv.FormatInt(id, 10)+"?offset="+strconv.FormatInt(offset, 10), nil, &out)
 		switch {
 		case ctx.Err() != nil:
 			return errors.New(resume)

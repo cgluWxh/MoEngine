@@ -557,8 +557,8 @@ async function startTelegramBind() {
 
 // ---- 系统管理 ----
 
-const STATE_LABELS = { running: '运行中', starting: '启动中', backoff: '等待重启', failed: '已失败', stopping: '停止中', stopped: '已停止' }
-const KIND_LABELS = { static: '静态', backend: '后端', 'static+backend': '静态 + 后端', api: '仅平台接口' }
+const STATE_LABELS = { running: '运行中', starting: '启动中', backoff: '等待重启', failed: '已失败', stopping: '停止中', stopped: '已停止', unknown: '未知' }
+const KIND_LABELS = { static: '静态', backend: '后端', 'static+backend': '静态 + 后端', api: '仅平台接口', external: '外部应用' }
 const SOURCE_LABELS = { manifest: '来自 moe.yaml', database: '控制台设置', default: '默认' }
 
 let logTarget = null // 运行日志 { title, path }，或部署日志 { title, deploy, app, offset, text, done }
@@ -569,6 +569,7 @@ const DEPLOY_SOURCES = { git: 'git', upload: '上传', pull: 'git 刷新' }
 function sourceText(source) {
   if (!source) return ''
   if (source.type === 'git') return `git ${source.branch}@${(source.commit || '').slice(0, 7)}`
+  if (source.type === 'external') return '外部应用，文件自己管理'
   return source.type === 'upload' ? '上传（未对应 commit）' : '手动放置'
 }
 
@@ -582,16 +583,39 @@ function deployLine(app) {
 
 function statusBadge(app) {
   if (app.load_failed) return '<span class="badge error">加载失败</span>'
-  if (app.kind === 'static' || app.kind === 'api') return `<span class="badge">${esc(KIND_LABELS[app.kind])}</span>`
+  if (!app.enabled) return '<span class="badge">已禁用</span>'
+  // 外部应用只代理时没有状态可显示。
+  if (app.kind === 'static' || app.kind === 'api' || (app.external && !app.status.state)) return `<span class="badge">${esc(KIND_LABELS[app.kind])}</span>`
   const s = app.status.state
   return `<span class="badge ${esc(s)}" title="${esc(app.status.last_exit || '')}">${esc(STATE_LABELS[s] || s)}</span>`
 }
 
 function appCard(app) {
   const hasBackend = !app.load_failed && (app.kind === 'backend' || app.kind === 'static+backend')
+  // managed：core 能启停它的进程（MoEngine 后端、外部应用的 run 或 control）。
+  const managed = !app.load_failed && app.managed
+  const running = ['running', 'starting'].includes(app.status.state)
   const fromManifest = app.access_source === 'manifest'
   const id = esc(app.id)
   const title = app.url ? `<a href="${esc(app.url)}" target="_blank" rel="noreferrer">${id}</a>` : id
+  // 没有端口的外部应用没有访问控制和成员，只有启用开关。
+  const noProxy = app.external && !app.port
+  const accessControls = noProxy
+    ? ''
+    : `      <span>访问</span>
+      <select data-access ${fromManifest ? 'disabled title="在 moe.yaml 中设置，需修改文件后部署"' : ''}>${['public', 'login', 'private'].map((m) => `<option value="${m}" ${m === app.access ? 'selected' : ''}>${m}</option>`).join('')}</select>
+      <span class="muted">${esc(SOURCE_LABELS[app.access_source] || '')}</span>
+      ${hasBackend && !app.external ? `<span style="margin-left:8px">端口</span><input type="number" min="1024" max="65535" data-port value="${esc(app.port || '')}"><button class="btn small" data-save-port>保存</button>` : ''}
+      ${app.external && app.port ? `<span style="margin-left:8px">端口</span><code>${esc(app.port)}</code><span class="muted">在 moe_external.yaml 中设置</span>` : ''}
+`
+  const enableBox = app.load_failed ? '' : `<label class="preference-row" style="margin-left:8px" title="禁用后 core 启动时不拉起，网关返回 503"><input type="checkbox" data-enabled ${app.enabled ? 'checked' : ''}>启用</label>`
+  const membersRow = noProxy
+    ? ''
+    : `    <div class="app-meta">
+      <span>成员</span>
+      ${app.members.map((m) => `<span class="chip">${esc(m.username)}<button title="移除成员" data-remove-member="${esc(m.user_id)}">×</button></span>`).join('') || '<span class="muted">无</span>'}
+      <input data-member placeholder="用户名" style="width:120px"><button class="btn small" data-add-member>添加</button>
+    </div>`
   return `<article class="card" data-app="${id}">
     <div class="app-head">
       <div>
@@ -604,22 +628,17 @@ function appCard(app) {
       <div class="app-actions">
         ${app.source?.type === 'git' ? `<button class="btn small" data-pull ${app.last_deploy?.status === 'running' ? 'disabled' : ''}>git 刷新${hasBackend ? '并重启' : ''}</button>` : ''}
         ${app.last_deploy ? '<button class="btn small" data-deploys>部署记录</button>' : ''}
-        ${hasBackend ? '<button class="btn small" data-restart>重启</button>' : ''}
-        ${hasBackend ? '<button class="btn small" data-cron>定时任务</button>' : ''}
+        ${managed && app.enabled ? `<button class="btn small" ${running ? 'data-stop' : 'data-start'}>${running ? '停止' : '启动'}</button>` : ''}
+        ${managed && app.enabled ? '<button class="btn small" data-restart>重启</button>' : ''}
+        ${hasBackend && !app.external ? '<button class="btn small" data-cron>定时任务</button>' : ''}
         <button class="btn small" data-log>日志</button>
       </div>
     </div>
     <div class="app-meta">
-      <span>访问</span>
-      <select data-access ${fromManifest ? 'disabled title="在 moe.yaml 中设置，需修改文件后部署"' : ''}>${['public', 'login', 'private'].map((m) => `<option value="${m}" ${m === app.access ? 'selected' : ''}>${m}</option>`).join('')}</select>
-      <span class="muted">${esc(SOURCE_LABELS[app.access_source] || '')}</span>
-      ${hasBackend ? `<span style="margin-left:8px">端口</span><input type="number" min="1024" max="65535" data-port value="${esc(app.port || '')}"><button class="btn small" data-save-port>保存</button>` : ''}
+      ${accessControls}
+      ${enableBox}
     </div>
-    <div class="app-meta">
-      <span>成员</span>
-      ${app.members.map((m) => `<span class="chip">${esc(m.username)}<button title="移除成员" data-remove-member="${esc(m.user_id)}">×</button></span>`).join('') || '<span class="muted">无</span>'}
-      <input data-member placeholder="用户名" style="width:120px"><button class="btn small" data-add-member>添加</button>
-    </div>
+    ${membersRow}
     <div class="jobs hidden" data-deploy-list></div>
     <div class="jobs hidden" data-jobs></div>
   </article>`
@@ -654,6 +673,26 @@ async function loadAdminApps() {
         toast(`${app.id} 正在重启`)
         await loadAdminApps()
       })
+    for (const [selector, verb, text] of [['[data-start]', 'start', '正在启动'], ['[data-stop]', 'stop', '已停止']]) {
+      if (q(selector))
+        bindAction(q(selector), async () => {
+          await api('POST', `${base}/${verb}`)
+          toast(`${app.id} ${text}`)
+          await loadAdminApps()
+        })
+    }
+    if (q('[data-enabled]'))
+      q('[data-enabled]').onchange = async (e) => {
+        const on = e.target.checked
+        e.target.blur() // 焦点在输入框上时 loadAdminApps 不重绘
+        try {
+          await api('POST', `${base}/${on ? 'enable' : 'disable'}`)
+          toast(`${app.id} 已${on ? '启用' : '禁用'}`)
+        } catch (err) {
+          toast(err.message)
+        }
+        await loadAdminApps()
+      }
     if (q('[data-cron]')) bindAction(q('[data-cron]'), () => toggleJobs(app.id, card))
     if (q('[data-pull]'))
       bindAction(q('[data-pull]'), async () => {
@@ -666,15 +705,17 @@ async function loadAdminApps() {
         await showDeploys(app.id, card)
       })
     q('[data-log]').onclick = () => openLog(`${app.id} 日志`, `${base}/logs?n=500`)
-    q('[data-access]').onchange = async (e) => {
-      try {
-        await api('PUT', `${base}/access`, { access: e.target.value })
-        toast(`${app.id} 访问模式：${e.target.value}`)
-      } catch (err) {
-        toast(err.message)
+    // 没有端口的外部应用没有访问控制和成员，对应的元素不存在。
+    if (q('[data-access]'))
+      q('[data-access]').onchange = async (e) => {
+        try {
+          await api('PUT', `${base}/access`, { access: e.target.value })
+          toast(`${app.id} 访问模式：${e.target.value}`)
+        } catch (err) {
+          toast(err.message)
+        }
+        await loadAdminApps()
       }
-      await loadAdminApps()
-    }
     if (q('[data-save-port]'))
       bindAction(q('[data-save-port]'), async () => {
         const port = Number(q('[data-port]').value)
@@ -683,12 +724,13 @@ async function loadAdminApps() {
         toast(`${app.id} 已改为端口 ${port}`)
         await loadAdminApps()
       })
-    bindAction(q('[data-add-member]'), async () => {
-      await api('POST', `${base}/members`, { username: q('[data-member]').value.trim() })
-      q('[data-member]').value = ''
-      q('[data-member]').blur()
-      await loadAdminApps()
-    })
+    if (q('[data-add-member]'))
+      bindAction(q('[data-add-member]'), async () => {
+        await api('POST', `${base}/members`, { username: q('[data-member]').value.trim() })
+        q('[data-member]').value = ''
+        q('[data-member]').blur()
+        await loadAdminApps()
+      })
     card.querySelectorAll('[data-remove-member]').forEach((b) =>
       bindAction(b, async () => {
         await api('DELETE', `${base}/members/${b.dataset.removeMember}`)

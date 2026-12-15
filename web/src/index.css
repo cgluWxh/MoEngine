@@ -1,0 +1,219 @@
+@import 'tailwindcss';
+
+/* 颜色用语义变量：以后做暗色模式只需要在 [data-theme='dark'] 下重新定义它们。 */
+:root {
+  --bg: #fff8fa;
+  --surface: #ffffff;
+  --surface-2: #fbeef2;
+  --ink: #49353c;
+  --ink-soft: #6b505b;
+  --muted: #94727e;
+  --line: #f0dae1;
+  --line-strong: #e7cbd4;
+  --brand: #bd6c8d;
+  --brand-strong: #a84f6b;
+  --brand-soft: #f8dce5;
+  --ok: #27825b;
+  --ok-soft: #dcf1e6;
+  --warn: #a36a16;
+  --warn-soft: #f9ebd2;
+  --danger: #bd3e58;
+  --danger-soft: #f9dbe1;
+  --log-bg: #291f23;
+  --log-ink: #f9e9ee;
+  --shadow-rgb: 139 72 101;
+}
+
+@theme inline {
+  --font-sans:
+    Inter, ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-soft: var(--brand-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-log-bg: var(--log-bg);
+  --color-log-ink: var(--log-ink);
+  /* 阴影带一点粉棕色，比纯黑柔和，三个层级：静止、悬停、浮层 */
+  --shadow-card: 0 1px 2px rgb(var(--shadow-rgb) / 6%), 0 4px 14px rgb(var(--shadow-rgb) / 5%);
+  --shadow-lift: 0 2px 4px rgb(var(--shadow-rgb) / 8%), 0 10px 28px rgb(var(--shadow-rgb) / 11%);
+  --shadow-pop: 0 14px 44px rgb(92 40 56 / 24%);
+  --radius-card: 18px;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+::selection {
+  background: var(--brand-soft);
+}
+
+/* 弹层动画：radix 在 data-state 变化时等 CSS 动画结束再卸载。 */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.97);
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.97);
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, var(--surface-2) 25%, #fff 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+/* 日志里的滚动条低调一点 */
+.log-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.log-scroll::-webkit-scrollbar-thumb {
+  background: rgb(255 255 255 / 18%);
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---- 弹窗：电脑居中，手机是底部抽屉 ---- */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgb(77 35 48 / 38%);
+  backdrop-filter: blur(2px);
+  animation: fade-in 0.18s ease-out;
+}
+.modal-overlay[data-state='closed'] {
+  animation: fade-out 0.14s ease-in forwards;
+}
+.modal-content {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  outline: none;
+}
+@media (max-width: 767.98px) {
+  .modal-content {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 88dvh;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    animation: sheet-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .modal-content[data-state='closed'] {
+    animation: sheet-out 0.18s ease-in forwards;
+  }
+}
+@media (min-width: 768px) {
+  .modal-content {
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(92vw, var(--modal-w, 480px));
+    max-height: 86dvh;
+    border-radius: 22px;
+    animation: pop-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .modal-content[data-state='closed'] {
+    animation: pop-out 0.14s ease-in forwards;
+  }
+}
+.menu-content {
+  z-index: 60;
+  min-width: 180px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lift);
+  animation: menu-in 0.14s ease-out;
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+}

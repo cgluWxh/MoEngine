@@ -55,6 +55,10 @@ type Options struct {
 	Runner   *cron.Runner     // 可为 nil
 	Notify   *notify.Service  // 可为 nil：通知不可用
 	Deploys  *deploy.Deployer // 可为 nil：不提供部署
+	// DeleteApp 删除 App 的代码、数据和各处记录（server.Core.DeleteApp）；为 nil 时不提供删除。
+	DeleteApp func(ctx context.Context, id string) error
+	// DB 提供 moe env 的存储；为 nil 时不提供环境变量接口。
+	DB *store.Store
 }
 
 type Handler struct {
@@ -80,10 +84,14 @@ func New(opts Options) *Handler {
 	m.HandleFunc("OPTIONS /api/v1/auth/", h.preflight)
 	m.HandleFunc("GET /api/v1/auth/me", h.authMe)
 
-	console, _ := fs.Sub(consoleFiles, "console")
-	consoleFS := http.StripPrefix("/console/", http.FileServerFS(console))
+	// 新控制台（React，yarn build 的产物）在 /console/；旧控制台在新控制台补全功能前临时放在 /console/legacy/。
+	legacy, _ := fs.Sub(consoleFiles, "console")
 	m.HandleFunc("GET /console", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/console/", http.StatusFound) })
-	m.Handle("GET /console/", h.requirePage(consoleFS))
+	m.HandleFunc("GET /console/legacy", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/console/legacy/", http.StatusFound)
+	})
+	m.Handle("GET /console/legacy/", h.requirePage(http.StripPrefix("/console/legacy/", http.FileServerFS(legacy))))
+	m.Handle("GET /console/", h.requirePage(newWebHandler()))
 	m.HandleFunc("GET /console/sw.js", servePWA("sw.js", "text/javascript; charset=utf-8"))
 	m.HandleFunc("GET /console/manifest.webmanifest", servePWA("manifest.webmanifest", "application/manifest+json"))
 	m.HandleFunc("GET /console/maskable-icon.png", servePWA("maskable-icon.png", "image/png"))
@@ -105,24 +113,49 @@ func New(opts Options) *Handler {
 	m.HandleFunc("GET /api/v1/me/tokens", h.user(h.tokens))
 	m.HandleFunc("DELETE /api/v1/me/tokens/{id}", h.user(h.revokeToken))
 
-	m.HandleFunc("GET /api/v1/admin/apps", h.appAdmin(h.listApps))
-	m.HandleFunc("POST /api/v1/admin/apps/reload", h.appAdmin(h.reloadApps))
-	m.HandleFunc("POST /api/v1/admin/apps/{id}/restart", h.appAdmin(h.restartApp))
-	m.HandleFunc("PUT /api/v1/admin/apps/{id}/port", h.appAdmin(h.setPort))
-	m.HandleFunc("GET /api/v1/admin/apps/{id}/logs", h.appAdmin(h.logs))
-	m.HandleFunc("GET /api/v1/admin/apps/{id}/cron", h.appAdmin(h.cronList))
-	m.HandleFunc("PUT /api/v1/admin/apps/{id}/cron/{job}/enabled", h.appAdmin(h.cronEnabled))
-	m.HandleFunc("POST /api/v1/admin/apps/{id}/cron/{job}/run", h.appAdmin(h.cronRun))
-	m.HandleFunc("PUT /api/v1/admin/apps/{id}/access", h.appAdmin(h.setAccess))
-	m.HandleFunc("POST /api/v1/admin/apps/{id}/members", h.appAdmin(h.addMember))
-	m.HandleFunc("DELETE /api/v1/admin/apps/{id}/members/{user}", h.appAdmin(h.removeMember))
-	m.HandleFunc("GET /api/v1/admin/notify", h.admin(h.notifyStatus))
-	if opts.Deploys != nil {
-		m.HandleFunc("POST /api/v1/admin/apps/{id}/deploy", h.appAdmin(h.deployApp))
-		m.HandleFunc("GET /api/v1/admin/apps/{id}/deploys", h.appAdmin(h.deployList))
-		m.HandleFunc("GET /api/v1/admin/deploys/{deploy}", h.appAdmin(h.deployStatus))
-		m.HandleFunc("GET /api/v1/admin/git-key", h.appAdmin(h.gitKey))
+	// 应用接口：/api/v1/apps/...（新）。旧路径 /api/v1/admin/apps/... 在旧控制台删除前继续可用。
+	for _, base := range []string{"/api/v1/apps", "/api/v1/admin/apps"} {
+		m.HandleFunc("GET "+base, h.cliUser(h.listApps))
+		m.HandleFunc("GET "+base+"/{id}", h.appOwner(h.appDetail))
+		m.HandleFunc("POST "+base+"/{id}/restart", h.appOwner(h.restartApp))
+		m.HandleFunc("POST "+base+"/{id}/start", h.appOwner(h.appAction(opts.Apps.Start)))
+		m.HandleFunc("POST "+base+"/{id}/stop", h.appOwner(h.appAction(opts.Apps.Stop)))
+		m.HandleFunc("POST "+base+"/{id}/enable", h.appOwner(h.appAction(func(ctx context.Context, id string) error {
+			return opts.Apps.SetEnabled(ctx, id, true)
+		})))
+		m.HandleFunc("POST "+base+"/{id}/disable", h.appOwner(h.appAction(func(ctx context.Context, id string) error {
+			return opts.Apps.SetEnabled(ctx, id, false)
+		})))
+		m.HandleFunc("PUT "+base+"/{id}/port", h.appOwner(h.setPort))
+		m.HandleFunc("GET "+base+"/{id}/logs", h.appOwner(h.logs))
+		m.HandleFunc("GET "+base+"/{id}/cron", h.appOwner(h.cronList))
+		m.HandleFunc("PUT "+base+"/{id}/cron/{job}/enabled", h.appOwner(h.cronEnabled))
+		m.HandleFunc("POST "+base+"/{id}/cron/{job}/run", h.appOwner(h.cronRun))
+		m.HandleFunc("PUT "+base+"/{id}/access", h.appOwner(h.setAccess))
+		m.HandleFunc("POST "+base+"/{id}/members", h.appOwner(h.addMember))
+		m.HandleFunc("DELETE "+base+"/{id}/members/{user}", h.appOwner(h.removeMember))
+		m.HandleFunc("DELETE "+base+"/{id}", h.appOwner(h.deleteApp))
+		m.HandleFunc("PUT "+base+"/{id}/owner", h.appAdmin(h.setOwner))
+		if opts.DB != nil {
+			m.HandleFunc("GET "+base+"/{id}/env", h.appOwner(h.envList))
+			m.HandleFunc("PUT "+base+"/{id}/env/{name}", h.appOwner(h.envSet))
+			m.HandleFunc("DELETE "+base+"/{id}/env/{name}", h.appOwner(h.envDelete))
+		}
+		if opts.Deploys != nil {
+			// 部署的权限在处理函数里判断：还不存在的 App 名任何人都可以认领。
+			m.HandleFunc("POST "+base+"/{id}/deploy", h.cliUser(h.deployApp))
+			m.HandleFunc("GET "+base+"/{id}/deploys", h.appOwner(h.deployList))
+		}
 	}
+	m.HandleFunc("POST /api/v1/admin/reload-apps", h.appAdmin(h.reloadApps))
+	m.HandleFunc("POST /api/v1/admin/apps/reload", h.appAdmin(h.reloadApps))
+	if opts.Deploys != nil {
+		for _, base := range []string{"/api/v1", "/api/v1/admin"} {
+			m.HandleFunc("GET "+base+"/deploys/{deploy}", h.cliUser(h.deployStatus))
+			m.HandleFunc("GET "+base+"/git-key", h.cliUser(h.gitKey))
+		}
+	}
+	m.HandleFunc("GET /api/v1/admin/notify", h.admin(h.notifyStatus))
 	m.HandleFunc("GET /api/v1/admin/users", h.admin(h.listUsers))
 	m.HandleFunc("PUT /api/v1/admin/users/{id}/admin", h.admin(h.setUserAdmin))
 	m.HandleFunc("POST /api/v1/admin/account-codes", h.admin(h.createAccountCode))
@@ -244,6 +277,35 @@ func (h *Handler) cliUser(next userHandler) http.HandlerFunc {
 
 // appAdmin 是 App 和部署的管理接口：管理员的浏览器会话或命令行 token。
 func (h *Handler) appAdmin(next userHandler) http.HandlerFunc { return h.cliUser(requireAdmin(next)) }
+
+// canManage 表示用户能管理这个 App：管理员，或这个 App 的 owner。外部应用只有管理员能管。
+func (h *Handler) canManage(ctx context.Context, id string, user *auth.User) (bool, error) {
+	if user.IsAdmin {
+		return true, nil
+	}
+	if app := h.opts.Apps.Get(id); app != nil && app.External != nil {
+		return false, nil
+	}
+	owner, err := h.opts.Access.Owner(ctx, id)
+	return owner != 0 && owner == user.ID, err
+}
+
+// appOwner 是单个 App 的管理接口（路径里的 {id}）：管理员或这个 App 的 owner。
+// 别人的 App 返回 404，不泄露它存在。
+func (h *Handler) appOwner(next userHandler) http.HandlerFunc {
+	return h.cliUser(func(w http.ResponseWriter, r *http.Request, user *auth.User) {
+		ok, err := h.canManage(r.Context(), r.PathValue("id"), user)
+		if err != nil {
+			h.fail(w, err)
+			return
+		}
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": apps.ErrUnknownApp.Error()})
+			return
+		}
+		next(w, r, user)
+	})
+}
 
 // admin 是账号管理接口：只认管理员的浏览器会话，命令行 token 泄露也不能改账号。
 func (h *Handler) admin(next userHandler) http.HandlerFunc { return h.user(requireAdmin(next)) }
@@ -379,8 +441,13 @@ func (h *Handler) callbackAllowed(app *apps.App, callback string) bool {
 	if callback == h.relayCallback(app.ID) || slices.Contains(app.Manifest.Callbacks, callback) {
 		return true
 	}
+	// 外部应用的登录接口在 /_moe/auth 下，/auth 属于程序自己。
+	path := "/auth/callback"
+	if app.External != nil {
+		path = "/_moe/auth/callback"
+	}
 	for _, origin := range h.appOrigins(app) {
-		if callback == origin+"/auth/callback" {
+		if callback == origin+path {
 			return true
 		}
 	}
@@ -629,7 +696,7 @@ type appView struct {
 	ID           string            `json:"id"`
 	URL          string            `json:"url"`
 	Hosts        []string          `json:"hosts"`
-	Kind         string            `json:"kind"` // static | backend | static+backend | api
+	Kind         string            `json:"kind"` // static | backend | static+backend | api | external
 	Access       string            `json:"access"`
 	AccessSource string            `json:"access_source"` // manifest | database | default
 	Members      []access.Member   `json:"members"`
@@ -640,23 +707,38 @@ type appView struct {
 	Dir          string            `json:"dir"`
 	DataDir      string            `json:"data_dir"`
 	LoadFailed   bool              `json:"load_failed"`
+	Owner        string            `json:"owner,omitempty"` // 用户名；没有 = 平台的 App
+	OwnerID      int64             `json:"owner_id,omitempty"`
+	Enabled      bool              `json:"enabled"`
+	Stopped      bool              `json:"stopped"`  // 被手动 stop
+	External     bool              `json:"external"` // 外部应用（moe_external.yaml）
+	// 有 core 能启停的进程（run 或 control）。
+	Managed bool `json:"managed"`
 
 	// 代码来源和最近一次部署；不提供部署时为空。
 	Source     *deploy.SourceInfo `json:"source,omitempty"`
 	LastDeploy *deploy.Deploy     `json:"last_deploy,omitempty"`
 }
 
-func (h *Handler) view(ctx context.Context, app *apps.App) (appView, error) {
+func (h *Handler) view(ctx context.Context, app *apps.App, fresh bool) (appView, error) {
 	v := appView{ID: app.ID, Hosts: app.Hosts, Dir: app.Dir, DataDir: app.DataDir, Error: app.Error,
-		URL: h.opts.Apps.AppURL(app), Port: h.opts.Apps.Port(ctx, app.ID), LoadFailed: app.Manifest == nil}
+		URL: h.opts.Apps.AppURL(app), Port: h.opts.Apps.Port(ctx, app.ID), LoadFailed: app.Manifest == nil,
+		Enabled: h.opts.Apps.Enabled(app.ID), Stopped: h.opts.Apps.Stopped(app.ID), External: app.External != nil}
 	mf := app.Manifest
+	if v.OwnerID, _ = h.opts.Access.Owner(ctx, app.ID); v.OwnerID != 0 {
+		if u, err := h.opts.Auth.UserByID(ctx, v.OwnerID); err == nil {
+			v.Owner = u.Username
+		}
+	}
 	mode, source, err := h.opts.Access.Effective(ctx, app.ID, mf)
 	if err != nil {
 		return v, err
 	}
 	v.Access, v.AccessSource = string(mode), source
-	if d := h.opts.Deploys; d != nil {
-		info := d.Source(ctx, app.ID)
+	if app.External != nil {
+		v.Source = &deploy.SourceInfo{Type: "external"}
+	} else if d := h.opts.Deploys; d != nil {
+		info := d.Source(ctx, app.ID, fresh)
 		v.Source = &info
 		deploys, err := d.List(ctx, app.ID)
 		if err != nil {
@@ -673,6 +755,17 @@ func (h *Handler) view(ctx context.Context, app *apps.App) (appView, error) {
 		return v, nil
 	}
 	v.Command = mf.Run
+	if ext := app.External; ext != nil {
+		v.Kind, v.Managed = "external", ext.Run != "" || ext.Control != nil
+		if ext.Control != nil {
+			v.Command = ext.Control.Start
+		}
+		if v.Managed || ext.HasProxy() {
+			v.Status = h.opts.Apps.Status(app.ID)
+		}
+		return v, nil
+	}
+	v.Managed = mf.HasBackend()
 	switch {
 	case mf.HasBackend() && mf.Static != "":
 		v.Kind = "static+backend"
@@ -689,11 +782,17 @@ func (h *Handler) view(ctx context.Context, app *apps.App) (appView, error) {
 	return v, nil
 }
 
-func (h *Handler) listApps(w http.ResponseWriter, r *http.Request, _ *auth.User) {
+func (h *Handler) listApps(w http.ResponseWriter, r *http.Request, user *auth.User) {
 	list := h.opts.Apps.List()
 	views := make([]appView, 0, len(list))
 	for _, app := range list {
-		v, err := h.view(r.Context(), app)
+		if ok, err := h.canManage(r.Context(), app.ID, user); err != nil {
+			h.fail(w, err)
+			return
+		} else if !ok {
+			continue
+		}
+		v, err := h.view(r.Context(), app, false)
 		if err != nil {
 			h.fail(w, err)
 			return
@@ -701,6 +800,21 @@ func (h *Handler) listApps(w http.ResponseWriter, r *http.Request, _ *auth.User)
 		views = append(views, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": views})
+}
+
+// appDetail 返回单个 App 的完整信息；来源信息现取（列表用的是缓存）。
+func (h *Handler) appDetail(w http.ResponseWriter, r *http.Request, _ *auth.User) {
+	app := h.opts.Apps.Get(r.PathValue("id"))
+	if app == nil {
+		h.appError(w, apps.ErrUnknownApp)
+		return
+	}
+	v, err := h.view(r.Context(), app, true)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"app": v})
 }
 
 func (h *Handler) reloadApps(w http.ResponseWriter, r *http.Request, _ *auth.User) {
@@ -713,6 +827,17 @@ func (h *Handler) restartApp(w http.ResponseWriter, r *http.Request, _ *auth.Use
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// appAction 是启用、禁用、启动、停止。
+func (h *Handler) appAction(run func(ctx context.Context, id string) error) userHandler {
+	return func(w http.ResponseWriter, r *http.Request, _ *auth.User) {
+		if err := run(r.Context(), r.PathValue("id")); err != nil {
+			h.appError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
 }
 
 func (h *Handler) setPort(w http.ResponseWriter, r *http.Request, _ *auth.User) {
@@ -737,7 +862,7 @@ func (h *Handler) logs(w http.ResponseWriter, r *http.Request, _ *auth.User) {
 	if err != nil || n <= 0 {
 		n = 200
 	}
-	lines, err := applog.Tail(h.opts.Apps.LogPath(id), min(n, 5000))
+	lines, err := h.opts.Apps.TailLog(id, min(n, 5000))
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -871,7 +996,7 @@ func (h *Handler) appError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, apps.ErrUnknownApp), errors.Is(err, auth.ErrUnknownUser):
 		status = http.StatusNotFound
-	case errors.As(err, &taken), errors.Is(err, access.ErrManifestOwned):
+	case errors.As(err, &taken), errors.Is(err, access.ErrManifestOwned), errors.Is(err, apps.ErrDisabled), errors.Is(err, apps.ErrNoProcess):
 		status = http.StatusConflict
 	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})

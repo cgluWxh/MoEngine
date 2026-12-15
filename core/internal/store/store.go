@@ -128,6 +128,26 @@ var migrations = []string{
 		created_at  INTEGER NOT NULL,
 		expires_at  INTEGER NOT NULL
 	)`,
+	// 0008：被禁用的 App（没有记录 = 启用）。
+	`CREATE TABLE app_disabled (
+		app_id      TEXT PRIMARY KEY,
+		disabled_at INTEGER NOT NULL
+	)`,
+	// 0009：App 的 owner（一个 App 一个）。没有记录 = 平台的 App，只有管理员能管。
+	`CREATE TABLE app_owners (
+		app_id     TEXT PRIMARY KEY,
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX app_owners_user ON app_owners(user_id)`,
+	// 0010：App 的环境变量（moe env）。值可能是密钥，只在启动进程时读出，接口不返回。
+	`CREATE TABLE app_env (
+		app_id     TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		value      TEXT NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (app_id, name)
+	)`,
 }
 
 type Store struct {
@@ -245,4 +265,105 @@ func (s *Store) SetPort(ctx context.Context, appID string, port int) error {
 func (s *Store) DeletePort(ctx context.Context, appID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM app_ports WHERE app_id = ?`, appID)
 	return err
+}
+
+// DisabledApps 返回被禁用的 App。
+func (s *Store) DisabledApps(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT app_id FROM app_disabled`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	disabled := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		disabled[id] = true
+	}
+	return disabled, rows.Err()
+}
+
+// SetAppEnabled 启用或禁用 App。
+func (s *Store) SetAppEnabled(ctx context.Context, appID string, enabled bool) error {
+	var err error
+	if enabled {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM app_disabled WHERE app_id = ?`, appID)
+	} else {
+		_, err = s.db.ExecContext(ctx, `INSERT OR IGNORE INTO app_disabled(app_id, disabled_at) VALUES (?, ?)`, appID, time.Now().Unix())
+	}
+	return err
+}
+
+// MaxAppEnv 是一个 App 最多能设置的环境变量个数；值最长 16 KiB。
+const (
+	MaxAppEnv      = 64
+	MaxAppEnvValue = 16 << 10
+)
+
+// AppEnv 返回 App 的全部环境变量（启动进程时用）。
+func (s *Store) AppEnv(ctx context.Context, appID string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name, value FROM app_env WHERE app_id = ?`, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	env := map[string]string{}
+	for rows.Next() {
+		var name, value string
+		if err := rows.Scan(&name, &value); err != nil {
+			return nil, err
+		}
+		env[name] = value
+	}
+	return env, rows.Err()
+}
+
+// AppEnvNames 返回环境变量名和最后修改时间（Unix 秒），按名字排序；不返回值。
+func (s *Store) AppEnvNames(ctx context.Context, appID string) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name, updated_at FROM app_env WHERE app_id = ?`, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var at int64
+		if err := rows.Scan(&name, &at); err != nil {
+			return nil, err
+		}
+		names[name] = at
+	}
+	return names, rows.Err()
+}
+
+// SetAppEnv 设置一个环境变量；超过个数上限时返回错误。
+func (s *Store) SetAppEnv(ctx context.Context, appID, name, value string) error {
+	var exists, count int
+	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM app_env WHERE app_id = ? AND name = ?`, appID, name).Scan(&exists)
+	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM app_env WHERE app_id = ?`, appID).Scan(&count)
+	if exists == 0 && count >= MaxAppEnv {
+		return fmt.Errorf("at most %d environment variables per app", MaxAppEnv)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO app_env(app_id, name, value, updated_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(app_id, name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, appID, name, value, time.Now().Unix())
+	return err
+}
+
+// DeleteAppEnv 删除一个环境变量；name 为空表示删除 App 的全部（App 被删除时）。返回是否删掉了东西。
+func (s *Store) DeleteAppEnv(ctx context.Context, appID, name string) (bool, error) {
+	var res sql.Result
+	var err error
+	if name == "" {
+		res, err = s.db.ExecContext(ctx, `DELETE FROM app_env WHERE app_id = ?`, appID)
+	} else {
+		res, err = s.db.ExecContext(ctx, `DELETE FROM app_env WHERE app_id = ? AND name = ?`, appID, name)
+	}
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }

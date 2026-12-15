@@ -197,6 +197,12 @@ func (s *Store) RemoveManifestJobs(ctx context.Context, appID string) error {
 	return s.Reconcile(ctx, appID, nil)
 }
 
+// DeleteApp 删除 App 的全部任务（App 被删除时）。
+func (s *Store) DeleteApp(ctx context.Context, appID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM crons WHERE app_id = ?`, appID)
+	return err
+}
+
 // Spec 是运行时创建或修改任务的参数。
 type Spec struct {
 	Key      string          `json:"name"`

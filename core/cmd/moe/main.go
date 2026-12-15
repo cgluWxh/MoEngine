@@ -25,12 +25,23 @@ Server
   moe logs [app] [-n 200] [-f]
   moe deploys [app]               recent deploys
   moe deploys show <id>           log of one deploy
-  moe restart [app]
+  moe restart | start | stop [app]
+                                  start / stop only change the current state
+  moe enable | disable [app]      also start / stop now; persists across core restarts
+  moe delete [app]                delete the app, its data, KV and files (cannot be undone)
+  moe owner <user> [--app name]   change the owner (admin only); --none = platform app
+  moe env [app]                   list environment variable names (values are never shown)
+  moe env set KEY=value ... [--app name]   set; a bare KEY reads the value from stdin
+  moe env rm KEY ... [--app name]
   moe access [public|login|private] [--add user] [--remove user] [--app name]
   moe port [N] [--app name]
   moe git key                     the server's SSH public key
 
 Local
+  moe init [name] [--kind static|flask]
+                                  create a new project here (moe.yaml, example, AGENTS.md)
+  moe check                       check moe.yaml and common deploy problems locally
+  moe guide [topic]               development guide for AI assistants: run this first
   moe dev [--port 3000] [--user owner|alice|bob|guest] [--no-build] [--reset] [--notify]
                                   run the app in the current directory locally
   moe dev cron list               list the app's cron jobs
@@ -59,8 +70,14 @@ func run(args []string) error {
 	switch args[0] {
 	case "dev":
 		return runDev(args[1:])
-	case "login", "logout", "whoami", "deploy", "pull", "apps", "status", "logs", "deploys", "restart", "access", "port", "git":
+	case "login", "logout", "whoami", "deploy", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git":
 		return runRemote(args[0], args[1:])
+	case "init":
+		return runInit(args[1:])
+	case "check":
+		return runCheck(args[1:])
+	case "guide":
+		return runGuide(args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil

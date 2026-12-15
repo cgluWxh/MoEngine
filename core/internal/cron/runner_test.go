@@ -25,6 +25,7 @@ type fakeTarget struct {
 	mu     sync.Mutex
 	addr   string
 	down   bool
+	paused bool
 	status int
 	hits   []hit
 	logs   []string
@@ -34,6 +35,18 @@ func (f *fakeTarget) Backend(string) (string, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.addr, !f.down
+}
+
+func (f *fakeTarget) Paused(string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.paused
+}
+
+func (f *fakeTarget) setPaused(v bool) {
+	f.mu.Lock()
+	f.paused = v
+	f.mu.Unlock()
 }
 
 func (f *fakeTarget) Log(_, text string) {
@@ -271,5 +284,44 @@ func TestLeaseAfterCrash(t *testing.T) {
 	step(r, clk, lease.Add(time.Second))
 	if hits, _ := target.snapshot(); len(hits) != 1 {
 		t.Fatal("not retried after lease expired")
+	}
+}
+
+// 停止或禁用的 App：任务直接跳过，不算失败，恢复后继续。
+func TestPausedApp(t *testing.T) {
+	s, r, target, clk := setup(t)
+	ctx := context.Background()
+	s.Reconcile(ctx, "notes", []manifest.Cron{{Name: "tick", Schedule: "*/10 * * * *", TZ: "UTC", Path: "/api/tick"}})
+	base := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	remind, _ := s.Put(ctx, "notes", Spec{Key: "remind", At: ptr(base.Add(time.Minute)), Path: "/api/remind"})
+
+	target.setPaused(true)
+	for i := 1; i <= 8; i++ { // 周期任务连续 8 次到点，一次性任务每分钟看一次
+		step(r, clk, base.Add(time.Duration(i)*10*time.Minute+time.Second))
+	}
+	hits, logs := target.snapshot()
+	jobs, _ := s.List(ctx, "notes")
+	for _, j := range jobs {
+		if j.Key == "tick" && (!j.Enabled || j.Failures != 0 || !strings.Contains(j.LastStatus, "stopped or disabled")) {
+			t.Errorf("tick = %+v", j)
+		}
+	}
+	if len(hits) != 0 || len(logs) != 0 {
+		t.Errorf("a paused app was called: hits=%v logs=%v", hits, logs)
+	}
+	// 恢复后：一次性任务仍在 24 小时内，补跑。
+	target.setPaused(false)
+	step(r, clk, base.Add(91*time.Minute))
+	hits, _ = target.snapshot()
+	// 一次性任务补跑，周期任务只有恢复后到点的那一次（10:30），期间错过的不补。两个任务并发执行，顺序不固定。
+	got := map[string]string{}
+	for _, h := range hits {
+		got[h.path] = h.scheduled
+	}
+	if len(hits) != 2 || got["/api/tick"] != "2026-12-15T10:30:00Z" || got["/api/remind"] == "" {
+		t.Errorf("after resume: %+v", hits)
+	}
+	if _, err := s.Get(ctx, "notes", remind.ID); err != ErrNotFound {
+		t.Errorf("one-off not deleted: %v", err)
 	}
 }

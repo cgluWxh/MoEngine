@@ -224,7 +224,7 @@ func run() error {
 	defer notifier.Stop()
 	handler := core.Gateway(platform.New(platform.Options{
 		Apps: manager, Access: core.Access, Auth: authService, Identity: core.Identity, Logger: logger,
-		Crons: core.Crons, Runner: cronRunner, Notify: notifier, Deploys: deployer,
+		Crons: core.Crons, Runner: cronRunner, Notify: notifier, Deploys: deployer, DeleteApp: core.DeleteApp, DB: db,
 	}), nil)
 	httpServer := &http.Server{
 		Handler:           handler,

@@ -229,6 +229,17 @@ func (s *Service) purge(ctx context.Context, now time.Time) error {
 
 // ---- App 信息 ----
 
+// RemoveApp 删除指向这个 App 的 inbound 路由和它的投递设置（App 被删除时）；通知历史保留。
+func (s *Service) RemoveApp(ctx context.Context, appID string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := exec(ctx, tx, `DELETE FROM inbound_routes WHERE target_app_id = ?`, appID); err != nil {
+			return err
+		}
+		_, err := exec(ctx, tx, `DELETE FROM notification_endpoint_preferences WHERE app_id = ?`, appID)
+		return err
+	})
+}
+
 func (s *Service) appIDs() map[string]bool {
 	ids := map[string]bool{}
 	for _, a := range s.apps.List() {

@@ -68,7 +68,10 @@ func New(opts Options) *Gateway {
 			addr := pr.In.Context().Value(ctxKey{}).(string)
 			pr.SetURL(&url.URL{Scheme: "http", Host: addr})
 			pr.Out.Host = pr.In.Host
+			// core 在反向代理（nginx）后面：保留它写的客户端地址链，协议按对外地址写。
+			pr.Out.Header["X-Forwarded-For"] = pr.In.Header["X-Forwarded-For"]
 			pr.SetXForwarded()
+			pr.Out.Header.Set("X-Forwarded-Proto", opts.Identity.PublicOrigin.Scheme)
 		},
 		FlushInterval: -1, // SSE 和流式响应立即转发
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -112,6 +115,15 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, app *apps.App
 			delete(r.Header, name)
 		}
 	}
+	if !g.opts.Apps.Enabled(app.ID) {
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "app is disabled", http.StatusServiceUnavailable)
+		return
+	}
+	if app.External != nil {
+		g.serveExternal(w, r, app)
+		return
+	}
 	if g.cors(w, r, mf) {
 		return
 	}
@@ -133,7 +145,7 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, app *apps.App
 	}
 	requestPath := r.URL.Path
 	if strings.HasPrefix(requestPath, "/auth/") {
-		g.serveAuth(w, r, app, id, role)
+		g.serveAuth(w, r, app, id, role, "/auth")
 		return
 	}
 
@@ -150,7 +162,7 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, app *apps.App
 	if !manifest.MatchPath(mf.PublicPaths, requestPath) {
 		switch access.Check(mode, role) {
 		case access.LoginRequired:
-			g.loginRequired(w, r)
+			g.loginRequired(w, r, "/auth")
 			return
 		case access.Forbidden:
 			writeError(w, r, http.StatusForbidden, "forbidden", "you do not have access to this app")
@@ -253,11 +265,13 @@ func (g *Gateway) cors(w http.ResponseWriter, r *http.Request, mf *manifest.Mani
 //	  → App /auth/callback?code&state：核对 state cookie，建立挂在平台会话下的 App 会话，跳回 /x
 const (
 	stateCookie = "moe_login_state"
-	callbackURI = "/auth/callback"
 )
 
 // loginPath 是 App 域名上的登录入口，登录后回到 returnTo（本域名下的路径）。
-func loginPath(returnTo string) string { return "/auth/login?return_to=" + url.QueryEscape(returnTo) }
+// prefix 是登录接口的路径前缀：App 是 /auth，外部应用是 /_moe/auth（/auth 留给程序自己）。
+func loginPath(prefix, returnTo string) string {
+	return prefix + "/login?return_to=" + url.QueryEscape(returnTo)
+}
 
 // localPath 只接受本域名下的路径，防止跳转到别的网站。
 func localPath(p string) string {
@@ -267,8 +281,8 @@ func localPath(p string) string {
 	return p
 }
 
-func (g *Gateway) loginRequired(w http.ResponseWriter, r *http.Request) {
-	login := loginPath(r.URL.RequestURI())
+func (g *Gateway) loginRequired(w http.ResponseWriter, r *http.Request, prefix string) {
+	login := loginPath(prefix, r.URL.RequestURI())
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.Contains(r.Header.Get("Accept"), "text/html") {
 		http.Redirect(w, r, login, http.StatusFound)
 		return
@@ -276,16 +290,16 @@ func (g *Gateway) loginRequired(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login_required", "login_url": login})
 }
 
-func (g *Gateway) serveAuth(w http.ResponseWriter, r *http.Request, app *apps.App, id identity.Identity, role access.Role) {
+func (g *Gateway) serveAuth(w http.ResponseWriter, r *http.Request, app *apps.App, id identity.Identity, role access.Role, prefix string) {
 	w.Header().Set("Cache-Control", "no-store")
-	switch r.URL.Path {
-	case "/auth/me":
+	switch strings.TrimPrefix(r.URL.Path, prefix) {
+	case "/me":
 		writeJSON(w, http.StatusOK, map[string]any{"user": id.User, "role": role})
-	case "/auth/login":
-		g.startLogin(w, r, app)
-	case callbackURI:
-		g.finishLogin(w, r, app)
-	case "/auth/logout":
+	case "/login":
+		g.startLogin(w, r, app, prefix)
+	case "/callback":
+		g.finishLogin(w, r, app, prefix)
+	case "/logout":
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -306,14 +320,14 @@ func (g *Gateway) serveAuth(w http.ResponseWriter, r *http.Request, app *apps.Ap
 	}
 }
 
-func (g *Gateway) stateCookie(w http.ResponseWriter, value string, maxAge int) {
+func (g *Gateway) stateCookie(w http.ResponseWriter, prefix, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: stateCookie, Value: value, Path: "/auth/", MaxAge: maxAge, HttpOnly: true,
+		Name: stateCookie, Value: value, Path: prefix + "/", MaxAge: maxAge, HttpOnly: true,
 		Secure: g.opts.Identity.PublicOrigin.Scheme == "https", SameSite: http.SameSiteLaxMode,
 	})
 }
 
-func (g *Gateway) startLogin(w http.ResponseWriter, r *http.Request, app *apps.App) {
+func (g *Gateway) startLogin(w http.ResponseWriter, r *http.Request, app *apps.App, prefix string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -323,10 +337,10 @@ func (g *Gateway) startLogin(w http.ResponseWriter, r *http.Request, app *apps.A
 	rand.Read(b)
 	state := base64.RawURLEncoding.EncodeToString(b)
 	// state cookie 同时记住登录后回到哪里；多个标签页同时登录时以最后一个为准。
-	g.stateCookie(w, state+"."+base64.RawURLEncoding.EncodeToString([]byte(returnTo)), 600)
+	g.stateCookie(w, prefix, state+"."+base64.RawURLEncoding.EncodeToString([]byte(returnTo)), 600)
 	q := url.Values{
 		"app_id":       {app.ID},
-		"callback_url": {g.opts.Identity.OriginOf(r) + callbackURI},
+		"callback_url": {g.opts.Identity.OriginOf(r) + prefix + "/callback"},
 		"state":        {state},
 	}
 	target := *g.opts.Identity.PublicOrigin
@@ -334,7 +348,7 @@ func (g *Gateway) startLogin(w http.ResponseWriter, r *http.Request, app *apps.A
 	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
-func (g *Gateway) finishLogin(w http.ResponseWriter, r *http.Request, app *apps.App) {
+func (g *Gateway) finishLogin(w http.ResponseWriter, r *http.Request, app *apps.App, prefix string) {
 	q := r.URL.Query()
 	var state, returnTo string
 	if c, err := r.Cookie(stateCookie); err == nil {
@@ -343,15 +357,15 @@ func (g *Gateway) finishLogin(w http.ResponseWriter, r *http.Request, app *apps.
 			state, returnTo = s, localPath(string(raw))
 		}
 	}
-	g.stateCookie(w, "", -1)
-	retry := `<p><a href="` + html.EscapeString(loginPath(returnTo)) + `">重新登录</a></p>`
+	g.stateCookie(w, prefix, "", -1)
+	retry := `<p><a href="` + html.EscapeString(loginPath(prefix, returnTo)) + `">重新登录</a></p>`
 	if state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(q.Get("state"))) != 1 {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
 		io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>登录失败</title><p>登录已过期或不是从这个页面发起的。</p>`+retry)
 		return
 	}
-	secret, expires, err := g.opts.Auth.ExchangeAuthCodeForSession(r.Context(), q.Get("code"), app.ID, g.opts.Identity.OriginOf(r)+callbackURI, r.UserAgent())
+	secret, expires, err := g.opts.Auth.ExchangeAuthCodeForSession(r.Context(), q.Get("code"), app.ID, g.opts.Identity.OriginOf(r)+prefix+"/callback", r.UserAgent())
 	if err != nil {
 		if !errors.Is(err, auth.ErrInvalidCode) && !errors.Is(err, auth.ErrNoSession) {
 			g.internalError(w, err)
