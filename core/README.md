@@ -219,7 +219,7 @@ env: {ND_ADDRESS: 127.0.0.1}   # 仅 A
 - 有访问控制时程序必须只监听 `127.0.0.1`，否则直接访问端口就绕过了。
 - 方式 A 的程序有 `DATA_DIR`（`data/apps/<id>/`，core 建好，权限 700），在 `run` 里用 `$DATA_DIR` 告诉程序把数据放这里，就会随整个 `data/` 一起备份；占空间又能重新生成的缓存不要放进去。例：`run: exec ./fb -d "$DATA_DIR/filebrowser.db"`。没有 `MOE_APP_URL`、内部接口 token 等 MoEngine 的东西。
 - 方式 B：core 只在启动时和 `enable` 时，状态不是运行就执行 `start`（`autostart: false` 时启动时不执行，开机顺序仍由原来的启动脚本负责）；崩了不会拉起。脚本输出写临时文件而不是管道（start-stop-daemon 留下的后台进程会占着管道），命令最多等 60 秒。
-- **不要把密钥写进 A 的 `run`**：core 会把完整命令写进日志，管理员能看到。有密钥的服务用 B。
+- **不要把密钥写进 A 的 `run` 命令行或 `env`**：core 会把完整命令写进日志。密钥用 `moe env set` 设置，在 `run` 里写成 `$变量`，例如 `run: exec cloudflared tunnel run --token $CFD_TOKEN --protocol http2`，`env: {PATH: ...}` 放不是密钥的配置。`moe env` 的变量在 `env` 之后生效（同名覆盖），设置或删除后进程自动重启；值存在 `core.sqlite`（明文），读不出来。方式 B 和只代理的没有 core 管的进程，不能用 `moe env`。
 - 外部应用写了 `port`（不管代理与否）就不会被自动分配占用，也不能和平台或其他应用的端口冲突。
 
 ## 启用、禁用、启动、停止

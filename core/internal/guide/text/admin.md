@@ -55,7 +55,19 @@ log_file: /var/log/frpc.log         # 供控制台和 moe logs 读取
 
 未知字段会报错。三种进程管理，三选一（都不写 = 只反向代理，进程由别的东西管）：
 
-- **`run`（A）：** core 直接管。前台进程；日志进 `data/logs/<名字>.log`；崩溃自动重启；core 退出时一起停（core 更新重启时它也会重启）。有 `DATA_DIR`（`data/apps/<名字>/`，权限 700）：在 `run` 里用 `$DATA_DIR` 告诉程序把数据放这里，就随整个 `data/` 备份，例如 `run: exec ./fb -d "$DATA_DIR/filebrowser.db"`；占空间又能重新生成的缓存不要放进去。环境变量只有 `PATH` 等白名单加 `env` 里写的。**不要把密钥写进 `run` 命令行**：core 会把完整命令写进日志。
+- **`run`（A）：** core 直接管。前台进程；日志进 `data/logs/<名字>.log`；崩溃自动重启；core 退出时一起停（core 更新重启时它也会重启）。有 `DATA_DIR`（`data/apps/<名字>/`，权限 700）：在 `run` 里用 `$DATA_DIR` 告诉程序把数据放这里，就随整个 `data/` 备份，例如 `run: exec ./fb -d "$DATA_DIR/filebrowser.db"`；占空间又能重新生成的缓存不要放进去。环境变量只有 `PATH` 等白名单加 `env` 里写的。**密钥用 `moe env set` 设置，在 `run` 里写成 `$变量`，不要把密钥写进 `run` 命令行或 `env`：core 会把完整命令写进日志，`moe_external.yaml` 也可能进仓库。** 例如：
+
+```yaml moe_external.yaml
+run: exec cloudflared tunnel run --token $CFD_TOKEN --protocol http2
+env:
+  PATH: /sbin:/usr/sbin:/bin:/usr/bin     # 不是密钥的配置写在这里
+```
+
+```bash
+printf %s "$TOKEN" | moe env set CFD_TOKEN --app cloudflared
+```
+
+`moe env` 设置的变量在 `env` 之后生效（同名时覆盖它），设置或删除后进程自动重启；值读不出来，只列名字，存在 `core.sqlite` 里（备份要当心）。只对 core 自己运行的外部应用（`run`）有效，脚本方式（`control`）和只代理的没有进程可带环境变量，会返回错误。
 - **`control`（B）：** 调用脚本。core 只执行三条命令，进程由脚本守护，所以 core 重启服务不断。适合隧道（frpc）、带密钥的服务和系统服务。core 只在启动时和 `enable` 时，状态不是运行就执行 `start`（`autostart: false` 时启动时不执行，开机顺序仍由原来的启动脚本负责）；崩了不会拉起；core 退出时不执行 `stop`。脚本的输出写临时文件而不是管道（start-stop-daemon 留下的后台进程会占着管道），命令最多等 60 秒。
 - **只代理：** 什么都不写（`run` 和 `control` 都没有）。
 

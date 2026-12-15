@@ -84,7 +84,8 @@ func (m *Manager) claimExternalPorts(ctx context.Context, old *state, next map[s
 }
 
 // startExternal 用 supervisor 运行 run 方式的外部应用。有 DATA_DIR，没有内部接口 token。
-func (m *Manager) startExternal(app *App) error {
+// 环境变量依次是：moe_external.yaml 的 env，moe env 设置的（密钥放这里，后者覆盖前者），最后是平台的 DATA_DIR。
+func (m *Manager) startExternal(ctx context.Context, app *App) error {
 	logFile, err := m.logFile(app.ID)
 	if err != nil {
 		return err
@@ -93,10 +94,20 @@ func (m *Manager) startExternal(app *App) error {
 		return fmt.Errorf("create data dir: %w", err)
 	}
 	ext := app.External
-	env := map[string]string{"DATA_DIR": app.DataDir}
+	env := map[string]string{}
 	for name, value := range ext.Env {
 		env[name] = value
 	}
+	if m.opts.Env != nil {
+		vars, err := m.opts.Env.AppEnv(ctx, app.ID)
+		if err != nil {
+			return fmt.Errorf("read env: %w", err)
+		}
+		for name, value := range vars {
+			env[name] = value
+		}
+	}
+	env["DATA_DIR"] = app.DataDir
 	m.sup.Start(supervisor.Spec{
 		AppID:       app.ID,
 		Dir:         ext.Dir,

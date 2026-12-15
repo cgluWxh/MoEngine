@@ -391,7 +391,7 @@ func (m *Manager) claimHosts(app *App, taken map[string]string) ([]string, strin
 
 func (m *Manager) start(ctx context.Context, app *App) error {
 	if app.External != nil {
-		return m.startExternal(app)
+		return m.startExternal(ctx, app)
 	}
 	port, err := m.ports.Ensure(ctx, app.ID)
 	if err != nil {

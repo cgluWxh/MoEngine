@@ -73,6 +73,9 @@ func git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// roots 记下每个测试平台的根目录（apps/ 和 data/ 在里面），测试里要手动放外部应用时用。
+var roots sync.Map
+
 // startPlatform 起一个真实的平台：账号、App 管理、部署器和平台接口。
 func startPlatform(t *testing.T) (origin string, core *server.Core) {
 	root := t.TempDir()
@@ -89,6 +92,7 @@ func startPlatform(t *testing.T) (origin string, core *server.Core) {
 	})
 	must(t, err)
 	t.Cleanup(core.Apps.Shutdown)
+	roots.Store(core, root)
 	deployer := deploy.New(deploy.Options{Apps: core.Apps, DB: db.DB(), AppsDir: filepath.Join(root, "apps"), DataDir: filepath.Join(root, "data"), Logger: logger, AllowFileProtocol: true})
 	t.Cleanup(deployer.Close)
 	handler := core.Gateway(platform.New(platform.Options{

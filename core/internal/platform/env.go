@@ -12,15 +12,16 @@ import (
 )
 
 // 环境变量（moe env）：给 App 进程的配置和密钥，不进代码仓库。值只在启动进程时读出，接口不会返回。
-// 改动后正在运行的进程会重启，让它生效。外部应用的环境变量写在 moe_external.yaml 里，不走这里。
+// 改动后正在运行的进程会重启，让它生效。外部应用只有 core 自己运行的（moe_external.yaml 的 run）能用；
+// 它的 moe_external.yaml 里的 env 先生效，moe env 设置的覆盖同名的。
 
 func (h *Handler) envApp(w http.ResponseWriter, r *http.Request) (*apps.App, bool) {
 	app := h.opts.Apps.Get(r.PathValue("id"))
 	switch {
 	case app == nil || app.Manifest == nil:
 		h.appError(w, apps.ErrUnknownApp)
-	case app.External != nil:
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "the environment of an external app is set in moe_external.yaml"})
+	case app.External != nil && !app.Manifest.HasBackend():
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "moe env only works for external apps that core runs itself (run in moe_external.yaml); a control script or a proxy-only app manages its own environment"})
 	case !app.Manifest.HasBackend():
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "this app has no backend process (no run in moe.yaml)"})
 	default:
