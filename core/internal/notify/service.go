@@ -243,14 +243,16 @@ func (s *Service) RemoveApp(ctx context.Context, appID string) error {
 func (s *Service) appIDs() map[string]bool {
 	ids := map[string]bool{}
 	for _, a := range s.apps.List() {
-		ids[a.ID] = true
+		if a.Notify {
+			ids[a.ID] = true
+		}
 	}
 	return ids
 }
 
 func (s *Service) displayName(appID string) string {
 	for _, a := range s.apps.List() {
-		if a.ID == appID && a.Name != "" {
+		if a.ID == appID && a.Notify && a.Name != "" {
 			return a.Name
 		}
 	}

@@ -4,9 +4,11 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -116,6 +118,30 @@ func TestNotifications(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusCreated {
 		t.Fatalf("notify: %d", res.StatusCode)
+	}
+	// 没有声明 notify: true 的 App 不能发通知，也不在通知来源里。
+	mute := e.do(req{host: "mute.test.local", path: "/token"})
+	var muteTok struct{ Token string }
+	json.Unmarshal([]byte(mute.body), &muteTok)
+	denied, _ := http.NewRequest("POST", e.internalURL+"/v1/notify", strings.NewReader(`{"user_id":`+itoa(e.users["carol"].ID)+`,"title":"x","body":"y"}`))
+	denied.Header.Set("Authorization", "Bearer "+muteTok.Token)
+	denied.Header.Set("Content-Type", "application/json")
+	res, err = http.DefaultClient.Do(denied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deniedBody, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden || !strings.Contains(string(deniedBody), "notify_not_declared") {
+		t.Fatalf("notify without declaring it: %d %s", res.StatusCode, deniedBody)
+	}
+	delivery := call("GET", "/api/v1/notifications/delivery-settings", "", cookie, http.StatusOK)
+	var sourceIDs []string
+	for _, item := range delivery["sources"].([]any) {
+		sourceIDs = append(sourceIDs, item.(map[string]any)["app_id"].(string))
+	}
+	if !slices.Contains(sourceIDs, "worker") || slices.Contains(sourceIDs, "mute") || slices.Contains(sourceIDs, "api") {
+		t.Errorf("sources = %v", sourceIDs)
 	}
 	history := call("GET", "/api/v1/notifications/history", "", cookie, http.StatusOK)["notifications"].([]any)
 	var titles []string

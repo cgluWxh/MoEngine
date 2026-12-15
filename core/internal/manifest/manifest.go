@@ -55,16 +55,18 @@ type Manifest struct {
 	Health      string   `yaml:"health"`
 	Build       string   `yaml:"build"`
 	// Dev 是 moe dev 用的前端开发服务器命令（监听 $PORT）；线上忽略。
-	Dev          string     `yaml:"dev"`
-	Static       string     `yaml:"static"`
-	SPA          bool       `yaml:"spa"`
-	BackendPaths []string   `yaml:"backend_paths"`
-	KV           KV         `yaml:"kv"`
-	Cron         []Cron     `yaml:"cron"`
-	Inbound      []Inbound  `yaml:"inbound"`
-	Origins      []string   `yaml:"origins"`
-	Callbacks    []string   `yaml:"callbacks"`
-	Stop         StopConfig `yaml:"stop"`
+	Dev          string    `yaml:"dev"`
+	Static       string    `yaml:"static"`
+	SPA          bool      `yaml:"spa"`
+	BackendPaths []string  `yaml:"backend_paths"`
+	KV           KV        `yaml:"kv"`
+	Cron         []Cron    `yaml:"cron"`
+	Inbound      []Inbound `yaml:"inbound"`
+	// Notify 声明这个 App 会发通知：只有声明了才能调用 /v1/notify，也才会出现在用户的通知来源列表里。
+	Notify    bool       `yaml:"notify"`
+	Origins   []string   `yaml:"origins"`
+	Callbacks []string   `yaml:"callbacks"`
+	Stop      StopConfig `yaml:"stop"`
 }
 
 type KV struct {

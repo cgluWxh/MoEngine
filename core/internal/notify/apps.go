@@ -29,8 +29,10 @@ type Declaration struct {
 
 // AppInfo 是一个已安装的 App。
 type AppInfo struct {
-	ID      string
-	Name    string
+	ID   string
+	Name string
+	// Notify 是 moe.yaml 里的 notify: true：只有声明了的 App 才是通知来源。
+	Notify  bool
 	Inbound []Declaration
 }
 
@@ -56,7 +58,7 @@ func (c CoreApps) List() []AppInfo {
 		if a.Manifest == nil || a.External != nil {
 			continue
 		}
-		info := AppInfo{ID: a.ID, Name: a.Manifest.DisplayName()}
+		info := AppInfo{ID: a.ID, Name: a.Manifest.DisplayName(), Notify: a.Manifest.Notify}
 		for _, in := range a.Manifest.Inbound {
 			info.Inbound = append(info.Inbound, Declaration{AppID: a.ID, Prefix: in.Prefix, Path: in.Path, Fallback: in.Fallback})
 		}

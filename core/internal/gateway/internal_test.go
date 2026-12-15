@@ -16,6 +16,7 @@ const workerManifest = `name: worker
 title: Worker
 access: public
 run: exec python3 worker.py
+notify: true
 inbound:
   - {prefix: "w ", path: /inbound}
 cron:

@@ -33,6 +33,7 @@ cron:
 inbound:
   - {prefix: "demo ", path: /api/inbound}
   - {fallback: true, path: /api/inbound}
+notify: true                # 会发通知就要声明
 origins: [https://example.com]
 callbacks: [https://example.com/callback]
 stop:
@@ -58,6 +59,7 @@ dev: yarn dev --port $PORT --host 127.0.0.1   # 只在 moe dev 里用
 | `kv` | `app_write` 决定应用作用域 KV 谁能写：`members`（默认）、`login`、`anyone`（`moe guide data`） |
 | `cron` | 定时任务，到点 POST 到 `path`；需要 `run`（`moe guide background`） |
 | `inbound` | 接收用户从微信、Telegram 等渠道发来的消息；需要 `run` |
+| `notify` | `true` 表示应用会给用户发通知（`POST /v1/notify`）。**不声明就不能发**（返回 403），也不会出现在用户的通知来源列表里，用户没法单独设置它的通知发到哪；需要 `run`（`moe guide background`） |
 | `origins` | 允许带 token 跨域调用的来源，用于用户脚本和外部前端（`moe guide auth`） |
 | `callbacks` | SSO 回调的完整 URL（`moe guide auth`） |
 | `stop` | `timeout` 是收到 SIGTERM 后等多久再强杀，默认 10 秒，最长 5 分钟 |

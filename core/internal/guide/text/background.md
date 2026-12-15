@@ -65,6 +65,8 @@ def cleanup():
 
 ## 通知
 
+**要先在 `moe.yaml` 里声明 `notify: true`**，否则 `/v1/notify` 返回 403 `notify_not_declared`；声明了的应用才会出现在用户的“通知来源”里，用户才能给它单独选渠道。
+
 ```python
 internal("POST", "/v1/notify", json={"user_id": 1, "title": "到时间了", "body": "该喝水了", "url": "/"})
 ```

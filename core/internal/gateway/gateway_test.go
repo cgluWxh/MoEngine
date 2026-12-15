@@ -111,6 +111,7 @@ func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	writeApp(t, appsDir, "members", "name: members\naccess: login\nstatic: dist\n", map[string]string{"dist/index.html": "for users"})
 	writeApp(t, appsDir, "script", "name: script\naccess: private\norigins: [https://chat.example]\ncallbacks: [https://script.example/cb]\n", nil)
 	writeApp(t, appsDir, "worker", workerManifest, map[string]string{"worker.py": workerServer})
+	writeApp(t, appsDir, "mute", "name: mute\naccess: public\nrun: exec python3 worker.py\n", map[string]string{"worker.py": workerServer})
 	writeApp(t, appsDir, "zclash", "name: zclash\naccess: public\nhosts: [site]\nstatic: dist\n",
 		map[string]string{"dist/index.html": "clash"})
 
@@ -188,7 +189,7 @@ func setup(t *testing.T, options ...func(*setupConfig)) *env {
 	if err := accessStore.AddMember(ctx, "priv", e.users["carol"].ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"api", "mixed", "priv", "worker"} {
+	for _, id := range []string{"api", "mixed", "priv", "worker", "mute"} {
 		e.waitRunning(id)
 	}
 	if cfg.external {

@@ -247,7 +247,12 @@ func (h *Handler) notify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "notifications_unavailable", "notifications are disabled")
 		return
 	}
-	h.opts.Notify.ServeNotify(w, r, appOf(r).ID)
+	app := appOf(r)
+	if !app.Manifest.Notify {
+		writeError(w, http.StatusForbidden, "notify_not_declared", "add notify: true to moe.yaml before sending notifications")
+		return
+	}
+	h.opts.Notify.ServeNotify(w, r, app.ID)
 }
 
 func (h *Handler) fail(w http.ResponseWriter, err error) {

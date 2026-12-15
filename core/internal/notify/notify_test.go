@@ -31,8 +31,9 @@ type fakeApps struct {
 
 func (f *fakeApps) List() []AppInfo {
 	return []AppInfo{
-		{ID: "notes", Name: "笔记", Inbound: []Declaration{{AppID: "notes", Prefix: "nk ", Path: "/api/inbound"}}},
-		{ID: "chat", Name: "聊天", Inbound: []Declaration{{AppID: "chat", Path: "/inbound", Fallback: true}}},
+		{ID: "notes", Name: "笔记", Notify: true, Inbound: []Declaration{{AppID: "notes", Prefix: "nk ", Path: "/api/inbound"}}},
+		{ID: "chat", Name: "聊天", Notify: true, Inbound: []Declaration{{AppID: "chat", Path: "/inbound", Fallback: true}}},
+		{ID: "silent", Name: "静音"}, // 没有声明 notify: true，不是通知来源
 	}
 }
 
