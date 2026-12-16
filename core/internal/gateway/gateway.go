@@ -1,5 +1,5 @@
 // Package gateway 按 Host 分发请求：平台域名交给平台处理器，App 域名先做身份解析和访问控制，
-// 再交给平台接口（/auth/*、/_moe/*）、静态文件或 App 后端。
+// 再交给平台接口（/_moe/*，含 /_moe/auth/*）、静态文件或 App 后端。
 package gateway
 
 import (
@@ -144,8 +144,8 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, app *apps.App
 		return
 	}
 	requestPath := r.URL.Path
-	if strings.HasPrefix(requestPath, "/auth/") {
-		g.serveAuth(w, r, app, id, role, "/auth")
+	if strings.HasPrefix(requestPath, authPrefix+"/") {
+		g.serveAuth(w, r, app, id, role, authPrefix)
 		return
 	}
 
@@ -162,7 +162,7 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, app *apps.App
 	if !manifest.MatchPath(mf.PublicPaths, requestPath) {
 		switch access.Check(mode, role) {
 		case access.LoginRequired:
-			g.loginRequired(w, r, "/auth")
+			g.loginRequired(w, r, authPrefix)
 			return
 		case access.Forbidden:
 			writeError(w, r, http.StatusForbidden, "forbidden", "you do not have access to this app")
@@ -260,15 +260,17 @@ func (g *Gateway) cors(w http.ResponseWriter, r *http.Request, mf *manifest.Mani
 
 // 登录流程（每个 App 域名各有自己的会话 cookie）：
 //
-//	App /auth/login?return_to=/x
+//	App /_moe/auth/login?return_to=/x
 //	  → 平台 /auth/sso（已登录则立即签发授权码，否则先显示登录页）
-//	  → App /auth/callback?code&state：核对 state cookie，建立挂在平台会话下的 App 会话，跳回 /x
+//	  → App /_moe/auth/callback?code&state：核对 state cookie，建立挂在平台会话下的 App 会话，跳回 /x
 const (
 	stateCookie = "moe_login_state"
+	// authPrefix 是 App / 外部应用域名上的登录接口前缀；平台只占用 /_moe/，其余路径都归程序自己。
+	authPrefix = "/_moe/auth"
 )
 
 // loginPath 是 App 域名上的登录入口，登录后回到 returnTo（本域名下的路径）。
-// prefix 是登录接口的路径前缀：App 是 /auth，外部应用是 /_moe/auth（/auth 留给程序自己）。
+// prefix 是登录接口的路径前缀，即 authPrefix。
 func loginPath(prefix, returnTo string) string {
 	return prefix + "/login?return_to=" + url.QueryEscape(returnTo)
 }

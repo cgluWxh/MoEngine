@@ -2,7 +2,7 @@
 
 MoEngine v2 的核心进程，设计见 `../plans/2026-12-14-moe-v2.md`。已完成第 0–4 步：
 
-- 按 Host 分发：平台域名（登录、SSO、控制台）；App 域名（静态文件、后端进程、`/auth/*`）。
+- 按 Host 分发：平台域名（登录、SSO、控制台）；App 域名（静态文件、后端进程、`/_moe/auth/*`）。
 - 管理 App 进程：随 core 启动和停止，崩溃自动重启，日志写入 `data/logs/<id>.log`。端口存在 `data/core.sqlite`，默认从 20000–20999 分配，可在控制台修改。
 - 存储：App 域名上的 `/_moe/v1` KV 和 Files，浏览器客户端 `/_moe/client.js`。
 - 定时任务和内部接口：App 后端通过 `MOE_INTERNAL_URL` 创建定时任务、读写任意用户的 KV/Files、查用户、发通知。
@@ -71,11 +71,11 @@ yarn typecheck && yarn test
 
 ## 登录
 
-- 会话 cookie 只属于当前域名。App 域名第一次访问时 `/auth/login` 静默跳到平台 `/auth/sso` 再回到 `/auth/callback`，已在平台登录时不需要输入密码。本地 `*.localhost` 和线上逻辑完全一样。
+- 会话 cookie 只属于当前域名。App 域名第一次访问时 `/_moe/auth/login` 静默跳到平台 `/auth/sso` 再回到 `/_moe/auth/callback`，已在平台登录时不需要输入密码。本地 `*.localhost` 和线上逻辑完全一样。
 - App 会话挂在平台会话下面；在任何 App 或平台退出 = 退出全部。
 - 转发给 App 前删除会话 cookie 和平台 token；App 只能看到 `X-Moe-User-Id`、`X-Moe-User-Name`（percent-encode）、`X-Moe-Role`（owner / member / user / guest）、`X-Moe-Timezone`、`X-Moe-Request-Id`、`X-Moe-Trigger`。
 - 带会话 cookie 的写请求，`Origin` 必须等于当前站点，App 不用处理 CSRF token。
-- App 域名上：`GET /auth/me`、`GET /auth/login?return_to=/path`、`GET /auth/callback`（登录流程内部使用）、`POST /auth/logout`。需要登录时，页面请求 302 到 `/auth/login`，其他请求返回 401 和 `login_url`。
+- App 域名上：`GET /_moe/auth/me`、`GET /_moe/auth/login?return_to=/path`、`GET /_moe/auth/callback`（登录流程内部使用）、`POST /_moe/auth/logout`。需要登录时，页面请求 302 到 `/_moe/auth/login`，其他请求返回 401 和 `login_url`。
 - SSO：`/auth/sso?app_id=&callback_url=&state=` → 回调带 `code` → `POST /api/v1/auth/exchange {app_id, code, callback_url, device_name}` 换 `mot_` token。回调地址必须写在 `moe.yaml` 的 `callbacks` 里；平台为每个 App 提供中继回调 `<平台>/auth/sso-callback?app=<id>`，只把授权码 postMessage 给该 App 的域名和 `origins`。
 - 从旧引擎迁移来的密码：SHA-256 哈希迁移时套了一层 scrypt（`scrypt-legacy$`），登录成功后改存普通 scrypt；明文密码迁移时直接转成 scrypt。
 
@@ -215,7 +215,7 @@ env: {ND_ADDRESS: 127.0.0.1}   # 仅 A
 ```
 
 - 没写 `access` 的（frpc、ssserver）是纯进程管理：没有域名和访问控制；写了 `port` 的会显示端口、参与冲突检查，没有 `status` 脚本时也用它判断运行状态。
-- 网关原样透传：**不拦截 `/auth` 和 `/_moe`**（navidrome 自己用 `/auth/login`），不写 `X-Moe-*` 头。`access` 不是 public 时前面加 MoEngine 登录，登录接口在 `/_moe/auth/` 下。反向代理必须显式写 `access`（只写 `port` 不会公开），避免误公开。
+- 网关原样透传：**不拦截 `/_moe`**（除登录接口 `/_moe/auth/` 外；navidrome 自己用 `/auth/login`），不写 `X-Moe-*` 头。`access` 不是 public 时前面加 MoEngine 登录，登录接口在 `/_moe/auth/` 下。反向代理必须显式写 `access`（只写 `port` 不会公开），避免误公开。
 - 有访问控制时程序必须只监听 `127.0.0.1`，否则直接访问端口就绕过了。
 - 方式 A 的程序有 `DATA_DIR`（`data/apps/<id>/`，core 建好，权限 700），在 `run` 里用 `$DATA_DIR` 告诉程序把数据放这里，就会随整个 `data/` 一起备份；占空间又能重新生成的缓存不要放进去。例：`run: exec ./fb -d "$DATA_DIR/filebrowser.db"`。没有 `MOE_APP_URL`、内部接口 token 等 MoEngine 的东西。
 - 方式 B：core 只在启动时和 `enable` 时，状态不是运行就执行 `start`（`autostart: false` 时启动时不执行，开机顺序仍由原来的启动脚本负责）；崩了不会拉起。脚本输出写临时文件而不是管道（start-stop-daemon 留下的后台进程会占着管道），命令最多等 60 秒。

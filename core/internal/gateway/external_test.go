@@ -119,7 +119,7 @@ func (e *env) echo(host, path string, header map[string]string) (int, map[string
 
 func TestExternalPassthrough(t *testing.T) {
 	e := setup(t, withExternal)
-	// /auth 和 /_moe 属于程序自己；X-Moe-* 伪造头被删；协议按对外地址、客户端地址链保留。
+	// /auth 和 /_moe 都原样转给程序；X-Moe-* 伪造头被删；协议按对外地址、客户端地址链保留。
 	for _, path := range []string{"/auth/login", "/_moe/v1/kv/user/x", "/anything?a=1"} {
 		status, out := e.echo("ext-open.test.local", path, map[string]string{
 			"X-Moe-Role": "owner", "X-Moe-User-Id": "1", "X-Forwarded-For": "203.0.113.9", "Authorization": "Bearer app-own-token",

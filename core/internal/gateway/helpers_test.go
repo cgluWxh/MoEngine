@@ -46,10 +46,10 @@ func (e *env) on(host, platformCookie string) map[string]string {
 	return map[string]string{"Cookie": identity.CookieName + "=" + value}
 }
 
-// appLogin 模拟浏览器：App /auth/login → 平台 /auth/sso → App /auth/callback。返回 App 会话 cookie 和最终跳转地址。
+// appLogin 模拟浏览器：App /_moe/auth/login → 平台 /auth/sso → App /_moe/auth/callback。返回 App 会话 cookie 和最终跳转地址。
 func (e *env) appLogin(host, platformCookie, returnTo string) (string, string) {
 	e.t.Helper()
-	r := e.do(req{host: host, path: "/auth/login?return_to=" + url.QueryEscape(returnTo)})
+	r := e.do(req{host: host, path: "/_moe/auth/login?return_to=" + url.QueryEscape(returnTo)})
 	state := responseCookie(r, "moe_login_state")
 	sso, _ := url.Parse(r.header.Get("Location"))
 	if r.status != http.StatusFound || state == nil || sso.Host != "app.test.local" || sso.Path != "/auth/sso" {
@@ -57,7 +57,7 @@ func (e *env) appLogin(host, platformCookie, returnTo string) (string, string) {
 	}
 	r = e.do(req{host: sso.Host, path: sso.RequestURI(), header: cookie(platformCookie)})
 	callback, _ := url.Parse(r.header.Get("Location"))
-	if r.status != http.StatusSeeOther || callback.Host != host || callback.Path != "/auth/callback" {
+	if r.status != http.StatusSeeOther || callback.Host != host || callback.Path != "/_moe/auth/callback" {
 		e.t.Fatalf("sso on platform for %s: %d %s", host, r.status, callback)
 	}
 	r = e.do(req{host: host, path: callback.RequestURI(), header: map[string]string{"Cookie": "moe_login_state=" + state.Value}})

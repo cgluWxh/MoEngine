@@ -76,7 +76,7 @@ func (d *devServer) handler() http.Handler {
 			}
 		}
 		switch r.URL.Path {
-		case "/auth/login":
+		case "/_moe/auth/login":
 			returnTo := localPath(r.URL.Query().Get("return_to"))
 			if name == guest {
 				picker(w, returnTo)
@@ -84,7 +84,7 @@ func (d *devServer) handler() http.Handler {
 			}
 			http.Redirect(w, r, returnTo, http.StatusFound)
 			return
-		case "/auth/logout":
+		case "/_moe/auth/logout":
 			if r.Method == http.MethodPost {
 				setUser(w, guest)
 			}
@@ -149,7 +149,7 @@ func (d *devServer) session(ctx context.Context, app *apps.App, name, origin str
 	if err != nil {
 		return "", err
 	}
-	callback := origin + "/auth/callback"
+	callback := origin + "/_moe/auth/callback"
 	code, err := a.IssueAuthCode(ctx, user.ID, app.ID, callback, platform)
 	if err != nil {
 		return "", err

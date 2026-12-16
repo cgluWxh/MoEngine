@@ -13,9 +13,9 @@ func TestAppLogin(t *testing.T) {
 	e := setup(t)
 
 	// 平台未登录：平台先显示登录页，登录后回到 /auth/sso，再回到 App。
-	r := e.do(req{host: "members.test.local", path: "/auth/login?return_to=/notes%3Fid%3D1"})
+	r := e.do(req{host: "members.test.local", path: "/_moe/auth/login?return_to=/notes%3Fid%3D1"})
 	state := responseCookie(r, "moe_login_state")
-	if state == nil || state.Path != "/auth/" || !state.HttpOnly {
+	if state == nil || state.Path != "/_moe/auth/" || !state.HttpOnly {
 		t.Fatalf("state cookie: %+v", state)
 	}
 	sso, _ := url.Parse(r.header.Get("Location"))
@@ -41,7 +41,7 @@ func TestAppLogin(t *testing.T) {
 		t.Fatalf("callback: %d %s", r.status, r.header.Get("Location"))
 	}
 	membersCookie := map[string]string{"Cookie": identity.CookieName + "=" + session.Value}
-	if r := e.do(req{host: "members.test.local", path: "/auth/me", header: membersCookie}); !strings.Contains(r.body, `"username":"bob"`) {
+	if r := e.do(req{host: "members.test.local", path: "/_moe/auth/me", header: membersCookie}); !strings.Contains(r.body, `"username":"bob"`) {
 		t.Errorf("me after login: %s", r.body)
 	}
 	// 授权码只能用一次。
@@ -71,7 +71,7 @@ func TestAppLogin(t *testing.T) {
 	// 在任一 App 退出 = 退出全部：平台会话和其他 App 的会话一起失效。
 	site := e.on("site.test.local", bob)
 	logout := map[string]string{"Cookie": membersCookie["Cookie"], "Origin": "https://members.test.local"}
-	if r := e.do(req{method: "POST", host: "members.test.local", path: "/auth/logout", header: logout}); r.status != 204 {
+	if r := e.do(req{method: "POST", host: "members.test.local", path: "/_moe/auth/logout", header: logout}); r.status != 204 {
 		t.Fatalf("logout: %d", r.status)
 	}
 	for _, check := range []struct {
@@ -79,8 +79,8 @@ func TestAppLogin(t *testing.T) {
 		h    map[string]string
 		path string
 	}{
-		{"members.test.local", membersCookie, "/auth/me"},
-		{"site.test.local", site, "/auth/me"},
+		{"members.test.local", membersCookie, "/_moe/auth/me"},
+		{"site.test.local", site, "/_moe/auth/me"},
 	} {
 		if r := e.do(req{host: check.host, path: check.path, header: check.h}); !strings.Contains(r.body, `"user":null`) {
 			t.Errorf("%s still signed in after logout: %s", check.host, r.body)
@@ -100,7 +100,7 @@ func TestAppLogin(t *testing.T) {
 		t.Errorf("app session survived platform logout: %d", r.status)
 	}
 	// 退出后的 cookie 已被清除。
-	if r := e.do(req{method: "POST", host: "priv.test.local", path: "/auth/logout", header: map[string]string{"Origin": "https://priv.test.local"}}); r.status != http.StatusNoContent {
+	if r := e.do(req{method: "POST", host: "priv.test.local", path: "/_moe/auth/logout", header: map[string]string{"Origin": "https://priv.test.local"}}); r.status != http.StatusNoContent {
 		t.Errorf("logout without session: %d", r.status)
 	}
 }

@@ -171,12 +171,12 @@ const Moe = (() => {
       kv,
       files,
       /** { user: {id, username, is_admin, timezone} | null, role }。 */
-      me() { return request('GET', '/auth/me'); },
+      me() { return request('GET', '/_moe/auth/me'); },
       /** 当前用户，未登录时为 null（不跳转）。 */
       async user() { return (await client.me()).user; },
       /** 同源页面的登录地址；登录后回到 returnTo（本域名下的路径，默认当前页面）。 */
       loginUrl(returnTo) {
-        return `${baseUrl}/auth/login?return_to=${encodeURIComponent(returnTo || currentPath())}`;
+        return `${baseUrl}/_moe/auth/login?return_to=${encodeURIComponent(returnTo || currentPath())}`;
       },
       /**
        * 登录。同源：整页跳转（已在平台登录时自动完成，不需要输入密码），返回的 promise 不会结束。
@@ -207,7 +207,7 @@ const Moe = (() => {
       },
       /** 退出。同源：退出全部（平台和所有 App）；token：吊销这个 token。 */
       async logout() {
-        try { await request('POST', '/auth/logout'); }
+        try { await request('POST', '/_moe/auth/logout'); }
         finally { if (sso) storeRemove(); }
       },
     };

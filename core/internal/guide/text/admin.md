@@ -73,7 +73,7 @@ printf %s "$TOKEN" | moe env set CFD_TOKEN --app cloudflared
 
 没写 `access` 的（frpc、sshd）是纯进程管理：没有域名和访问控制；程序占着端口的话写上 `port` 即可，会显示出来并避免被别的应用占用。
 
-网关对外部应用**原样透传**：不拦截 `/auth` 和 `/_moe`（navidrome 自己用 `/auth/login`），不写 `X-Moe-*` 头。`access` 不是 `public` 时前面加 MoEngine 登录，登录接口在 `/_moe/auth/` 下。反向代理必须显式写 `access`（只写 `port` 不会公开），避免把原本只在本机的服务误公开；手机客户端走不了浏览器登录，这类只能 `public`。有访问控制的程序必须只监听 `127.0.0.1`。端口不能和平台、其他应用冲突，也不会被自动分配占用。
+网关对外部应用**原样透传**：不拦截 `/_moe`（除登录接口外；navidrome 自己用 `/auth/login`），不写 `X-Moe-*` 头。`access` 不是 `public` 时前面加 MoEngine 登录，登录接口在 `/_moe/auth/` 下。反向代理必须显式写 `access`（只写 `port` 不会公开），避免把原本只在本机的服务误公开；手机客户端走不了浏览器登录，这类只能 `public`。有访问控制的程序必须只监听 `127.0.0.1`。端口不能和平台、其他应用冲突，也不会被自动分配占用。
 
 ## 启动、停止、启用、禁用
 

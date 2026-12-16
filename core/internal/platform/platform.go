@@ -435,16 +435,12 @@ func (h *Handler) appOrigins(app *apps.App) []string {
 	return origins
 }
 
-// callbackAllowed：平台中继页、App 各域名的 /auth/callback（gateway 用它建立 App 会话）、moe.yaml 的 callbacks。
+// callbackAllowed：平台中继页、App 各域名的 /_moe/auth/callback（gateway 用它建立 App 会话）、moe.yaml 的 callbacks。
 func (h *Handler) callbackAllowed(app *apps.App, callback string) bool {
 	if callback == h.relayCallback(app.ID) || slices.Contains(app.Manifest.Callbacks, callback) {
 		return true
 	}
-	// 外部应用的登录接口在 /_moe/auth 下，/auth 属于程序自己。
-	path := "/auth/callback"
-	if app.External != nil {
-		path = "/_moe/auth/callback"
-	}
+	const path = "/_moe/auth/callback"
 	for _, origin := range h.appOrigins(app) {
 		if callback == origin+path {
 			return true

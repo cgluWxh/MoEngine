@@ -12,9 +12,6 @@ import (
 	"moengine/core/internal/manifest"
 )
 
-// externalAuthPrefix 是外部应用的登录接口前缀。/auth 留给程序自己（navidrome 就有 /auth/login）。
-const externalAuthPrefix = "/_moe/auth"
-
 // serveExternal 处理外部应用的请求：基本是原样的反向代理。
 // 和 MoEngine App 不同：不拦截 /auth 和 /_moe（除了 access 不是 public 时的登录接口），
 // 不写 X-Moe-* 可信头，没有静态文件、KV、cron。
@@ -40,13 +37,13 @@ func (g *Gateway) serveExternal(w http.ResponseWriter, r *http.Request, app *app
 			g.internalError(w, err)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, externalAuthPrefix+"/") {
-			g.serveAuth(w, r, app, id, role, externalAuthPrefix)
+		if strings.HasPrefix(r.URL.Path, authPrefix+"/") {
+			g.serveAuth(w, r, app, id, role, authPrefix)
 			return
 		}
 		switch access.Check(mode, role) {
 		case access.LoginRequired:
-			g.loginRequired(w, r, externalAuthPrefix)
+			g.loginRequired(w, r, authPrefix)
 			return
 		case access.Forbidden:
 			writeError(w, r, http.StatusForbidden, "forbidden", "you do not have access to this app")

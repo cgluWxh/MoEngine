@@ -27,7 +27,7 @@ var (
 )
 
 // 平台占用的路径前缀，App 不能把它们声明为 backend_paths 或 public_paths 之外的用途。
-var reservedPrefixes = []string{"/_moe/", "/auth/"}
+var reservedPrefixes = []string{"/_moe/"}
 
 type Access string
 
@@ -181,7 +181,7 @@ func (m *Manifest) normalize() error {
 		}
 		m.PublicPaths[i] = clean
 	}
-	// 既没有 run 也没有 static 的 App 只有平台接口（/_moe/v1、/auth/*），例如用户脚本的数据存储。
+	// 既没有 run 也没有 static 的 App 只有平台接口（/_moe/v1、/_moe/auth/*），例如用户脚本的数据存储。
 	if m.Run == "" {
 		if m.Health != "" || len(m.BackendPaths) > 0 || m.Stop.Timeout != 0 {
 			return errors.New("health, backend_paths and stop need run")

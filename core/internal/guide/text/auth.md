@@ -19,7 +19,7 @@
 | `login` | 通过 | 通过 | 要登录 |
 | `private`（不写 `access` 时的默认） | 通过 | 403 | 要登录 |
 
-要登录时：页面请求（HTML 的 GET）302 到 `/auth/login?return_to=<原路径>`，其他请求返回 401 和 `{"error": "login_required", "login_url": ...}`；已登录但没权限返回 403。
+要登录时：页面请求（HTML 的 GET）302 到 `/_moe/auth/login?return_to=<原路径>`，其他请求返回 401 和 `{"error": "login_required", "login_url": ...}`；已登录但没权限返回 403。
 
 `access` 写在 `moe.yaml` 里就以文件为准，`moe access public` 会报错，改文件重新部署；没写才由数据库决定，`moe access` 才能改。成员不写在 `moe.yaml` 里，只能 `moe access --add/--remove`。
 
@@ -35,7 +35,7 @@ const user = await moe.ensureLogin()          // 没登录就跳去登录，回�
 const me = await moe.me()                     // {user, role}，不会跳转
 ```
 
-也可以直接请求：`GET /auth/me` 返回 `{user, role}`（没登录 `user` 为 null），`GET /auth/login?return_to=/path` 开始登录，`POST /auth/logout` 退出（**退出所有地方**）。
+也可以直接请求：`GET /_moe/auth/me` 返回 `{user, role}`（没登录 `user` 为 null），`GET /_moe/auth/login?return_to=/path` 开始登录，`POST /_moe/auth/logout` 退出（**退出所有地方**）。
 
 会话是每个域名一个 cookie（`HttpOnly`，只属于这个域名），后端拿不到它。带会话 cookie 的写请求（POST、PUT、DELETE）要求 `Origin` 和当前站点一致：同源的 `fetch` 自动满足；`curl` 之类没有 `Origin` 的请求用 token。
 

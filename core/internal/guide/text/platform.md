@@ -49,7 +49,7 @@ dev: yarn dev --port $PORT --host 127.0.0.1   # 只在 moe dev 里用
 | `title` | 显示名；默认 `name` |
 | `hosts` | 域名前缀的列表；不含点的是前缀，拼上平台的应用域名后缀（`<前缀>.<后缀>`）；含点的当完整域名，要管理员配好 DNS 和反向代理。不能和别的应用或平台域名重复 |
 | `access` | `public` 任何人；`login` 任何登录用户；`private` 只有 owner 和成员。**不写就由数据库决定，默认 `private`**，这时 `moe access` 能改；写了就以文件为准，`moe access` 会报错（`moe guide auth`） |
-| `public_paths` | 精确路径或结尾 `*` 的前缀，不受 `access` 限制；仍会解析身份。不能用 `/_moe/`、`/auth/` |
+| `public_paths` | 精确路径或结尾 `*` 的前缀，不受 `access` 限制；仍会解析身份。不能用 `/_moe/` |
 | `static` | 静态文件目录，相对项目根；不能指到项目外 |
 | `spa` | 为 true 时，没有扩展名又找不到文件的路径回退到 `index.html` |
 | `run` | 后端启动命令，用 `/bin/sh -c` 在应用目录里执行；写了才有后端进程 |
@@ -71,7 +71,7 @@ dev: yarn dev --port $PORT --host 127.0.0.1   # 只在 moe dev 里用
 
 按应用的域名转发。进来之后：
 
-1. `/auth/*` 和 `/_moe/*` 归平台（登录、KV、Files、客户端脚本），**应用不能占用这两个前缀**。
+1. `/_moe/*` 归平台（登录 `/_moe/auth/*`、KV、Files、客户端脚本），**应用不能占用这个前缀**；其余路径包括 `/auth` 都归应用自己。
 2. 按 `access` 和 `public_paths` 做访问检查；不通过，页面请求跳去登录，其他请求返回 401 或 403。
 3. 只有 `static`：找文件，找不到是 404。`spa: true` 时无扩展名的路径回退 `index.html`。以点开头的文件（除了 `.well-known`）不会提供。
 4. 只有 `run`：全部转给后端。

@@ -314,10 +314,10 @@ func TestAccessControl(t *testing.T) {
 
 	// private（默认）：未登录跳转或 401，非成员 403，成员和管理员可以访问。
 	r := e.do(req{host: "priv.test.local", path: "/page", header: html})
-	if r.status != http.StatusFound || !strings.HasPrefix(r.header.Get("Location"), "/auth/login?return_to=%2Fpage") {
+	if r.status != http.StatusFound || !strings.HasPrefix(r.header.Get("Location"), "/_moe/auth/login?return_to=%2Fpage") {
 		t.Errorf("guest page: %d %s", r.status, r.header.Get("Location"))
 	}
-	if r := e.do(req{host: "priv.test.local", path: "/api"}); r.status != 401 || !strings.Contains(r.body, `"login_url":"/auth/login?return_to=%2Fapi"`) {
+	if r := e.do(req{host: "priv.test.local", path: "/api"}); r.status != 401 || !strings.Contains(r.body, `"login_url":"/_moe/auth/login?return_to=%2Fapi"`) {
 		t.Errorf("guest api: %d %s", r.status, r.body)
 	}
 	if r := e.do(req{host: "priv.test.local", path: "/", header: e.on("priv.test.local", bob)}); r.status != 403 {
@@ -537,12 +537,12 @@ func TestSSO(t *testing.T) {
 	if !strings.Contains(r.body, `["https://chat.example","https://script.test.local"]`) {
 		t.Errorf("relay origins: %s", r.body)
 	}
-	// App 域名上的 /auth/me 和退出。
-	r = e.do(req{host: "priv.test.local", path: "/auth/me", header: map[string]string{"Authorization": "Bearer " + grant.AccessToken}})
+	// App 域名上的 /_moe/auth/me 和退出。
+	r = e.do(req{host: "priv.test.local", path: "/_moe/auth/me", header: map[string]string{"Authorization": "Bearer " + grant.AccessToken}})
 	if !strings.Contains(r.body, `"username":"carol"`) || !strings.Contains(r.body, `"role":"member"`) {
-		t.Errorf("/auth/me: %s", r.body)
+		t.Errorf("/_moe/auth/me: %s", r.body)
 	}
-	e.do(req{method: "POST", host: "priv.test.local", path: "/auth/logout", header: map[string]string{"Authorization": "Bearer " + grant.AccessToken}})
+	e.do(req{method: "POST", host: "priv.test.local", path: "/_moe/auth/logout", header: map[string]string{"Authorization": "Bearer " + grant.AccessToken}})
 	if r := e.do(req{host: "priv.test.local", path: "/", header: map[string]string{"Authorization": "Bearer " + grant.AccessToken}}); r.status != 401 {
 		t.Errorf("token after logout: %d", r.status)
 	}
