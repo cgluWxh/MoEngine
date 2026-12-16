@@ -1,5 +1,5 @@
 #!/bin/sh
-# 发布 moe 命令行：检查、跑测试、打标签并推送；GitHub Actions 看到 v* 标签后编译并发布 release。
+# 发布 moe 和 moe-core：检查、跑测试、打标签并推送；GitHub Actions 看到 v* 标签后编译并发布 release。
 #   ./release.sh patch|minor|major     按最新标签加一位（没有标签时从 v0.1.0 开始）
 #   ./release.sh v1.2.3                指定版本
 # 选项：--yes 不再确认；--skip-tests 跳过测试（不建议）。
@@ -76,4 +76,4 @@ fi
 git tag -a "$next" -m "$next"
 git push origin "$next"
 echo "已推送 $next。进度：https://github.com/cgluWxh/MoEngine/actions"
-echo "发布完成后：moe update（或 install.sh）安装"
+echo "发布完成后：moe update（或 install.sh）更新命令行，服务器上 moe-core update 后重启"

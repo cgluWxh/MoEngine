@@ -38,4 +38,4 @@ moe dev              # 本机运行
 moe deploy           # 发布
 ```
 
-写应用最省事的办法是交给 AI 助手：让它先运行 `moe guide`，里面有完整的开发指南。`./release.sh patch` 发布 `moe` 命令行（打标签，由 GitHub Actions 出 release）。
+写应用最省事的办法是交给 AI 助手：让它先运行 `moe guide`，里面有完整的开发指南。`./release.sh patch` 发布 `moe` 和 `moe-core`（打标签，由 GitHub Actions 出 release）。

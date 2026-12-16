@@ -19,13 +19,15 @@ import (
 	"time"
 )
 
-// DefaultReleaseAPI 是发布 moe 的 GitHub 仓库（公开）。
+// DefaultReleaseAPI 是发布 moe 和 moe-core 的 GitHub 仓库（公开）。
 const DefaultReleaseAPI = "https://api.github.com/repos/cgluWxh/MoEngine"
 
 const maxBinaryBytes = 200 << 20
 
-// Updater 从 GitHub release 更新 moe 自己。发布的文件是 moe_<os>_<arch>.tar.gz（里面只有一个 moe）和 checksums.txt。
+// Updater 从 GitHub release 更新 moe 或 moe-core 自己。发布的文件是 <name>_<os>_<arch>.tar.gz
+// （里面只有一个同名的可执行文件）和 checksums.txt。
 type Updater struct {
+	Name    string // 更新哪个程序："moe"（默认）或 "moe-core"
 	API     string // release 接口的基地址；默认 DefaultReleaseAPI
 	Current string // 当前版本；"dev" 表示本地构建
 	GOOS    string
@@ -44,6 +46,9 @@ type release struct {
 }
 
 func (u *Updater) defaults() error {
+	if u.Name == "" {
+		u.Name = "moe"
+	}
 	if u.API == "" {
 		u.API = DefaultReleaseAPI
 	}
@@ -118,7 +123,7 @@ func (u *Updater) Update(ctx context.Context, check, force bool) error {
 		return err
 	}
 	if u.GOOS == "windows" {
-		return errors.New("moe update does not support Windows; download the new version from the releases page (or use WSL)")
+		return fmt.Errorf("%s update does not support Windows; download the new version from the releases page (or use WSL)", u.Name)
 	}
 	rel, err := u.latest(ctx)
 	if err != nil {
@@ -130,17 +135,17 @@ func (u *Updater) Update(ctx context.Context, check, force bool) error {
 		if same {
 			fmt.Fprintf(u.Out, "已经是最新版本（%s）\n", rel.Tag)
 		} else {
-			fmt.Fprintf(u.Out, "有新版本：%s（当前 %s），运行 moe update 更新\n", rel.Tag, u.Current)
+			fmt.Fprintf(u.Out, "有新版本：%s（当前 %s），运行 %s update 更新\n", rel.Tag, u.Current, u.Name)
 		}
 		return nil
 	case same && !force:
 		fmt.Fprintf(u.Out, "已经是最新版本（%s）\n", rel.Tag)
 		return nil
 	case u.Current == "dev" && !force:
-		return fmt.Errorf("this is a local build (dev); use moe update --force to replace it with %s", rel.Tag)
+		return fmt.Errorf("this is a local build (dev); use %s update --force to replace it with %s", u.Name, rel.Tag)
 	}
 
-	archive := fmt.Sprintf("moe_%s_%s.tar.gz", u.GOOS, u.GOARCH)
+	archive := fmt.Sprintf("%s_%s_%s.tar.gz", u.Name, u.GOOS, u.GOARCH)
 	var archiveURL, sumsURL string
 	for _, a := range rel.Assets {
 		switch a.Name {
@@ -174,7 +179,7 @@ func (u *Updater) Update(ctx context.Context, check, force bool) error {
 	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != strings.ToLower(want) {
 		return errors.New("the checksum of the download does not match; not installing")
 	}
-	binary, err := extractMoe(data)
+	binary, err := extractBinary(data, u.Name)
 	if err != nil {
 		return err
 	}
@@ -185,8 +190,8 @@ func (u *Updater) Update(ctx context.Context, check, force bool) error {
 	return nil
 }
 
-// extractMoe 从 tar.gz 里取出名叫 moe 的文件。
-func extractMoe(archive []byte) ([]byte, error) {
+// extractBinary 从 tar.gz 里取出名叫 name 的文件。
+func extractBinary(archive []byte, name string) ([]byte, error) {
 	gz, err := gzipReader(archive)
 	if err != nil {
 		return nil, err
@@ -195,18 +200,18 @@ func extractMoe(archive []byte) ([]byte, error) {
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil, errors.New("the archive has no moe binary")
+			return nil, fmt.Errorf("the archive has no %s binary", name)
 		}
 		if err != nil {
 			return nil, err
 		}
-		if hdr.Typeflag == tar.TypeReg && filepath.Base(hdr.Name) == "moe" {
+		if hdr.Typeflag == tar.TypeReg && filepath.Base(hdr.Name) == name {
 			data, err := io.ReadAll(io.LimitReader(tr, maxBinaryBytes+1))
 			if err != nil {
 				return nil, err
 			}
 			if len(data) == 0 || int64(len(data)) > maxBinaryBytes {
-				return nil, errors.New("the moe binary in the archive has an unexpected size")
+				return nil, fmt.Errorf("the %s binary in the archive has an unexpected size", name)
 			}
 			return data, nil
 		}
@@ -224,7 +229,7 @@ func replaceExecutable(exe string, binary []byte) error {
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(exe), ".moe-update-")
 	if err != nil {
-		return fmt.Errorf("cannot write next to %s (%w); run with enough permission, or reinstall with install.sh", exe, err)
+		return fmt.Errorf("cannot write next to %s (%w); run with enough permission, or download it from the releases page", exe, err)
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(binary); err != nil {

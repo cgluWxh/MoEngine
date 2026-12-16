@@ -30,7 +30,7 @@ bin/moe-core --root ..
 | `--channel-polling` | `true` | 是否轮询 iLink / Telegram。**用线上数据的副本在本地测试时必须设成 `false`**，否则会抢走线上机器人的消息 |
 | `--default-tz` | `config.json` 的 `default_timezone`，否则 UTC | `moe.yaml` 里没写 `tz` 的 cron 用的时区 |
 
-子命令：`user add <name> [--admin]`（从标准输入读密码）、`user admin <name> [--off]`、`account-code`（一次性注册 / 改密链接）。
+子命令：`update [--check] [--force]`（从 GitHub 最新 release 原地更新自己，重启后生效）、`user add <name> [--admin]`（从标准输入读密码）、`user admin <name> [--off]`、`account-code`（一次性注册 / 改密链接）。
 
 从旧引擎迁移（只在新的 `data/core.sqlite` 上执行一次）：
 
@@ -51,7 +51,7 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 ./run.sh test         # go vet、go test、前端的类型检查和测试
 ./run.sh build        # 只构建
 ./run.sh build arm64  # 同时编译 linux/arm64（前端和架构无关，只构建一次）
-./release.sh patch    # 发布 moe 命令行：检查、测试、打 v* 标签并推送，GitHub Actions 发布 release
+./release.sh patch    # 发布 moe 和 moe-core：检查、测试、打 v* 标签并推送，GitHub Actions 发布 release
 cd web && yarn dev    # 本地开发：Vite 在 :5173，/api 等代理到本机 moe-core（MOE_DEV_TARGET / MOE_DEV_HOST 可改）
 yarn typecheck && yarn test
 ```

@@ -110,3 +110,29 @@ func TestUpdate(t *testing.T) {
 		t.Error("windows accepted")
 	}
 }
+
+// moe-core 用自己名字的包和包里的文件，不会装成 moe。
+func TestUpdateCore(t *testing.T) {
+	archive := tarball(t, "moe-core", "NEW CORE")
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest":
+			fmt.Fprintf(w, `{"tag_name":"v0.2.0","assets":[{"name":"moe-core_linux_arm64.tar.gz","browser_download_url":"%s/core"},{"name":"checksums.txt","browser_download_url":"%s/sums"}]}`, srv.URL, srv.URL)
+		case "/core":
+			w.Write(archive)
+		case "/sums":
+			fmt.Fprintf(w, "%s  moe_linux_arm64.tar.gz\n%s  moe-core_linux_arm64.tar.gz\n", strings.Repeat("0", 64), sum(archive))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	exe := filepath.Join(t.TempDir(), "moe-core")
+	must(t, os.WriteFile(exe, []byte("OLD CORE"), 0o755))
+	u := &cli.Updater{Name: "moe-core", API: srv.URL, Current: "v0.1.0", GOOS: "linux", GOARCH: "arm64", Exe: exe, Out: &buffer{}}
+	must(t, u.Update(context.Background(), false, false))
+	if data, _ := os.ReadFile(exe); string(data) != "NEW CORE" {
+		t.Errorf("after update: %q", data)
+	}
+}

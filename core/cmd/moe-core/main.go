@@ -2,6 +2,7 @@
 //
 // 子命令（在服务停止或运行时都可以执行，直接操作 data/core.sqlite）：
 //
+//	moe-core update [--check] [--force]       从 GitHub 最新 release 原地更新自己，重启后生效
 //	moe-core user add <username> [--admin]   从标准输入读密码
 //	moe-core user admin <username> [--off]
 //	moe-core account-code                     生成一次性注册 / 改密链接
@@ -47,6 +48,9 @@ import (
 
 func main() {
 	if err := run(); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
 		fmt.Fprintln(os.Stderr, "moe-core:", err)
 		os.Exit(1)
 	}
@@ -186,12 +190,21 @@ func reservedPorts(c *config) map[int]string {
 }
 
 func run() error {
+	// update 不读配置、不碰数据库。
+	if len(os.Args) > 1 && os.Args[1] == "update" {
+		return runUpdate(os.Args[2:])
+	}
 	c, err := loadConfig()
 	if err != nil {
 		return err
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
+
+	// 写成 moe-core --root <dir> update 也可以。
+	if args := flag.Args(); len(args) > 0 && args[0] == "update" {
+		return runUpdate(args[1:])
+	}
 
 	if err := os.MkdirAll(c.dataDir, 0o755); err != nil {
 		return err

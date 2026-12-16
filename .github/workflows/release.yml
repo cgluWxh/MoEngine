@@ -1,6 +1,7 @@
-# 推送 v* 标签时编译 moe 命令行并发布到 GitHub Releases：
+# 推送 v* 标签时编译 moe 和 moe-core 并发布到 GitHub Releases：
 #   git tag v0.1.0 && git push origin v0.1.0
-# 产物 moe_<os>_<arch>.tar.gz（里面只有 moe）和 checksums.txt；install.sh 和 moe update 都从这里下载。
+# 产物 moe_<os>_<arch>.tar.gz、moe-core_<os>_<arch>.tar.gz（各只有一个同名文件）和 checksums.txt；
+# install.sh、moe update 和 moe-core update 都从这里下载。
 name: release
 
 on:
@@ -20,6 +21,17 @@ jobs:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+          cache-dependency-path: web/yarn.lock
+
+      # 控制台前端由 go:embed 打进 moe-core，要在编译之前构建。
+      - name: Build web console
+        working-directory: web
+        run: yarn install --frozen-lockfile && yarn test && yarn build
+
       - name: Test
         working-directory: core
         run: go vet ./... && go test ./...
@@ -32,13 +44,15 @@ jobs:
         run: |
           set -e
           mkdir -p ../dist
-          for target in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64; do
+          for target in linux/amd64 linux/arm64 darwin/arm64; do
             os=${target%/*}; arch=${target#*/}
-            dir=$(mktemp -d)
-            GOOS=$os GOARCH=$arch go build -trimpath \
-              -ldflags="-s -w -X moengine/core/internal/version.Version=$VERSION" \
-              -o "$dir/moe" ./cmd/moe
-            tar -C "$dir" -czf "../dist/moe_${os}_${arch}.tar.gz" moe
+            for name in moe moe-core; do
+              dir=$(mktemp -d)
+              GOOS=$os GOARCH=$arch go build -trimpath \
+                -ldflags="-s -w -X moengine/core/internal/version.Version=$VERSION" \
+                -o "$dir/$name" "./cmd/$name"
+              tar -C "$dir" -czf "../dist/${name}_${os}_${arch}.tar.gz" "$name"
+            done
           done
           cd ../dist
           sha256sum *.tar.gz > checksums.txt

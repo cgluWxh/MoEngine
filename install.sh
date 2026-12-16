@@ -25,6 +25,10 @@ elif [ -n "${MOE_VERSION:-}" ]; then
 else
 	base="https://github.com/$repo/releases/latest/download"
 fi
+if [ "$os" = darwin ] && [ "$arch" = amd64 ]; then
+	echo "不再发布 Intel Mac 的版本" >&2
+	exit 1
+fi
 file="moe_${os}_${arch}.tar.gz"
 
 tmp="$(mktemp -d)"
