@@ -147,6 +147,7 @@ func New(opts Options) *Handler {
 			// 部署的权限在处理函数里判断：还不存在的 App 名任何人都可以认领。
 			m.HandleFunc("POST "+base+"/{id}/deploy", h.cliUser(h.deployApp))
 			m.HandleFunc("GET "+base+"/{id}/deploys", h.appOwner(h.deployList))
+			m.HandleFunc("GET "+base+"/{id}/source", h.appOwner(h.sourceDownload))
 		}
 	}
 	m.HandleFunc("POST /api/v1/admin/reload-apps", h.appAdmin(h.reloadApps))

@@ -19,6 +19,10 @@ Server
   moe deploy [--upload] [--yes] [--force]
                                   deploy the project in the current directory
                                   (from git when committed and pushed)
+  moe clone [app] [dir] [--include-ignored]
+                                  get the app's code to develop it locally: git apps are
+                                  cloned from the repo; uploaded ones are downloaded from
+                                  the server (without .gitignore'd files, unless asked)
   moe pull [app] [--force]        update from the server's git checkout and restart
   moe apps                        list apps
   moe status [app]
@@ -89,7 +93,7 @@ func run(args []string) error {
 	switch args[0] {
 	case "dev":
 		return runDev(args[1:])
-	case "login", "logout", "whoami", "deploy", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
+	case "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
 		return runRemote(args[0], args[1:])
 	case "version", "update":
 		return runSelf(args[0], args[1:])

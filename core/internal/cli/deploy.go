@@ -94,6 +94,9 @@ func (c *Client) Deploy(ctx context.Context, opts DeployOptions) error {
 			return statErr
 		}
 		fmt.Fprintf(c.Out, "上传部署 %s：%d 个文件，%.1f MiB\n", mf.Name, count, float64(info.Size())/(1<<20))
+		if info.Size() > gitAdviceBytes {
+			fmt.Fprintln(c.Out, "! 压缩包超过 10 MiB；建议改用 git 部署（推送到仓库后 moe deploy 自动走 git，见 moe guide deploy）")
+		}
 		if c.Config.Token == "" {
 			return ErrNotLoggedIn
 		}

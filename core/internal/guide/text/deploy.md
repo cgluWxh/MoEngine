@@ -50,6 +50,42 @@ moe deploy --upload          # 强制上传整个目录
 
 部署失败时：`moe deploys show <编号>` 看构建输出（健康检查失败时附着应用日志），`moe logs` 看启动错误；最常见的是没监听 `127.0.0.1:$PORT`。
 
+## 取回线上代码：`moe clone`
+
+```bash
+moe clone myapp              # 放进 ./myapp；也可以 moe clone myapp some/dir
+moe clone myapp --include-ignored
+```
+
+换电脑、接手别人的应用或本地代码丢了时，用它把线上的代码取回来，再 `moe dev`。按应用当时的部署方式处理：
+
+- **git 部署**：在本机直接 `git clone --branch <分支>`。用的是**本机**的 git 凭据，不是服务器的 key；本机没有仓库权限就会失败。线上运行的提交和分支最新不同时会提示。
+- **上传部署和手动放的代码**：由服务器把 `current/` 打包下载。**默认不包含** `.gitignore` 里的文件（构建产物、缓存），也不包含 `node_modules`、`.venv`、`__pycache__`；`.git`、`.env*`、`.moe` 任何情况下都不下载（密钥用 `moe env` 管，不会取回）。
+- **外部应用**不支持。
+- 目标目录必须不存在或为空。数据（KV、Files、DATA_DIR）不在代码里，要本地复现用 `moe data pull`。
+
+**上传部署取回的不一定是完整源码。** 服务器只保存解压并 `build` 之后的 `current/`，没有原始压缩包：
+
+- 项目目录在上传时包含源码、由服务器 `build`：取回的有源码，也混着构建产物（`dist/` 等）；产物在 `.gitignore` 里时默认不下载，这正是需要的。
+- 本地先构建、只上传了产物（上传目录就是 `dist/`，或源码被 `.gitignore` / `.moeignore` 排除了）：服务器从来没有过源码，**取不回来**。
+- `--include-ignored` 把 `.gitignore` 里的文件也下载下来（包括 `node_modules`、`.venv`，可能很大，且 `.venv` 换机器后不能用）；只在需要看线上到底有什么时用。
+- 想避免这个问题：项目一旦有了几个人、几个文件夹，就改用 git 部署，见下。
+
+**从上传改成 git 部署**：可行，服务器上不用做任何事，也不一定要 `moe clone`。有完整源码的任何一份（本机现有的项目目录、同事的副本、`moe clone` 取回的）都行。原理：`moe deploy` 发现项目目录是 git 仓库根目录、有 `origin`、已提交并推送，就自动改成 git 部署；服务器上原来的上传代码没有 `.git`，会直接重新 clone 覆盖，应用名、域名、访问设置、环境变量和 `DATA_DIR` 都不变。
+
+```bash
+cd <完整源码的目录>                   # moe.yaml 的 name 要和线上应用一致
+git init -b main                     # 已经是仓库就跳过
+git add -A && git commit -m init     # 先确认 .gitignore 排除了 node_modules、.venv、.moe、.env*
+git remote add origin <仓库地址>      # 私有仓库先把 `moe git key` 的公钥加为 deploy key
+git push -u origin main
+moe deploy                           # 输出 "从 git 部署"，之后每次提交推送再 moe deploy
+```
+
+- 第一次 git 部署在服务器上重新 clone，依赖和构建从头来，会比平时慢；之后才是增量更新。
+- 想再改回上传：`moe deploy --upload`。
+- 压缩包超过 10 MiB 时，`moe deploy`（上传）和 `moe clone` 都会提示改用 git，只是建议，不会拒绝。
+
 ## 管理应用
 
 | 命令 | 作用 |

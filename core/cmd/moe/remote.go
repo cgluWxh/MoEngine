@@ -32,6 +32,7 @@ func runRemote(command string, args []string) error {
 		dir         = flags.String("dir", "", "project directory (default: nearest one with moe.yaml)")
 		appFlag     = flags.String("app", "", "app name (default: name in moe.yaml)")
 		upload      = flags.Bool("upload", false, "upload the files instead of deploying from git")
+		includeIgn  = flags.Bool("include-ignored", false, "moe clone: also download files that .gitignore excludes (upload/manual apps)")
 		yes         = flags.Bool("yes", false, "create the app without asking")
 		force       = flags.Bool("force", false, "discard local changes in the server's checkout")
 		lines       = flags.Int("n", 200, "number of log lines")
@@ -139,6 +140,19 @@ func runRemote(command string, args []string) error {
 			opts.Confirm = confirm
 		}
 		return client.Deploy(ctx, opts)
+	case "clone":
+		name, err := app(true)
+		if err != nil {
+			return err
+		}
+		target := ""
+		if len(rest) > 0 {
+			target, rest = rest[0], rest[1:]
+		}
+		if err := done(); err != nil {
+			return err
+		}
+		return client.Clone(ctx, cli.CloneOptions{App: name, Dir: target, IncludeIgnored: *includeIgn})
 	case "pull":
 		return withApp(func(name string) error { return client.Pull(ctx, name, *force) })
 	case "status":
