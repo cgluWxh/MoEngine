@@ -163,7 +163,7 @@ func (c *Client) KVList(ctx context.Context, id string, scope DataScope, prefix 
 			if values {
 				fmt.Fprintf(w, "%s\t%s\n", item.Key, compactJSON(item.Value))
 			} else {
-				fmt.Fprintf(w, "%s\tv%d\t%s\n", item.Key, item.Version, time.Unix(item.UpdatedAt, 0).Local().Format("2006-01-02 15:04"))
+				fmt.Fprintf(w, "%s\tv%d\t%s\n", item.Key, item.Version, time.UnixMilli(item.UpdatedAt).Local().Format("2006-01-02 15:04"))
 			}
 		}
 		if out.NextCursor == "" {
