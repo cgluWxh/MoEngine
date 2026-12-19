@@ -175,7 +175,25 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, app *apps.App
 			http.NotFound(w, r)
 			return
 		}
-		g.opts.Moe.ServeMoe(w, r, &appctx.Call{App: app, Identity: id, Role: role})
+		call := &appctx.Call{App: appctx.App{ID: app.ID, Manifest: mf}, Identity: id, Role: role}
+		if requestPath == "/_moe/v1/events" {
+			call.StreamValid = func() bool {
+				if !g.opts.Apps.Enabled(app.ID) || id.User == nil {
+					return false
+				}
+				current, err := g.opts.Identity.Resolve(ctx, r, app.ID)
+				if err != nil || current.User == nil || current.User.ID != id.User.ID {
+					return false
+				}
+				currentRole, err := g.opts.Access.RoleOf(ctx, app.ID, current.User)
+				if err != nil || currentRole != role {
+					return false
+				}
+				mode, _, err := g.opts.Access.Effective(ctx, app.ID, mf)
+				return err == nil && (access.Check(mode, role) == access.Allow || manifest.MatchPath(mf.PublicPaths, requestPath))
+			}
+		}
+		g.opts.Moe.ServeMoe(w, r, call)
 		return
 	}
 

@@ -1,0 +1,84 @@
+.ask-ai {
+  margin: auto;
+  width: min(94vw, 560px);
+  max-height: 92dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 22px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+.ask-ai::backdrop {
+  background: rgb(39 22 29 / 40%);
+}
+.ask-ai header,
+.ask-ai footer,
+.ask-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ask-ai h2 {
+  font-size: 18px;
+  font-weight: 700;
+}
+.ask-ai p {
+  margin: 6px 0 14px;
+  font-size: 13px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+.ask-ai p[role='alert'] {
+  color: var(--danger);
+}
+.ask-ai fieldset,
+.ask-ai label {
+  min-width: 0;
+}
+.ask-ai label {
+  display: block;
+  font-weight: 600;
+  font-size: 13px;
+}
+.ask-row label:first-child {
+  flex: 1;
+}
+.ask-ai select,
+.ask-ai textarea {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--bg);
+  padding: 9px;
+  font-weight: 400;
+  font-size: 14px;
+  margin: 5px 0 10px;
+  line-height: 1.55;
+}
+.ask-ai textarea {
+  resize: vertical;
+  max-height: 30dvh;
+}
+.ask-ai footer {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: -22px;
+  background: var(--surface);
+  padding: 10px 0;
+}
+.ask-ai a {
+  border-radius: 10px;
+}
+@media (max-width: 760px) {
+  .ask-ai {
+    padding: 16px;
+  }
+  .ask-ai textarea {
+    font-size: 16px;
+  }
+}

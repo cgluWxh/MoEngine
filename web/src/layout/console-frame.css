@@ -1,0 +1,163 @@
+.console-frame {
+  display: flex;
+  min-height: 100dvh;
+}
+.console-frame.workspace {
+  height: 100dvh;
+  overflow: hidden;
+}
+.console-nav {
+  display: flex;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  flex: none;
+  flex-direction: column;
+  height: 100dvh;
+  width: 68px;
+  gap: 4px;
+  padding: 16px 10px;
+  white-space: nowrap;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  color: var(--ink-soft);
+}
+.console-nav button {
+  cursor: pointer;
+}
+.console-nav svg {
+  flex-shrink: 0;
+}
+.console-nav > a {
+  overflow: hidden;
+}
+.nav-brand {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 20px 7px;
+  color: var(--ink);
+}
+.nav-brand button {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 12px;
+}
+.nav-brand button:hover {
+  box-shadow: 0 4px 12px rgb(var(--shadow-rgb) / 18%);
+}
+.nav-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 6px 5px;
+  color: var(--ink);
+  border-radius: 16px;
+}
+.nav-account a {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  border-radius: 50%;
+  font-weight: 700;
+}
+.nav-account button, .quota-ring button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 12px;
+}
+.nav-account button:hover, .quota-ring button:hover {
+  background: var(--surface-2);
+  color: var(--brand-strong);
+}
+@media (min-width: 761px) {
+  .console-nav.wide {
+    width: 240px;
+    padding-inline: 16px;
+  }
+  .console-nav.wide .nav-account {
+    box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line);
+    padding: 10px;
+  }
+  .console-nav:not(.wide) :is(.nav-caption, .nav-brand span, a > span.relative, .quota-ring button span) {
+    display: none;
+  }
+  .console-nav:not(.wide) > a {
+    justify-content: center;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .console-nav {
+    transition: width 180ms ease-out, padding 180ms ease-out;
+  }
+  .console-nav :is(a, button) {
+    transition: box-shadow 140ms, background-color 150ms, color 150ms, transform 120ms;
+  }
+}
+.console-nav .quota-empty {
+  display: none;
+}
+@media (max-width: 760px) {
+  .console-frame {
+    flex-direction: column;
+  }
+  .console-nav {
+    position: fixed;
+    inset: auto 0 0;
+    height: auto;
+    width: 100%;
+    order: 2;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-top: 1px solid var(--line);
+    padding: 0 10px max(5px, env(safe-area-inset-bottom));
+    box-shadow: 0 -4px 20px rgb(var(--shadow-rgb) / 8%);
+  }
+  .workspace .console-nav {
+    position: relative;
+    padding: 0 6px env(safe-area-inset-bottom);
+    gap: 0;
+  }
+  .workspace .console-nav > a {
+    min-height: 44px;
+  }
+  .workspace .console-nav > a > span.relative {
+    display: none;
+  }
+  .workspace .console-nav > .quota-ring {
+    display: block;
+    order: 1;
+  }
+  .workspace .quota-ring button {
+    width: 100%;
+    height: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .workspace .quota-ring svg {
+    width: 24px;
+    height: 24px;
+  }
+  .console-nav > :is(a, .quota-ring) {
+    flex: 1;
+    max-width: 120px;
+  }
+  .quota-ring button {
+    margin: auto;
+  }
+  .quota-ring button span {
+    display: none;
+  }
+}

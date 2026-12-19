@@ -133,6 +133,13 @@ type kvItem struct {
 }
 
 func (c *Client) KVList(ctx context.Context, id string, scope DataScope, prefix string, values bool) error {
+	return c.KVListAfter(ctx, id, scope, prefix, values, 0)
+}
+
+func (c *Client) KVListAfter(ctx context.Context, id string, scope DataScope, prefix string, values bool, after int64) error {
+	if after < 0 {
+		return fmt.Errorf("--updated-after must be Unix milliseconds")
+	}
 	scope, err := scope.normalized()
 	if err != nil {
 		return err
@@ -144,6 +151,9 @@ func (c *Client) KVList(ctx context.Context, id string, scope DataScope, prefix 
 		extra := url.Values{"limit": {"1000"}}
 		if prefix != "" {
 			extra.Set("prefix", prefix)
+		}
+		if after > 0 {
+			extra.Set("updated_after", strconv.FormatInt(after, 10))
 		}
 		if values {
 			extra.Set("values", "1")

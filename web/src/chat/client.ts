@@ -1,0 +1,133 @@
+export interface Session {
+  id: string
+  title: string
+  cwd: string
+  model: string
+  at: number
+  running?: boolean
+  failed?: boolean
+  draft?: boolean
+  pinned?: boolean
+  archived?: boolean
+  scope?: string
+  group?: string
+  kind?: string
+  resources?: string
+}
+export interface Block {
+  kind: 'user' | 'assistant' | 'tool' | 'compact' | 'error'
+  text: string
+  images?: string[]
+  at?: string
+}
+export interface Draft {
+  rev: number
+  cwd: string
+  text: string
+  quote: string
+}
+export interface Prompt {
+  cid: string
+  text: string
+  images: string[]
+  model: string
+  effort: string
+}
+export interface History {
+  session: Session
+  page: { before: number; items: Block[]; used: number; model: string }
+  window: number
+}
+export interface Presentation {
+  markdown?: boolean
+  resource: string
+  scope?: string
+  origin?: string
+  projectId?: string
+  standalone?: boolean
+  seq: number
+  closed?: boolean
+  unavailable?: boolean
+  refresh?: boolean
+  id: string
+  appId: string
+  name: string
+  title: string
+}
+export interface Snapshot {
+  workspaceRevision: number
+  list: number
+  seq: number
+  window: number
+  run: {
+    id: string
+    cut: number
+    session: Session
+    live: {
+      items: Block[] | null
+      used: number
+      model: string
+      status: string
+      activeTool: boolean
+      output: number
+      estimated: boolean
+    }
+    queue: Prompt[] | null
+    error: string
+    stopping: boolean
+  }
+}
+export interface QuotaWindow {
+  utilization: number | null
+  resetsAt: number | null
+}
+export interface Overview {
+  directory: string
+  dirs: { recent: string[] | null; hidden: string[] | null }
+  home: string
+  items: Session[]
+  quota: { at: number; five_hour: QuotaWindow | null; seven_day: QuotaWindow | null }
+}
+export interface Directory {
+  path: string
+  parent: string
+  dirs: string[]
+}
+
+export class ChatClient {
+  constructor(readonly base: string) {}
+  async request<T>(path: string, method = 'GET', data?: unknown, keepalive = false): Promise<T> {
+    const response = await fetch(this.base + path, {
+      method,
+      keepalive,
+      headers: data === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+    if (response.status === 401) location.assign('/login')
+    if (!response.ok) throw new Error((await response.text()).trim() || `HTTP ${response.status}`)
+    return response.status === 204 ? (undefined as T) : response.json()
+  }
+  list = () => this.request<Overview>('/sessions')
+  history = (id: string, before?: number) =>
+    this.request<History>(`/history/${id}${before === undefined ? '' : `?before=${before}`}`)
+  send = (id: string, p: Prompt, cwd: string) => this.request<void>(`/send/${id}`, 'POST', { ...p, cwd })
+  control = (id: string, action: string, cid?: string) =>
+    this.request<void>(`/control/${id}`, 'POST', { action, cid })
+  events = (id: string) => new EventSource(`${this.base}/events/${id}`)
+  draft = (id: string) => this.request<Draft>(`/draft/${id}`)
+  save = (id: string, d: Draft) =>
+    this.request<Draft>(`/draft/${id}`, 'PUT', d, JSON.stringify(d).length < 15000)
+  paths = (cwd: string, q: string) => this.request<string[]>(`/paths?${new URLSearchParams({ cwd, q })}`)
+  dirs = (path: string) => this.request<Directory>(`/dirs?path=${encodeURIComponent(path)}`)
+  recentDir = (path: string, remove = false) =>
+    this.request<string>('/recent-directory', 'PUT', { path, remove })
+  setDir = (path: string) => this.request<string>('/directory', 'PUT', { path })
+}
+export const client = new ChatClient('/api/chat')
+export const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+export function displayPath(path: string, home: string) {
+  return path === home ? '~' : path.startsWith(home + '/') ? '~' + path.slice(home.length) : path
+}
+export function preferredModel(model: string) {
+  return ['opus', 'sonnet', 'haiku'].find((m) => model.includes(m))
+}

@@ -1,0 +1,324 @@
+.zerg .workspace-entry {
+  color: var(--brand-strong);
+  background: var(--surface-2);
+  white-space: nowrap;
+}
+.zerg .workspace-history[open] {
+  height: auto;
+  max-height: 76dvh;
+  overflow: auto;
+  gap: 6px;
+}
+.workspace-history > header {
+  justify-content: space-between;
+}
+.zerg .workspace-history > button {
+  text-align: left;
+  padding: 12px;
+  color: var(--brand-strong);
+  gap: 12px;
+  flex: none;
+}
+.workspace-history > button span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.workspace-history small {
+  display: block;
+  color: var(--ink-soft);
+}
+.workspace-history [role='alert'] {
+  color: var(--danger);
+}
+.app-panel {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+.app-panel > header,
+.chat-tabs {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 0 15px;
+  height: 66px;
+  flex-shrink: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.panel-tabs {
+  display: flex;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.panel-tabs > div {
+  display: flex;
+  align-items: center;
+  flex: none;
+  border-radius: 10px;
+  color: var(--muted);
+}
+.panel-tabs > .current {
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+.zerg .panel-tabs button {
+  font-size: 13px;
+  gap: 6px;
+  padding: 6px;
+  min-width: 24px;
+}
+.panel-tabs span {
+  max-width: 150px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tab-content:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.tab-content[hidden] {
+  display: none;
+}
+.panel-doc {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  background: var(--surface);
+  padding: clamp(16px, 4vw, 44px);
+  overscroll-behavior: contain;
+}
+.panel-doc .z-md {
+  max-width: 800px;
+  margin: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+  font-size: 16px;
+}
+.panel-doc .z-md :is(h1, h2, h3, h4, h5, h6) {
+  line-height: 1.35;
+  font-weight: 700;
+  margin: 1.4em 0 0.6em;
+}
+.panel-doc .z-md h1 {
+  font-size: 1.85em;
+}
+.panel-doc .z-md h2 {
+  font-size: 1.5em;
+}
+.panel-doc .z-md h3 {
+  font-size: 1.22em;
+}
+.panel-doc .z-md > :first-child {
+  margin-top: 0;
+}
+.panel-doc img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.panel-doc pre {
+  overflow: auto;
+}
+.app-panel iframe {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  border: 0;
+  background: white;
+}
+.panel-divider {
+  position: absolute;
+  z-index: 3;
+  inset: 0 auto 0 -6px;
+  width: 12px;
+  touch-action: none;
+  cursor: col-resize;
+  display: grid;
+  align-items: center;
+  color: var(--muted);
+}
+.panel-divider svg {
+  background: var(--surface-2);
+  padding: 6px 0;
+  height: 36px;
+  border-radius: 8px;
+  transform: translateX(-2px);
+}
+.panel-divider:hover svg,
+.panel-divider:focus-visible svg {
+  background: var(--brand-soft);
+}
+.panel-update {
+  padding: 6px 14px;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+.panel-update button {
+  font-weight: 600;
+  color: var(--brand-strong);
+}
+@media (min-width: 851px) and (max-width: 1250px) {
+  .workspace:has(.app-panel) > .console-nav {
+    width: 68px;
+    padding-inline: 10px;
+  }
+  .workspace:has(.app-panel)
+    .console-nav
+    :is(.nav-caption, .nav-brand span, .nav-brand button, a > span.relative, .quota-ring button span) {
+    display: none;
+  }
+  .workspace:has(.app-panel) .console-nav > a {
+    justify-content: center;
+  }
+  .workspace:has(.app-panel) .console-nav .nav-account {
+    padding: 6px 5px;
+    box-shadow: none;
+  }
+}
+.zerg {
+  position: relative;
+}
+.workbench-host:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.home-apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 20px;
+}
+.z-chat.lists-right .sessions {
+  inset: 0 0 0 auto;
+}
+@media (min-width: 761px) {
+  .z-chat.split.lists-left .sessions {
+    max-width: calc(100% - var(--panel-width));
+  }
+  .z-chat.split.lists-right .sessions {
+    max-width: var(--panel-width);
+  }
+}
+.library-items {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.library-items:empty::before {
+  content: '暂无匹配的项目';
+  display: block;
+  padding: 22px;
+  text-align: center;
+  color: var(--muted);
+}
+.zerg .library-items > button {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 12px;
+  padding: 12px;
+}
+.library-items span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.library-items small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.z-hint .folder-label {
+  min-width: 0;
+  max-width: 65%;
+}
+.z-hint .folder-label > span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.zerg .sessions {
+  width: clamp(340px, 29vw, 400px);
+  background: var(--surface);
+  max-width: 100%;
+}
+.zerg .list-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  background: transparent;
+  border-radius: 0;
+}
+.zerg .list-mask:hover:not(:disabled) {
+  background: transparent;
+}
+.z-chat .sessions {
+  position: absolute;
+  z-index: 11;
+  inset: 0 auto 0 0;
+  max-width: 100%;
+  box-shadow: var(--shadow-lift);
+}
+.zerg .group-heading {
+  width: 100%;
+  justify-content: flex-start;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  margin: 5px 0;
+}
+.session-items .member {
+  margin-left: 16px;
+  border-left: 2px solid var(--line);
+}
+@media (max-width: 760px) {
+  .zerg .z-chat .sessions {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+.z-chat {
+  position: relative;
+  overflow: hidden;
+}
+.z-chat.chat > .app-panel,
+.z-chat.app > .conversation,
+.z-chat.app .panel-divider {
+  display: none;
+}
+.z-chat.app > .app-panel {
+  flex: 1;
+  border: 0;
+}
+@media (max-width: 760px) {
+  .z-chat.split > .conversation,
+  .panel-divider,
+  .zerg .expand-panel {
+    display: none;
+  }
+  .z-chat.split > .app-panel {
+    flex: 1;
+    border: 0;
+  }
+  .app-panel > header,
+  .chat-tabs {
+    padding: 0 6px;
+    height: 54px;
+    gap: 2px;
+  }
+}

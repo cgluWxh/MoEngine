@@ -29,33 +29,38 @@ func runRemote(command string, args []string) error {
 	defer stop()
 	flags := flag.NewFlagSet("moe "+command, flag.ContinueOnError)
 	var (
-		dir         = flags.String("dir", "", "project directory (default: nearest one with moe.yaml)")
-		appFlag     = flags.String("app", "", "app name (default: name in moe.yaml)")
-		upload      = flags.Bool("upload", false, "upload the files instead of deploying from git")
-		includeIgn  = flags.Bool("include-ignored", false, "moe clone: also download files that .gitignore excludes (upload/manual apps)")
-		yes         = flags.Bool("yes", false, "create the app without asking")
-		force       = flags.Bool("force", false, "discard local changes in the server's checkout")
-		lines       = flags.Int("n", 200, "number of log lines")
-		follow      = flags.Bool("f", false, "keep printing new log lines")
-		noOpen      = flags.Bool("no-browser", false, "do not open a browser")
-		confirmName = flags.String("confirm", "", "app name, to confirm moe delete without a prompt")
-		none        = flags.Bool("none", false, "moe owner: make it a platform app without an owner")
-		scope       = flags.String("scope", "", "moe kv / files: app or user (default: app, or user with --user)")
-		userFlag    = flags.String("user", "", "moe kv / files: whose user-scope data (name or ID)")
-		prefix      = flags.String("prefix", "", "moe kv ls: only keys with this prefix")
-		values      = flags.Bool("values", false, "moe kv ls: show the values")
-		outFlag     = flags.String("o", "", "moe files get / data pull: output file (- = stdout)")
-		nameFlag    = flags.String("as", "", "moe files put: file name (default: the file's name)")
-		dbFlag      = flags.String("db", "", "moe sql: database path in DATA_DIR (default: the only one)")
-		write       = flags.Bool("write", false, "moe sql: allow statements that change data")
-		limit       = flags.Int("limit", 0, "moe sql: most rows to return (default 1000)")
-		jsonOut     = flags.Bool("json", false, "moe sql: print the raw JSON result")
-		method      = flags.String("X", "", "moe curl: HTTP method")
-		bodyFlag    = flags.String("d", "", "moe curl: request body (@file reads a file, - reads stdin)")
-		include     = flags.Bool("i", false, "moe curl: print the status line and headers")
-		headers     list
-		add         list
-		remove      list
+		refresh      = flags.Bool("refresh", false, "moe show: offer a refresh without changing the return conversation")
+		show         = flags.Bool("show", false, "moe host: present beside this conversation")
+		session      = flags.String("session", os.Getenv("MOE_CHAT_SESSION"), "target Lite conversation UUID")
+		local        = flags.Bool("local", false, "use moe zerg for kv, files or invalidate")
+		dir          = flags.String("dir", "", "project directory (default: nearest one with moe.yaml)")
+		appFlag      = flags.String("app", "", "app name (default: name in moe.yaml)")
+		upload       = flags.Bool("upload", false, "upload the files instead of deploying from git")
+		includeIgn   = flags.Bool("include-ignored", false, "moe clone: also download files that .gitignore excludes (upload/manual apps)")
+		yes          = flags.Bool("yes", false, "create the app without asking")
+		force        = flags.Bool("force", false, "discard local changes in the server's checkout")
+		lines        = flags.Int("n", 200, "number of log lines")
+		follow       = flags.Bool("f", false, "keep printing new log lines")
+		noOpen       = flags.Bool("no-browser", false, "do not open a browser")
+		confirmName  = flags.String("confirm", "", "app name, to confirm moe delete without a prompt")
+		none         = flags.Bool("none", false, "moe owner: make it a platform app without an owner")
+		scope        = flags.String("scope", "", "moe kv / files: app or user (default: app, or user with --user)")
+		userFlag     = flags.String("user", "", "moe kv / files: whose user-scope data (name or ID)")
+		updatedAfter = flags.Int64("updated-after", 0, "moe kv ls: strictly newer than Unix milliseconds")
+		prefix       = flags.String("prefix", "", "moe kv ls: only keys with this prefix")
+		values       = flags.Bool("values", false, "moe kv ls: show the values")
+		outFlag      = flags.String("o", "", "moe files get / data pull: output file (- = stdout)")
+		nameFlag     = flags.String("as", "", "moe files put: file name (default: the file's name)")
+		dbFlag       = flags.String("db", "", "moe sql: database path in DATA_DIR (default: the only one)")
+		write        = flags.Bool("write", false, "moe sql: allow statements that change data")
+		limit        = flags.Int("limit", 0, "moe sql: most rows to return (default 1000)")
+		jsonOut      = flags.Bool("json", false, "moe sql: print the raw JSON result")
+		method       = flags.String("X", "", "moe curl: HTTP method")
+		bodyFlag     = flags.String("d", "", "moe curl: request body (@file reads a file, - reads stdin)")
+		include      = flags.Bool("i", false, "moe curl: print the status line and headers")
+		headers      list
+		add          list
+		remove       list
 	)
 	flags.Var(&add, "add", "add a member (repeatable)")
 	flags.Var(&remove, "remove", "remove a member (repeatable)")
@@ -64,7 +69,23 @@ func runRemote(command string, args []string) error {
 	if err != nil {
 		return err
 	}
-	config, err := cli.LoadConfig()
+	var config cli.Config
+	if *show && command != "host" {
+		return errors.New("--show requires moe host")
+	}
+	if command == "host" || command == "unhost" || command == "show" || *local {
+		switch command {
+		case "host", "show", "unhost", "kv", "files", "invalidate":
+		default:
+			return errors.New("--local is only available for kv, files and invalidate")
+		}
+		config, err = cli.LocalConfig()
+		if *scope == "user" && *userFlag == "" {
+			*userFlag = "1"
+		}
+	} else {
+		config, err = cli.LoadConfig()
+	}
 	if err != nil {
 		return err
 	}
@@ -109,6 +130,38 @@ func runRemote(command string, args []string) error {
 	}
 
 	switch command {
+	case "show":
+		if len(rest) != 1 {
+			return errors.New("usage: moe show <app|file.md> [--session UUID]")
+		}
+		return client.Show(ctx, rest[0], *session, *refresh)
+	case "host", "unhost":
+		if len(rest) > 1 || command == "unhost" && len(rest) != 1 {
+			return errors.New("usage: moe host [dir] | moe unhost <app>")
+		}
+		arg := *dir
+		if len(rest) == 1 {
+			arg = rest[0]
+		} else if arg, err = projectDir(arg); err != nil {
+			return err
+		}
+		target := ""
+		if *show {
+			target = *session
+			if target == "" {
+				return errors.New("--show 需要 Lite 会话或 --session UUID")
+			}
+		}
+		return client.Host(ctx, arg, command == "unhost", target)
+	case "invalidate":
+		if len(rest) != 1 {
+			return errors.New("usage: moe invalidate <topic> [--app name] [--user U] [--local]")
+		}
+		name, err := app(false)
+		if err != nil {
+			return err
+		}
+		return client.Invalidate(ctx, name, cli.DataScope{Scope: *scope, User: *userFlag}, rest[0])
 	case "login":
 		server := config.Server
 		if len(rest) > 0 {
@@ -244,7 +297,7 @@ func runRemote(command string, args []string) error {
 			return err
 		}
 		return runData(ctx, client, command, rest, name, dataFlags{
-			scope: cli.DataScope{Scope: *scope, User: *userFlag}, prefix: *prefix, values: *values, out: *outFlag, fileName: *nameFlag,
+			scope: cli.DataScope{Scope: *scope, User: *userFlag}, prefix: *prefix, updatedAfter: *updatedAfter, values: *values, out: *outFlag, fileName: *nameFlag,
 			db: *dbFlag, write: *write, limit: *limit, json: *jsonOut, force: *force, method: *method, body: *bodyFlag,
 			include: *include, headers: headers, dir: *dir,
 		})
@@ -324,6 +377,7 @@ func readSecret() (string, error) {
 }
 
 type dataFlags struct {
+	updatedAfter               int64
 	scope                      cli.DataScope
 	prefix, out, fileName      string
 	db, method, body, dir      string
@@ -350,10 +404,10 @@ func runData(ctx context.Context, client *cli.Client, command string, rest []str
 	}
 	switch command + " " + sub {
 	case "kv ls":
-		if err := need(0, "moe kv ls [--scope app|user] [--user U] [--prefix P] [--values]"); err != nil {
+		if err := need(0, "moe kv ls [--scope app|user] [--user U] [--prefix P] [--updated-after MS] [--values]"); err != nil {
 			return err
 		}
-		return client.KVList(ctx, app, f.scope, f.prefix, f.values)
+		return client.KVListAfter(ctx, app, f.scope, f.prefix, f.values, f.updatedAfter)
 	case "kv get":
 		if err := need(1, "moe kv get <key> [--scope app|user] [--user U]"); err != nil {
 			return err

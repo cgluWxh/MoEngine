@@ -62,6 +62,8 @@ func New(opts Options) *Handler {
 	m := h.mux
 	m.HandleFunc("GET /v1/app", h.app)
 	m.HandleFunc("GET /v1/users/{id}", h.user)
+	m.HandleFunc("/v1/events", h.moe)
+	m.HandleFunc("/v1/events/invalidate", h.moe)
 	m.HandleFunc("/v1/kv/", h.moe)
 	m.HandleFunc("/v1/kv/{scope}", h.moe)
 	m.HandleFunc("/v1/files", h.moe)
@@ -142,7 +144,8 @@ func (h *Handler) moe(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawPath != "" {
 		r2.URL.RawPath = "/_moe" + r.URL.RawPath
 	}
-	h.opts.Moe.ServeMoe(w, r2, &appctx.Call{App: appOf(r), Identity: id, Role: access.RoleOwner, Internal: true})
+	app := appOf(r)
+	h.opts.Moe.ServeMoe(w, r2, &appctx.Call{App: appctx.App{ID: app.ID, Manifest: app.Manifest}, Identity: id, Role: access.RoleOwner, Internal: true})
 }
 
 // ---- cron ----

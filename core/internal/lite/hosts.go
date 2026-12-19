@@ -1,0 +1,436 @@
+package lite
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"moengine/core/internal/access"
+	"moengine/core/internal/appctx"
+	"moengine/core/internal/auth"
+	"moengine/core/internal/identity"
+	"moengine/core/internal/manifest"
+	"moengine/core/internal/moeapi"
+	"moengine/core/internal/static"
+)
+
+// Registered projects are explicit. Never scan the user's work tree or execute build/run.
+type project struct {
+	Name   string `json:"name"`
+	Dir    string `json:"dir"`
+	Title  string `json:"title"`
+	Static string `json:"static"`
+	SPA    bool   `json:"spa"`
+}
+
+func (p project) id() string {
+	sum := sha256.Sum256([]byte(p.Name + "\x00" + p.Dir))
+	return fmt.Sprintf("m-%x", sum[:12])
+}
+
+// Separate origins, same site: Strict app cookies work inside the console iframe.
+func (p project) host() string { return p.id() + "." + host }
+func (p project) root() (string, error) {
+	root, err := filepath.EvalSymlinks(filepath.Join(p.Dir, p.Static))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(p.Dir, root)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", errors.New("static directory escapes project")
+	}
+	return root, nil
+}
+func (p project) call(internal bool) *appctx.Call {
+	return &appctx.Call{
+		App:  appctx.App{ID: p.id(), Manifest: &manifest.Manifest{Name: p.Name, Static: p.Static, SPA: p.SPA}},
+		Role: access.RoleOwner, Internal: internal,
+		Identity: identity.Identity{User: &auth.User{ID: 1, Username: "local"}, Source: identity.Cookie},
+	}
+}
+
+type presentation struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Title       string `json:"title"`
+	AppID       string `json:"appId"`
+	Markdown    bool   `json:"markdown,omitempty"`
+	Closed      bool   `json:"closed,omitempty"`
+	Root        string `json:"root,omitempty"`
+	Resource    string `json:"resource"`
+	Seq         int64  `json:"seq"`
+	Refresh     bool   `json:"refresh,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+	Origin      string `json:"origin,omitempty"`
+	ProjectID   string `json:"projectId,omitempty"`
+	Standalone  bool   `json:"standalone,omitempty"`
+	project     string
+}
+
+type grant struct {
+	name, root string
+	cookie     string
+	tickets    map[string]time.Time
+	ctx        context.Context
+	cancel     context.CancelFunc
+}
+type hosts struct {
+	store     metadata
+	api       *moeapi.Handler
+	console   *loginGate
+	secret    string
+	mu        sync.Mutex
+	projects  map[string]project
+	grants    map[string]*grant
+	workspace func(string) string
+	revision  uint64
+}
+
+func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.Stores) *hosts {
+	h := &hosts{store: m, console: gate, secret: rand.Text(), projects: map[string]project{}, grants: map[string]*grant{}, api: &moeapi.Handler{KV: moeapi.NewKV(stores), Files: moeapi.NewFiles(stores, 200<<20), Logger: slog.Default()}}
+	m.get("projects", &h.projects)
+	mux.HandleFunc("GET /api/lite/workspaces/{session}", h.workbench)
+	mux.HandleFunc("POST /api/lite/workspaces/{session}/members", h.member)
+	mux.HandleFunc("PATCH /api/lite/workspaces/{session}", h.member)
+	mux.HandleFunc("GET /api/lite/document/{id}", h.document)
+	mux.HandleFunc("DELETE /api/lite/tabs/{id}", h.legacyTab)
+	mux.HandleFunc("POST /api/lite/sessions/{session}/reopen/{asset}", h.legacyTab)
+	mux.HandleFunc("GET /api/lite/apps", h.list)
+	mux.HandleFunc("GET /api/lite/library", h.library)
+	mux.HandleFunc("POST /api/lite/apps/{name}/open", h.launch)
+	return h
+}
+
+// Only the CLI can introduce a new association. The console can reopen existing ones.
+func (h *hosts) show(session, name string) error { return h.present(session, name, false) }
+func (h *hosts) present(session, name string, refresh bool) error {
+	if !validID.MatchString(session) {
+		return errors.New("请指定有效的 --session UUID，或在 Lite 对话中执行")
+	}
+	var root string
+	if h.workspace != nil {
+		root = h.workspace(session)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	db := h.store.db
+	if p, ok := h.projects[name]; ok {
+		var existing string
+		if db.QueryRow(`SELECT root FROM workspace_resources WHERE scope=? AND project=? ORDER BY rowid DESC LIMIT 1`, scopeFor(db, session), p.id()).Scan(&existing) == nil {
+			root = existing
+		}
+	}
+	tab, err := h.presentation(root, name)
+	if err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = recordShow(tx, session, tab.project, tab, refresh); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err == nil {
+		h.revision++
+	}
+	return err
+}
+func (h *hosts) panel(session string) presentation {
+	latest, _, _ := h.snapshot(session)
+	return latest
+}
+func (h *hosts) list(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	items := make([]project, 0, len(h.projects))
+	for _, p := range h.projects {
+		items = append(items, p)
+	}
+	h.mu.Unlock()
+	slices.SortFunc(items, func(a, b project) int { return strings.Compare(a.Name, b.Name) })
+	respond(w, items)
+}
+func (h *hosts) register(dir string) (project, error) {
+	var p project
+	if !filepath.IsAbs(dir) {
+		return p, errors.New("expected absolute project directory")
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return p, err
+	}
+	mf, err := manifest.Load(dir, "")
+	if err != nil {
+		return p, err
+	}
+	if mf.HasBackend() || mf.Static == "" {
+		return p, errors.New("目前只支持有 static 且没有 run 的应用，请先自行构建静态资源")
+	}
+	p = project{mf.Name, dir, mf.DisplayName(), mf.Static, mf.SPA}
+	root, err := p.root()
+	if err != nil {
+		return p, err
+	}
+	if rel, e := filepath.Rel(root, filepath.Join(h.store.home, ".moe")); e == nil && filepath.IsLocal(rel) {
+		return p, errors.New("static root must not expose ~/.moe")
+	}
+	if st, e := os.Stat(root); e != nil || !st.IsDir() {
+		return p, errors.New("static directory missing")
+	}
+	return p, nil
+}
+func (h *hosts) update(p project, remove bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	old, exists := h.projects[p.Name]
+	if remove && !exists {
+		return errors.New("应用未登记")
+	}
+	if !remove && exists && old.Dir != p.Dir {
+		return errors.New("同名应用已登记，请先 moe unhost")
+	}
+	next := make(map[string]project, len(h.projects))
+	for k, v := range h.projects {
+		next[k] = v
+	}
+	if remove {
+		delete(next, p.Name)
+	} else {
+		next[p.Name] = p
+	}
+	if err := h.store.put("projects", next); err != nil {
+		return err
+	}
+	h.projects = next
+	if remove {
+		for key, g := range h.grants {
+			if g.name == p.Name {
+				g.cancel()
+				delete(h.grants, key)
+			}
+		}
+	}
+	h.revision++
+	return nil
+}
+func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
+	h.console.mu.Lock()
+	login := h.console.login
+	h.console.mu.Unlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p, ok := h.projects[r.PathValue("name")]
+	root, site := p.Dir, p.host()
+	if id := r.URL.Query().Get("tab"); id != "" {
+		t, found := h.findTab(id)
+		if !found || t.Markdown || t.Name != p.Name {
+			http.NotFound(w, r)
+			return
+		}
+		if t.Root != "" {
+			root = t.Root
+		}
+		site = t.AppID + "." + host
+	}
+	if !ok || (r.URL.Query().Has("appId") && r.URL.Query().Get("appId")+"."+host != site) {
+		http.NotFound(w, r)
+		return
+	}
+	g := h.grants[site]
+	if g == nil || g.ctx.Err() != nil {
+		ctx, cancel := context.WithCancel(login)
+		g = &grant{name: p.Name, root: root, ctx: ctx, cancel: cancel, tickets: make(map[string]time.Time)}
+		h.grants[site] = g
+	}
+	for key, until := range g.tickets {
+		if time.Now().After(until) {
+			delete(g.tickets, key)
+		}
+	}
+	ticket := rand.Text()
+	g.tickets[ticket] = time.Now().Add(30 * time.Second)
+	link := "http://" + site + "/_moe/launch?ticket=" + ticket
+	if r.URL.Query().Has("appId") || r.URL.Query().Has("embed") {
+		respond(w, map[string]string{"url": link})
+		return
+	}
+	http.Redirect(w, r, link, http.StatusSeeOther)
+}
+func (h *hosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Host == host {
+		h.console.ServeHTTP(w, r)
+		return
+	}
+	if r.Host == "127.0.0.1:4533" {
+		h.command(w, r)
+		return
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	h.mu.Lock()
+	g := h.grants[r.Host]
+	var p project
+	if g != nil {
+		p = h.projects[g.name]
+	} else {
+		for _, candidate := range h.projects {
+			if candidate.host() == r.Host {
+				p = candidate
+				break
+			}
+		}
+	}
+	if p.Name == "" {
+		h.mu.Unlock()
+		http.NotFound(w, r)
+		return
+	}
+	if g == nil || g.ctx.Err() != nil {
+		h.mu.Unlock()
+		http.Error(w, "请从 MoEngine Lite 应用页打开", 401)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "frame-ancestors "+origin)
+	ticket := r.URL.Query().Get("ticket")
+	if r.Method == "GET" && r.URL.Path == "/_moe/launch" && time.Now().Before(g.tickets[ticket]) {
+		delete(g.tickets, ticket)
+		if g.cookie == "" {
+			g.cookie = rand.Text()
+		}
+		cookie := g.cookie
+		h.mu.Unlock()
+		http.SetCookie(w, &http.Cookie{Name: "moe_local_app", Value: cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><script>location.replace('/')</script><a href="/">打开应用</a>`)
+		return
+	}
+	cookie, err := r.Cookie("moe_local_app")
+	ok := err == nil && g.cookie != "" && cookie.Value == g.cookie
+	h.mu.Unlock()
+	if !ok {
+		http.Error(w, "请从 MoEngine Lite 应用页打开", 401)
+		return
+	}
+	if origin := r.Header.Get("Origin"); (origin != "" || r.Method != "GET" && r.Method != "HEAD") && origin != "http://"+r.Host {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(g.ctx, cancel)
+	defer stop()
+	r = r.WithContext(ctx)
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/_moe/localfiles/"):
+		if !h.readableRoot(g.root) {
+			http.NotFound(w, r)
+			return
+		}
+		serveLocal(w, r, g.root, strings.TrimPrefix(r.URL.Path, "/_moe/localfiles/"), false)
+	case moeapi.IsClientPath(r.URL.Path):
+		moeapi.ServeClient(w, r)
+	case r.URL.Path == "/_moe/auth/me":
+		respond(w, map[string]any{"user": p.call(false).Identity.User, "role": "owner"})
+	case strings.HasPrefix(r.URL.Path, "/_moe/v1/"):
+		h.api.ServeMoe(w, r, p.call(false))
+	case strings.HasPrefix(r.URL.Path, "/_moe/"):
+		http.NotFound(w, r)
+	default:
+		root, err := p.root()
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if file, ok := static.Lookup(root, r.URL.Path, p.SPA); ok {
+			static.ServeFile(w, r, file)
+		} else {
+			http.NotFound(w, r)
+		}
+	}
+}
+
+func commandError(w http.ResponseWriter, msg string, status int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	respond(w, map[string]string{"error": msg})
+}
+
+// Loopback CLI requests enter the very same service as the browser, so a
+// successful KV commit reaches live subscribers without a cross-process bus.
+func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != "" || r.Header.Get("Authorization") != "Bearer "+h.secret {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	if r.URL.Path == "/api/lite/show" && r.Method == "POST" {
+		var q struct {
+			Session, Name string
+			Refresh       bool
+		}
+		if !decode(w, r, &q) {
+			return
+		}
+		if err := h.present(q.Session, q.Name, q.Refresh); err != nil {
+			commandError(w, err.Error(), 400)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
+	if r.URL.Path == "/api/lite/hosts" && (r.Method == "POST" || r.Method == "DELETE") {
+		var p project
+		if !decode(w, r, &p) {
+			return
+		}
+		remove := r.Method == "DELETE"
+		if !remove {
+			var err error
+			p, err = h.register(p.Dir)
+			if err != nil {
+				commandError(w, err.Error(), 400)
+				return
+			}
+		}
+		if err := h.update(p, remove); err != nil {
+			commandError(w, err.Error(), 409)
+			return
+		}
+		respond(w, p)
+		return
+	}
+	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/api/v1/apps/")
+	name, path, found := strings.Cut(rest, "/moe/")
+	h.mu.Lock()
+	p, exists := h.projects[name]
+	h.mu.Unlock()
+	if !ok || !found || !exists {
+		commandError(w, "应用未登记，请先 moe host", 404)
+		return
+	}
+	if q := r.URL.Query(); q.Has("user") || q.Has("user_id") && q.Get("user_id") != "1" {
+		http.Error(w, "Lite 仅支持用户 1", 400)
+		return
+	}
+	plain, err := url.PathUnescape(path)
+	if err != nil {
+		http.Error(w, "invalid path", 400)
+		return
+	}
+	r.URL.Path = "/_moe/v1/" + plain
+	r.URL.RawPath = "/_moe/v1/" + path
+	h.api.ServeMoe(w, r, p.call(true))
+}

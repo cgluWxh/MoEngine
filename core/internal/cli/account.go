@@ -36,7 +36,7 @@ func (c *Client) Login(ctx context.Context, server string, open bool) error {
 	fmt.Fprintf(c.Out, "打开这个地址，确认页面上的码是 %s：\n\n  %s\n\n", start.UserCode, start.VerifyURL)
 	// 只打开服务器自己的页面。
 	if open && strings.HasPrefix(start.VerifyURL, server+"/") {
-		openBrowser(start.VerifyURL)
+		OpenBrowser(start.VerifyURL)
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(max(start.ExpiresIn, 60))*time.Second)
 	defer cancel()
@@ -64,7 +64,7 @@ func (c *Client) Login(ctx context.Context, server string, open bool) error {
 	}
 }
 
-func openBrowser(url string) {
+func OpenBrowser(url string) {
 	var candidates [][]string
 	switch runtime.GOOS {
 	case "darwin":

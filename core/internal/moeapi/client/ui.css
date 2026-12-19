@@ -1,0 +1,220 @@
+/* Opt-in native controls and small layout primitives. No reset, JS or build step. */
+@layer moe {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--bg);
+    font: 15px/1.55 var(--moe-sans);
+    accent-color: var(--brand-strong);
+    -webkit-font-smoothing: antialiased;
+    --gap: clamp(10px, 2.2vw, 18px);
+  }
+  ::selection {
+    background: var(--brand-soft);
+  }
+  :where(h1, h2, h3, p) {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  :where(h1, h2, h3) {
+    line-height: 1.3;
+    text-wrap: balance;
+  }
+  h1 {
+    font-size: clamp(1.15rem, 3vw, 1.55rem);
+  }
+  h2 {
+    font-size: 1.1rem;
+  }
+  h3 {
+    font-size: 1rem;
+  }
+  a {
+    color: var(--brand-strong);
+    text-underline-offset: 3px;
+  }
+  small,
+  .muted {
+    color: var(--ink-soft);
+    font-size: 0.875em;
+  }
+  code,
+  pre {
+    font-family: var(--moe-mono);
+  }
+  output {
+    color: var(--brand-strong);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  img,
+  video,
+  canvas {
+    max-width: 100%;
+  }
+  :where(button, input, select, textarea) {
+    font: inherit;
+    color: inherit;
+    min-width: 0;
+    max-width: 100%;
+  }
+  :where(
+    button,
+    select,
+    textarea,
+    input:not([type='range'], [type='checkbox'], [type='radio'], [type='color'], [type='file'], [type='hidden'])
+  ) {
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    padding: 0.48em 0.8em;
+  }
+  :where(textarea, input[type='text'], input[type='search'], input[type='email'], input[type='password']) {
+    width: 100%;
+  }
+  textarea {
+    resize: vertical;
+  }
+  :where(button, select, summary, input[type='range'], input[type='checkbox'], input[type='radio']) {
+    cursor: pointer;
+  }
+  :where(input[type='range']) {
+    width: 100%;
+    margin-inline: 0;
+  }
+  :where(input[type='checkbox'], input[type='radio']) {
+    width: 1.1em;
+    height: 1.1em;
+    vertical-align: -0.15em;
+  }
+  :focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--brand) 55%, transparent);
+    outline-offset: 2px;
+  }
+  button,
+  .secondary {
+    font-weight: 550;
+    line-height: 1.4;
+    color: var(--ink-soft);
+  }
+  button.primary,
+  button[aria-pressed='true'] {
+    background: var(--brand-strong);
+    border-color: var(--brand-strong);
+    color: white;
+  }
+  :disabled {
+    opacity: 0.52;
+    cursor: not-allowed;
+  }
+  @media (hover: hover) {
+    button:hover:not(:disabled) {
+      box-shadow: var(--moe-card);
+      border-color: var(--brand);
+    }
+    button:not(.primary, [aria-pressed='true']):hover:not(:disabled) {
+      background: var(--surface-2);
+    }
+    :where(input, select, textarea):hover:not(:disabled) {
+      border-color: var(--brand);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    button {
+      transition:
+        background-color 0.15s,
+        box-shadow 0.15s,
+        border-color 0.15s;
+    }
+  }
+  .page,
+  .stage,
+  .stack,
+  .grid {
+    display: grid;
+    gap: var(--gap);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .page,
+  .stage {
+    width: min(100%, 1120px);
+    margin-inline: auto;
+    padding: var(--gap);
+  }
+  .page,
+  .stack {
+    align-content: start;
+  }
+  .row,
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--column, 220px)), 1fr));
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--moe-radius);
+    padding: var(--gap);
+    box-shadow: var(--moe-card);
+  }
+  :where(.stack, .grid, .row, .toolbar, .stage, .page) > * {
+    min-width: 0;
+  }
+  /* Exactly three regions: controls, visualization, caption. Scroll only if genuinely too short. */
+  .stage {
+    height: 100vh;
+    height: 100dvh;
+    grid-template-rows: auto minmax(180px, 1fr) auto;
+  }
+  .stage > :nth-child(2), .viewport, .split, .scroll {
+    min-width: 0;
+    min-height: 0;
+  }
+  .scroll { overflow: auto; overscroll-behavior: contain; }
+
+  /* Only infer a viewport for media-only stage bodies. Custom layouts keep
+     their own sizing. Each plot gets a track, not the entire stage height. */
+  :where(.viewport, .split, .stage > :nth-child(2):has(> :is(canvas, svg, video, img)):not(:has(> :not(canvas, svg, video, img)))) {
+    display: grid;
+    grid-auto-rows: minmax(0, 1fr);
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--gap);
+    container: moe-plot / size;
+  }
+  :where(.viewport, .split) > * { min-width: 0; min-height: 0; }
+  /* Query the actual plot area after controls, captions and padding. */
+  @container moe-plot (aspect-ratio >= 7/5) {
+    :where(.viewport, .split, .stage > :nth-child(2)) > :nth-child(2):last-child {
+      grid-column: 2;
+      grid-row: 1;
+    }
+  }
+  .fit,
+  :where(.viewport, .split, .stage > :nth-child(2)) > :is(canvas, svg, video, img) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    /* Keep a plot inside its own grid cell even with app-level height:auto. */
+    max-height: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 0;
+    place-self: center;
+    object-fit: contain;
+  }
+  @media (max-height: 540px) {
+    body {
+      --gap: 8px;
+    }
+  }
+}

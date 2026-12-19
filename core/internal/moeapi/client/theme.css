@@ -1,0 +1,27 @@
+:root {
+  --bg: #fff8fa;
+  --surface: #ffffff;
+  --surface-2: #fbeef2;
+  --ink: #49353c;
+  --ink-soft: #6b505b;
+  --muted: #94727e;
+  --line: #f0dae1;
+  --line-strong: #e7cbd4;
+  --brand: #bd6c8d;
+  --brand-strong: #a84f6b;
+  --brand-soft: #f8dce5;
+  --ok: #27825b;
+  --ok-soft: #dcf1e6;
+  --warn: #a36a16;
+  --warn-soft: #f9ebd2;
+  --danger: #bd3e58;
+  --danger-soft: #f9dbe1;
+  --shadow-rgb: 139 72 101;
+  --moe-sans:
+    Inter, ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif;
+  --moe-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --moe-card: 0 1px 2px rgb(var(--shadow-rgb) / 6%), 0 4px 14px rgb(var(--shadow-rgb) / 5%);
+  --moe-lift: 0 2px 4px rgb(var(--shadow-rgb) / 8%), 0 10px 28px rgb(var(--shadow-rgb) / 11%);
+  --moe-pop: 0 14px 44px rgb(92 40 56 / 24%);
+  --moe-radius: 18px;
+}

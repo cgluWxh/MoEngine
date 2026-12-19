@@ -1,10 +1,12 @@
 # 数据放哪里
 
+Lite 网页直接用内置浏览器 SDK：在 `<script type="module">` 中写 `import { createClient } from '/_moe/client.mjs'` 和 `const moe = createClient()`，后续复用该实例。普通脚本可改用 `<script src="/_moe/client.js"></script>` 和 `const moe = Moe.createClient()`。这些 URL 由运行中的服务提供，不是本机文件；无需项目源码、安装包或搜索磁盘。网页向对话提问或提交结果用 `moe.chat.request()`，见下方「应用内 Ask AI」。
+
 三种存储，按需选：
 
 | 存储 | 适合 | 限制 |
 |---|---|---|
-| **KV** | 小块 JSON：设置、草稿、每个用户一条记录 | 值 ≤ 1 MiB，key ≤ 512 字节；按 key 存取，只能按前缀列举，没有查询和关联 |
+| **KV** | 小块 JSON：设置、草稿、每个用户一条记录 | 值 ≤ 1 MiB，key ≤ 512 字节；按 key 存取，支持前缀和更新时间过滤，不支持关联 |
 | **Files** | 用户上传的文件、图片、附件 | 单个 ≤ 200 MiB；按内容去重 |
 | **`DATA_DIR`（后端自己的数据）** | 要查询、排序、关联的结构化数据；SQLite；后端生成的文件 | 需要写后端；没有平台提供的迁移工具 |
 
@@ -33,6 +35,26 @@ HTTP 接口（前端用 `/_moe/v1`，同样的接口后端用 `$MOE_INTERNAL_URL
 | `GET /_moe/v1/kv/{user,app}?prefix=&cursor=&limit=&values=1` | 按 key 排序分页，每页最多 1000 条；`values=1` 带上值 |
 
 每个值有版本号。条件写：`If-Match: <version>` 只在版本没变时写（防止覆盖别人的改动），`If-None-Match: *` 只在不存在时写，冲突返回 412。
+
+`kv.list({ updatedAfter: ms })` 和 `kv.all({ prefix, updatedAfter: ms })` 对应 HTTP `updated_after`、CLI `moe kv ls --updated-after MS`。筛选 `updated_at > ms`（Unix 毫秒）的现存记录，仍按 key 翻页。没有删除历史；并发修改、同毫秒更新都可能漏掉，不能当作同步游标。
+
+### 订阅变更
+
+登录后同源网页共用一条 `GET /_moe/v1/events` SSE。先订阅再读取；初次连接、重连、恢复前台及事件积压时都会收到 `{type:'sync'}`，需要重新读数据。不主动调用模型、不重载整个页面。事件不持久化，可能合并或重复，不要根据通知直接增减计数。
+
+```js
+let generation = 0
+const stop = kv.subscribe(async event => {
+  const current = ++generation
+  const draft = await kv.get('draft')
+  if (current === generation) renderPreview(draft) // 不覆盖正在编辑的输入框
+}, { key: 'draft' }) // 也可用 { prefix: 'note/' } 或省略条件
+const off = moe.subscribe('analysis', loadAnalysis) // 默认 user
+await moe.invalidate('analysis') // 文件或其他数据库已提交后，显式通知重读
+// 页面卸载时 stop(); off()
+```
+
+KV 事件仅包含 `{type:'kv', scope, key, op:'put'|'delete'}`，主题事件为 `{type:'topic',scope,topic}`。`user` 只通知本人；`app` 事件只给能列举共享键的成员和 owner，普通访客即使能按 key 读也不能订阅共享键名。主题可传 `{scope:'app'}`，发送共享主题还要求写权限。后端可 `POST $MOE_INTERNAL_URL/v1/events/invalidate?user_id=1`，JSON 为 `{"scope":"user","topic":"analysis"}`，带内部 token；共享主题不传 user_id。跨域 token SDK 不支持订阅。
 
 ### 前端写 KV 要注意
 
@@ -63,6 +85,38 @@ img.src = moe.files.url(f.id)
 - 每条数据存**用户 ID**（`X-Moe-User-Id`）作为归属，不要存用户名。
 - 缓存和能重新生成的临时文件不要放进 `DATA_DIR`，它整个被备份。放应用目录里的 `cache/` 之类（部署换目录时会丢，没关系）。
 - 应用目录是只读的代码，部署会整个换掉；往那里写的东西会丢。
+
+## 本地工作台
+
+先运行 `moe zerg`，再从已构建的静态应用目录执行 `moe host`，在应用页打开。`moe kv`、`moe files` 和 `moe invalidate` 加 `--local` 才会走 Lite；它与 `moe dev`、云端数据分开。CLI 默认是共享 app 作用域，JS SDK 默认是私有 user 作用域。对应 `moe.kv('user')` 要用 `moe kv set draft '"hello"' --local --user 1`。非 KV 数据更新后可以 `moe invalidate analysis --local --user 1` 提示网页重读，云端则去掉 `--local` 并指定真实用户。不要把敏感内容放在主题名里。
+
+### 在 Lite 对话旁展示应用
+
+Lite 启动的 Claude 进程会收到 `MOE_CLI`（当前 moe 可执行文件路径）和 `MOE_CHAT_SESSION`（当前会话 ID）。要展示用户要求制作的页面，在独立目录写 `moe.yaml` 和 `web/index.html`，例如 `name: live-note`、`static: web`。不要把整个工作目录当作静态根目录。
+
+```bash
+"$MOE_CLI" host ./live-note --show                # 登记并请求当前会话展示
+"$MOE_CLI" kv set text '"新的内容"' --local --app live-note
+"$MOE_CLI" show live-note                          # 已登记的应用可再次展示
+```
+
+普通终端可用 `moe show <name> --session <UUID>` 或 `moe host <dir> --show --session <UUID>`，UUID 取自 `/console/chat/<UUID>`。未指定会话时不猜最近活跃的对话。`moe host` 不加 `--show` 仍只登记；`moe unhost <name>` 取消登记。数据更新只写 KV，不要每次再 show。程序改动后可再次 show，已打开的同一应用会提示用户选择是否刷新。应用本身只用同源 SDK，不传递会话 ID、CLI 凭证或聊天内容。
+
+### 应用内 Ask AI（Lite 工作台）
+
+只在用户点击提问时调用 `moe.chat.request`。应用提交问题与当时的必要资料，不要把整个题库、凭证或无关个人数据发过去。宿主展示可编辑的确认窗，用户可以选择当前、已有或新建对话和模型。取消不会调用 Claude；确认后忙时排队，回答只显示在 Chat。不要在应用里再实现聊天记录或运行管理。
+
+```js
+const moe = createClient() // 从 /_moe/client.mjs 导入 createClient
+const receipt = await moe.chat.request({
+  message: '为什么不能选 B？',
+  target: 'topic', topic: 'chapter:3', title: '第三章讨论',
+  context: { question: '…', choices: ['…', '…'], answer: 'B' },
+})
+// receipt.status: accepted / cancelled / busy / unknown
+```
+
+`message` 必填（上限 8000 个 UTF-16 代码单元），`context` 可省略，支持文本、JSON 对象或数组，UTF-8 上限 4 MiB。超过 16 KiB 时，确认后宿主自动生成本机附件，不必自行落盘。`target` 只是推荐：默认 `current` 优先推荐已关联的当前对话，无关的并排对话不会自动接收资料，`return` 交回发起展示的对话，`new` 建相关讨论，`topic` 按稳定的 `topic` 键（最多 128 个 UTF-16 单元）续聊，`title` 可给建议标题。首次确认新建主题讨论才绑定；改选已有对话只转发本次。accepted 只代表已提交，不代表执行完成。unknown 或连接失败时先检查对话，不自动重发。从 Lite 的应用列表独立打开也能提问；无关联时建议新建对话。脱离工作台的独立浏览器页面不能提问，捕获 `panel_required` 并提示用户从 Lite 打开。示例见 `examples/quiz`。
 
 ## 查看和修改线上数据（调试用）
 

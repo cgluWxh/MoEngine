@@ -48,9 +48,10 @@ var appMigrations = []string{
 const idleConnTimeout = 5 * time.Minute
 
 type Stores struct {
-	root string
-	mu   sync.Mutex
-	dbs  map[string]*sql.DB
+	events broker
+	root   string
+	mu     sync.Mutex
+	dbs    map[string]*sql.DB
 }
 
 func NewStores(dataDir string) *Stores {

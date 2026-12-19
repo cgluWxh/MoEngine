@@ -1,6 +1,8 @@
 // MoEngine 浏览器客户端 v1：登录状态、KV、Files、跨域 SSO。
 // 同一份源码以两种形式提供：/_moe/client.mjs（ES 模块）和 /_moe/client.js（脚本，全局变量 Moe）。
 // 接口只增不改。
+// client.go appends the global or ESM export referencing Moe at embed time.
+// eslint-disable-next-line no-unused-vars
 const Moe = (() => {
   'use strict';
 
@@ -15,6 +17,30 @@ const Moe = (() => {
   }
 
   const sameOrigin = (url) => typeof location !== 'undefined' && new URL(url, location.href).origin === location.origin;
+
+  // One cookie-authenticated stream per app page, including multiple clients.
+  const listeners = new Set();
+  let stream;
+  function deliver(listener, event) {
+    try { Promise.resolve(listener(event)).catch(console.error); } catch (err) { console.error(err); }
+  }
+  function dispatch(event) { for (const listener of [...listeners]) deliver(listener, event); }
+  function visible() { if (!document.hidden) dispatch({ type: 'sync' }); }
+  function subscribe(listener) {
+    if (!stream) {
+      stream = new EventSource('/_moe/v1/events');
+      stream.onmessage = ({ data }) => dispatch(JSON.parse(data));
+      document.addEventListener('visibilitychange', visible);
+    } else if (stream.readyState === EventSource.OPEN) {
+      queueMicrotask(() => { if (listeners.has(listener)) deliver(listener, { type: 'sync' }); });
+    }
+    listeners.add(listener);
+    return () => {
+      if (!listeners.delete(listener) || listeners.size) return;
+      stream.close(); stream = undefined;
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }
 
   /**
    * createClient(options)
@@ -75,6 +101,12 @@ const Moe = (() => {
       return text ? `?${text}` : '';
     };
 
+    function watch(match, callback) {
+      if (tokenMode) throw new Error('subscriptions require same-origin cookie authentication');
+      if (typeof callback !== 'function') throw new TypeError('expected a change callback');
+      return subscribe(event => { if (event.type === 'sync' || match(event)) return callback(event); });
+    }
+
     function kv(scope = 'user') {
       if (scope !== 'user' && scope !== 'app') throw new Error('scope must be user or app');
       const base = `/_moe/v1/kv/${scope}`;
@@ -103,15 +135,18 @@ const Moe = (() => {
           return request('DELETE', `${base}/${enc(key)}`, { headers: ifVersion ? { 'If-Match': String(ifVersion) } : {} });
         },
         /** 一页：{ items: [{key, version, updated_at, value?}], next_cursor }。 */
-        list({ prefix, cursor, limit, values } = {}) {
-          return request('GET', base + qs({ prefix, cursor, limit, values: values ? 1 : undefined }));
+        list({ prefix, cursor, limit, values, updatedAfter } = {}) {
+          return request('GET', base + qs({ prefix, cursor, limit, updated_after: updatedAfter, values: values ? 1 : undefined }));
+        },
+        subscribe(callback, { key, prefix = '' } = {}) {
+          return watch(e => e.type === 'kv' && e.scope === scope && (key === undefined || key === e.key) && e.key.startsWith(prefix), callback);
         },
         /** 自动翻页，返回全部条目（默认带值）。 */
-        async all({ prefix, values = true } = {}) {
+        async all({ prefix, values = true, updatedAfter } = {}) {
           const out = [];
           let cursor = '';
           do {
-            const page = await this.list({ prefix, cursor, limit: 1000, values });
+            const page = await this.list({ prefix, cursor, limit: 1000, values, updatedAfter });
             out.push(...page.items);
             cursor = page.next_cursor;
           } while (cursor);
@@ -165,11 +200,60 @@ const Moe = (() => {
 
     const currentPath = () => (typeof location !== 'undefined' ? location.pathname + location.search + location.hash : '/');
 
+    // Only a Lite panel may propose a question. The host owns selection,
+    // confirmation and execution; never put conversation IDs in the app.
+    let asking = false;
+    const chat = {
+      async request({ message, context = '', target = 'current', topic = '', title = '' } = {}) {
+        if (tokenMode || typeof window === 'undefined' || window.parent === window ||
+            !/^m-[a-f0-9]{24}\.app\.localhost:4533$/.test(location.host)) {
+          throw new MoeError(0, 'panel_required', '请从 MoEngine Lite 对话分栏中打开应用');
+        }
+        if (asking) throw new MoeError(0, 'busy', '已有提问等待确认');
+        if (typeof message !== 'string' || !message.trim() || message.length > 8000 ||
+            !['current', 'return', 'topic', 'new'].includes(target) ||
+            typeof topic !== 'string' || topic.length > 128 || (target === 'topic' && !topic.trim()) ||
+            typeof title !== 'string' || title.length > 256 ||
+            !(typeof context === 'string' || context && typeof context === 'object')) {
+          throw new MoeError(400, 'invalid_request', '请检查问题和上下文长度');
+        }
+        const raw = typeof context === 'string' ? context : JSON.stringify(context);
+        if ((!raw && typeof context !== 'string') || new TextEncoder().encode(raw).length > 4194304)
+          throw new MoeError(400, 'invalid_request', '参考资料超过 4 MiB 或无法序列化');
+        if (typeof context !== 'string') context = JSON.parse(raw);
+        const host = 'http://app.localhost:4533';
+        const id = crypto.randomUUID();
+        asking = true;
+        try {
+          return await new Promise((resolve, reject) => {
+            const cleanup = () => { clearTimeout(timer); window.removeEventListener('message', receive); };
+            const receive = (event) => {
+              const data = event.data;
+              if (event.source !== window.parent || event.origin !== host || data?.type !== 'moe.chat.receipt.v1' || data.id !== id) return;
+              if (data.status === 'pending') { clearTimeout(timer); return; }
+              if (!['accepted', 'cancelled', 'busy', 'unknown'].includes(data.status)) return;
+              cleanup(); resolve({ status: data.status });
+            };
+            const timer = setTimeout(() => { cleanup(); reject(new MoeError(0, 'unavailable', '工作台未响应，请检查后再试')); }, 10000);
+            window.addEventListener('message', receive);
+            window.parent.postMessage({ type: 'moe.chat.request.v1', id, message, context, target, topic, title }, host);
+          });
+        } finally { asking = false; }
+      },
+    };
+
     const client = {
       baseUrl,
+      chat,
       request,
       kv,
       files,
+      subscribe(topic, callback, { scope = 'user' } = {}) {
+        return watch(e => e.type === 'topic' && e.scope === scope && e.topic === topic, callback);
+      },
+      invalidate(topic, { scope = 'user' } = {}) {
+        return request('POST', '/_moe/v1/events/invalidate', { body: { scope, topic } });
+      },
       /** { user: {id, username, is_admin, timezone} | null, role }。 */
       me() { return request('GET', '/_moe/auth/me'); },
       /** 当前用户，未登录时为 null（不跳转）。 */

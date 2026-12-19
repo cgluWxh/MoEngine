@@ -42,9 +42,39 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 
 控制台：`<平台地址>/console/`（新界面，React，源码在 `web/`，见下面“控制台前端”）。通知、应用、设置、管理四页都在新界面里。
 
+## MoEngine Lite
+
+`moe zerg` 只启动回环服务 `http://app.localhost:4533`，端口被占用即退出。它与 Core 共用 `internal/console` 的静态资源与图标，通过 `/api/v1/console` 选择入口；Lite 不启动平台数据库、管理员登录、Web Push 或应用后端。调试 Lite 用构建后的控制台，不把会重写 Origin 的 Vite 开发代理指向 Lite。
+
+**认证与内容。** 一次性凭证在登录 URL 的 fragment 中，两分钟内有效，页面先清除地址栏再 POST 交换。登录态只在当前进程中有效，使用 host-only、HttpOnly、SameSite=Strict Cookie，校验 Host 与写请求 Origin。退出本机登录会使所有本机控制台登录失效，断开 SSE，不中断 Claude。Cookie 不按端口隔离，勿在同一主机名的其他端口运行不可信服务。后续生成应用必须使用独立 Host，不能继承控制台权限。前端使用 agent-mini 的 MIT Markdown 渲染器（`web/src/chat/vendor/`，许可证随控制台分发），用 DOMPurify 按白名单净化后插入 DOM；不直接访问模型回复里的本机路径、不自动加载远程媒体。
+
+**状态与执行。** `~/.moe/lite.db` 以本机 owner 1 保存文本草稿、引用、目录设置、置顶归档、模型窗口和订阅额度快照。草稿带版本号，冲突不覆盖；图片仅留在当前页面，提交后由 Claude 保管。模型与强度偏好、上次会话 ID 保存在当前浏览器。额度仅取最近一次 CLI 上报，首版假定一个官方订阅，不主动请求模型刷新，切换账号后快照可能过时。历史从 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）的 `projects` 读取，不改写 JSONL。仅管理本服务发起的轮次，不检测终端同时写入，切回原生 CLI 前请等当前任务和队列结束。
+
+每轮用独立的 `claude -p`，新建传 `--session-id`，继续传 `--resume`，始终使用 `--permission-mode auto`。Auto 不是操作系统沙箱，首版无网页审批或自动放宽权限。同一会话串行，服务内用消息 ID 去重。启动时固定历史文件偏移，SSE 最多每 90ms 发送一次可替换的当前轮快照，重连重新取得快照，结束后切回落盘历史。未实现服务崩溃恢复、远程访问或多用户隔离。
+
+### Lite 本地托管与实时事件
+
+`moe host [目录]` 将已构建的静态项目登记到运行中的 `moe zerg`，清单需要 `name` 和 `static`，可选 `spa: true`。只读取显式登记的目录，忽略公网 hosts 和访问模式，不运行 build、dev、run；带 run 的项目暂不支持。文件变化直接从磁盘读取，修改清单后需重新登记。`moe unhost <name>` 撤销授权和登记，但不删除项目或业务数据。同名不同目录需先取消旧登记；本版用清单名和规范化目录的哈希作本机身份，移动目录会产生新的命名空间，尚未实现迁移。
+
+登记表在 `~/.moe/lite.db`，KV 和 Files 使用 `~/.moe/data/moe/<本机身份>/`。控制台通过 POST 为指定 Host 签发 30 秒一次性票据，应用在独立的 `m-<标识>.app.localhost:4533` 下换取自己的 HttpOnly Cookie。注销控制台或取消登记会断开旧订阅。应用无权访问 Chat 和控制台 API，不能假定 Host 本身代表已授权。只把可信项目的公开构建目录作为 static，应用代码以该应用本地 owner 身份读写数据。
+
+CLI 的 `--local` 显式使用 `127.0.0.1:4533` 与进程级 `~/.moe/zerg.token`，不读取云端配置，不把控制凭据下发到网页。所有支持的写入都经过同一服务实例的 `moeapi.Stores`。Core、Lite 和 `moe dev` 的订阅各自独立，直接操作 SQLite 或另一进程的写入不会广播。`/_moe/v1/events` 只传变更提示，慢客户端积压时改发 `sync`。15 秒心跳，约两分钟后正常断开并由 EventSource 重连鉴权，Core 应用网关在实际投递变更时还会复核身份和角色。反向代理要禁用 SSE 缓冲。用法见 `moe guide data`。
+
+### Chat 展示请求
+
+`moe host --show` 先登记，再和 `moe show` 走同一个只允许本机 CLI 调用的展示接口。`--session` 优先，否则取 Claude 子进程的 `MOE_CHAT_SESSION`。`lite.db` 在事务中一次性迁移旧 tabs/panels，原 JSON 保留。Markdown 只记录来源和文档引用；首次展示应用才建立隐式工作区，增加相关对话后原地升为分组。工作区键沿用首个会话 UUID，成员关系独立于归档。每次展示记录来源，`show --refresh` 仅提示更新并沿用上一次邀请的返回目标。应用使用记录绑定项目、原工作目录和数据身份；本阶段新任务复用仍共享应用 KV/Files，不提供独立数据副本。
+
+`/_moe/localfiles/<路径>` 是认证应用的只读文件流（GET、HEAD、Range），不占用普通网站路径。独立启动使用项目目录；从对话展示时绑定展示当时的工作目录，按应用和目录隔离浏览器来源与授权，平台 KV/Files 仍按原应用共享。目录本身、隐藏路径、符号链接及越界请求不可读。应用脚本可读普通源码和数据，不只媒体；只对可信应用使用，避免把敏感文件放在工作目录。关闭标签不是撤权；注销或 unhost 撤销相应授权。Markdown 从受认证的控制台文档接口读取，图片相对源文件解析，不把网页代码托管在控制台来源。
+
+控制台重新向服务申请单次票据再挂载 iframe。应用在控制台下级域名上独立成源，与控制台同站以便嵌入时使用 Strict Cookie；旧的 `m-<标识>.localhost` 地址不再使用。控制台 CSP 限制可嵌入来源，应用仅允许控制台作为祖先，iframe sandbox 不开放顶层导航。应用页不接收 Chat 订阅、不参与会话鉴权。应用数据变更只走自身 SSE，同一应用的新展示请求只提示刷新，切换移动端视图时保留 iframe。没有通用 RPC、自动执行回调或 HMR。
+
+### iframe 提问协议（试验）
+
+`moe.chat.request({message, context})` 通过 `moe.chat.request.v1` 向精确的 Lite 控制台 Origin 发提议。父页面核对 iframe 的实际窗口和签发票据的 Origin，不接受子页面提供的会话 ID、模型、身份或批准标志。一次只显示一个工作台 `<dialog>`；用户确认后宿主生成独立 CID，把编辑后的问题和引用资料作为一条普通消息交给已有的 Chat 发送接口，保留原有草稿。子页面只能收到匹配请求 ID 的 `moe.chat.receipt.v1` 状态，不回传目标、编辑内容、历史或模型输出。请求不自动重试，回执去重只在当前面板生命周期内保留最近 128 个 ID。`/api/lite/ask/resolve` 只读推荐 current（默认）、return、topic 或 new；submit 复用 Chat 队列，按 CID 去重。首次确认新建主题讨论才写入 `(resource,topic)` 绑定，改选既有对话不合并工作区。资料超过 16 KiB 时以私有文件保留在 `~/.moe/attachments/<session>/`，消息只写文件引用，不自动清理。没有独立页面弹窗、后台提问权限或自动执行授权。
+
 ## 控制台前端
 
-源码在仓库根的 `web/`（React + Vite + TypeScript + Tailwind v4 + Radix + TanStack Query + motion）。产物输出到 `core/internal/platform/webdist/`（不进 git），由 `go:embed` 打进 `moe-core`；没构建时 `/console/` 提示“前端还没构建”，`go build` 和 `go test` 照常能过。
+源码在仓库根的 `web/`（React + Vite + TypeScript + Tailwind v4 + Radix + TanStack Query + motion）。产物输出到 `core/internal/console/webdist/`（不进 git），由 `go:embed` 打进 `moe-core` 和 `moe`；没构建时 `/console/` 提示“前端还没构建”，`go build` 和 `go test` 照常能过。
 
 ```bash
 ./run.sh              # 构建前端、moe-core 和 moe，然后在本机运行 moe-core（本地测试）
@@ -59,7 +89,8 @@ yarn typecheck && yarn test
 - 路由是路径路由（`/console/apps/<名字>/logs`），未知路径回退到 `index.html`；带 hash 的资源永久缓存，构建时预压缩成 gzip，core 按 `Accept-Encoding` 直接返回。
 - service worker、manifest 和图标仍由 core 在 `/console/sw.js` 等固定路径提供（已有的 Web Push 订阅绑在上面），前端不能改这几个路径。
 - 登录、设备确认、账号设置这几个页面仍是后端渲染（`templates/`）。
-- 颜色、阴影、圆角是 `web/src/index.css` 里的语义变量，以后做暗色模式在 `[data-theme='dark']` 下重新定义即可。
+- 控制台与应用共享 `core/internal/moeapi/client/theme.css`，控制台通过 `web/src/index.css` 对接 Tailwind；应用按需引入 `/_moe/theme.css`（仅变量）或 `/_moe/ui.css`（含主题、原生控件、分栏布局），无需构建。Chat 和 Markdown 文档共用本地 KaTeX，在 Markdown 净化后排版，禁用可信 HTML。
+- Lite 的 Chat SSE 只携带工作区版本号，资源另行读取。浏览器全局保存左右两组标签、选中项、布局和处理过的展示序号。`/api/lite/library` 返回已登记项目和历史使用记录，不含目录授权或启动票据。应用标签按使用记录区分，同一项目可以在不同任务目录打开；从应用入口独立打开仍使用项目目录。切换任意对话只重建左侧；两边列表均为浮层，手机底栏切换应用和对话。并排不建立关联，Ask 优先使用已关联的当前对话，否则推荐原展示来源或新建。关闭标签不删除资源，不影响其他设备。业务数据必须落在 Go 端 KV、Files 或明确选定的文件，不用浏览器持久化。
 - 页面出错时会直接显示错误和堆栈，可以一键复制。
 - 电脑：左侧栏 + 应用列表/详情分栏；手机：底部标签栏、列表和详情各占一页，弹窗和“更多操作”变成底部抽屉。
 

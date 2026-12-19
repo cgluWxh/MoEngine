@@ -12,35 +12,58 @@ import (
 //go:embed client/client.js
 var clientSource []byte
 
+//go:embed client/theme.css
+var themeSource []byte
+
+//go:embed client/ui.css
+var uiSource []byte
+
 type asset struct {
 	body []byte
 	etag string
 }
 
-func newAsset(suffix string) asset {
-	body := append(bytes.Clone(clientSource), []byte(suffix)...)
+func newAsset(body []byte) asset {
 	sum := sha256.Sum256(body)
 	return asset{body: body, etag: `"` + hex.EncodeToString(sum[:8]) + `"`}
 }
 
 var (
-	scriptAsset = newAsset("\nglobalThis.Moe = Moe;\n")
-	moduleAsset = newAsset("\nexport default Moe;\nexport const { createClient, ssoLogin, gmFetch, MoeError } = Moe;\n")
+	scriptAsset = newAsset(append(bytes.Clone(clientSource), "\nglobalThis.Moe = Moe;\n"...))
+	moduleAsset = newAsset(append(bytes.Clone(clientSource), "\nexport default Moe;\nexport const { createClient, ssoLogin, gmFetch, MoeError } = Moe;\n"...))
+	themeAsset  = newAsset(themeSource)
+	uiAsset     = newAsset(append(bytes.Clone(themeSource), uiSource...))
 )
 
 // IsClientPath 报告 path 是否是浏览器客户端。客户端不需要登录也能下载。
-func IsClientPath(path string) bool { return path == "/_moe/client.js" || path == "/_moe/client.mjs" }
+func IsClientPath(path string) bool {
+	switch path {
+	case "/_moe/client.js", "/_moe/client.mjs", "/_moe/theme.css", "/_moe/ui.css":
+		return true
+	}
+	return false
+}
 
-// ServeClient 提供 /_moe/client.js（脚本，全局 Moe）和 /_moe/client.mjs（ES 模块）。
+// ServeClient provides the SDK, shared theme and opt-in native UI styles.
 func ServeClient(w http.ResponseWriter, r *http.Request) {
 	a := scriptAsset
-	if r.URL.Path == "/_moe/client.mjs" {
+	kind := "text/javascript; charset=utf-8"
+	switch r.URL.Path {
+	case "/_moe/client.mjs":
 		a = moduleAsset
+	case "/_moe/theme.css":
+		a, kind = themeAsset, "text/css; charset=utf-8"
+	case "/_moe/ui.css":
+		a, kind = uiAsset, "text/css; charset=utf-8"
 	}
 	h := w.Header()
-	h.Set("Content-Type", "text/javascript; charset=utf-8")
+	h.Set("Content-Type", kind)
 	h.Set("Cache-Control", "no-cache")
 	h.Set("ETag", a.etag)
-	h.Set("Access-Control-Allow-Origin", "*")
+	// Public immutable SDK bytes are also imported by external ESM clients.
+	// Wildcard CORS is deliberately anonymous; never enable credentials here.
+	const publicAssetsOrigin = "*"
+	h.Del("Access-Control-Allow-Credentials")
+	h.Set("Access-Control-Allow-Origin", publicAssetsOrigin)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(a.body))
 }

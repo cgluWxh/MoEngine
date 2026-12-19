@@ -23,6 +23,7 @@ plans/
 
 # web console build output (yarn build, see run.sh); only the placeholder is tracked
 core/internal/platform/webdist/*
-!core/internal/platform/webdist/.gitkeep
+core/internal/console/webdist/*
+!core/internal/console/webdist/.gitkeep
 web/node_modules/
 web/.vite/

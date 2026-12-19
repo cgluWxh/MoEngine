@@ -43,6 +43,10 @@ func (h *Handler) ServeMoe(w http.ResponseWriter, r *http.Request, call *appctx.
 		return
 	}
 	switch {
+	case rest == "events":
+		h.events(w, r, call)
+	case rest == "events/invalidate":
+		h.invalidate(w, r, call)
 	case rest == "kv/user" || rest == "kv/app":
 		h.kvList(w, r, call, strings.TrimPrefix(rest, "kv/"))
 	case strings.HasPrefix(rest, "kv/user/") || strings.HasPrefix(rest, "kv/app/"):
@@ -138,7 +142,16 @@ func (h *Handler) kvList(w http.ResponseWriter, r *http.Request, call *appctx.Ca
 	}
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	items, next, err := h.KV.List(r.Context(), call.App.ID, sc.owner, q.Get("prefix"), q.Get("cursor"), limit, q.Get("values") == "1")
+	var after int64
+	if q.Has("updated_after") {
+		v, err := strconv.ParseInt(q.Get("updated_after"), 10, 64)
+		if err != nil || v < 0 {
+			writeError(w, 400, "invalid_updated_after", "updated_after must be Unix milliseconds")
+			return
+		}
+		after = v
+	}
+	items, next, err := h.KV.ListAfter(r.Context(), call.App.ID, sc.owner, q.Get("prefix"), q.Get("cursor"), limit, q.Get("values") == "1", after)
 	if err != nil {
 		h.fail(w, err)
 		return

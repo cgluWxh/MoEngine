@@ -22,6 +22,7 @@ import (
 	"moengine/core/internal/applog"
 	"moengine/core/internal/apps"
 	"moengine/core/internal/auth"
+	"moengine/core/internal/console"
 	"moengine/core/internal/cron"
 	"moengine/core/internal/deploy"
 	"moengine/core/internal/identity"
@@ -35,7 +36,7 @@ import (
 //go:embed templates/*.html
 var templateFiles embed.FS
 
-// pwa 是 /console/ 下的 service worker、manifest 和图标。路径不能变：已有的 WebPush 订阅绑在 /console/sw.js 上。
+// pwa 是 /console/ 下的 service worker 和 manifest。路径不能变：已有的 WebPush 订阅绑在 /console/sw.js 上。
 //
 //go:embed pwa
 var pwaFiles embed.FS
@@ -85,11 +86,15 @@ func New(opts Options) *Handler {
 
 	// 控制台（React，yarn build 的产物）在 /console/。
 	m.HandleFunc("GET /console", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/console/", http.StatusFound) })
-	m.Handle("GET /console/", h.requirePage(newWebHandler()))
+	m.Handle("GET /console/", h.requirePage(console.Handler()))
+	m.HandleFunc("GET /api/v1/console", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"mode": "core"})
+	})
 	m.HandleFunc("GET /console/sw.js", servePWA("sw.js", "text/javascript; charset=utf-8"))
 	m.HandleFunc("GET /console/manifest.webmanifest", servePWA("manifest.webmanifest", "application/manifest+json"))
-	m.HandleFunc("GET /console/maskable-icon.png", servePWA("maskable-icon.png", "image/png"))
-	m.HandleFunc("GET /favicon.ico", servePWA("maskable-icon.png", "image/png"))
+	m.HandleFunc("GET /console/maskable-icon.png", console.Icon)
+	m.HandleFunc("GET /favicon.ico", console.Icon)
 
 	// 通知、渠道、inbound：这里校验身份，处理在 notify 包。
 	m.HandleFunc("/api/v1/notifications/", h.user(h.notifications))

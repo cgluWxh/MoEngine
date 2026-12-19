@@ -1,3 +1,6 @@
+import { lazy, Suspense } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { api } from '@/api/client'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { Boxes } from 'lucide-react'
 import { Shell } from '@/layout/Shell'
@@ -12,14 +15,37 @@ import { Overview } from '@/pages/apps/Overview'
 import { SettingsTab } from '@/pages/apps/SettingsTab'
 import { EmptyState } from '@/ui/misc'
 
-const NoSelection = () => <EmptyState icon={<Boxes className="size-7" />} title="选择一个应用" hint="在左边选一个应用，查看状态、日志和部署。" />
+const NoSelection = () => (
+  <EmptyState
+    icon={<Boxes className="size-7" />}
+    title="选择一个应用"
+    hint="在左边选一个应用，查看状态、日志和部署。"
+  />
+)
+
+const Lite = lazy(() => import('./chat/Lite'))
 
 export function App() {
+  const { data, error } = useQuery({
+    queryKey: ['console-mode'],
+    queryFn: () => api<{ mode: 'core' | 'lite' }>('GET', '/api/v1/console'),
+    staleTime: Infinity,
+  })
+  if (error) return <p className="p-6">{error.message}</p>
+  if (!data) return null
+  if (data.mode === 'lite')
+    return (
+      <BrowserRouter basename="/console">
+        <Suspense>
+          <Lite />
+        </Suspense>
+      </BrowserRouter>
+    )
   return (
     <BrowserRouter basename="/console">
       <Routes>
         <Route element={<Shell />}>
-          <Route index element={<Navigate to="/notifications" replace />} />
+          <Route index element={<Navigate to="/apps" replace />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="apps" element={<AppsLayout />}>
             <Route index element={<NoSelection />} />
@@ -32,7 +58,7 @@ export function App() {
           </Route>
           <Route path="settings" element={<Settings />} />
           <Route path="admin" element={<Admin />} />
-          <Route path="*" element={<Navigate to="/notifications" replace />} />
+          <Route path="*" element={<Navigate to="/apps" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

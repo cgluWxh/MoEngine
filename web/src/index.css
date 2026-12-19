@@ -1,27 +1,10 @@
 @import 'tailwindcss';
 
-/* 颜色用语义变量：以后做暗色模式只需要在 [data-theme='dark'] 下重新定义它们。 */
+@import '../../core/internal/moeapi/client/theme.css';
+
 :root {
-  --bg: #fff8fa;
-  --surface: #ffffff;
-  --surface-2: #fbeef2;
-  --ink: #49353c;
-  --ink-soft: #6b505b;
-  --muted: #94727e;
-  --line: #f0dae1;
-  --line-strong: #e7cbd4;
-  --brand: #bd6c8d;
-  --brand-strong: #a84f6b;
-  --brand-soft: #f8dce5;
-  --ok: #27825b;
-  --ok-soft: #dcf1e6;
-  --warn: #a36a16;
-  --warn-soft: #f9ebd2;
-  --danger: #bd3e58;
-  --danger-soft: #f9dbe1;
   --log-bg: #291f23;
   --log-ink: #f9e9ee;
-  --shadow-rgb: 139 72 101;
   /* 日志里的 16 色（深色底上看得清，色调偏粉） */
   --ansi-0: #5c4a52;
   --ansi-1: #f08ba0;
@@ -42,9 +25,8 @@
 }
 
 @theme inline {
-  --font-sans:
-    Inter, ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: var(--moe-sans);
+  --font-mono: var(--moe-mono);
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
@@ -65,10 +47,10 @@
   --color-log-bg: var(--log-bg);
   --color-log-ink: var(--log-ink);
   /* 阴影带一点粉棕色，比纯黑柔和，三个层级：静止、悬停、浮层 */
-  --shadow-card: 0 1px 2px rgb(var(--shadow-rgb) / 6%), 0 4px 14px rgb(var(--shadow-rgb) / 5%);
-  --shadow-lift: 0 2px 4px rgb(var(--shadow-rgb) / 8%), 0 10px 28px rgb(var(--shadow-rgb) / 11%);
-  --shadow-pop: 0 14px 44px rgb(92 40 56 / 24%);
-  --radius-card: 18px;
+  --shadow-card: var(--moe-card);
+  --shadow-lift: var(--moe-lift);
+  --shadow-pop: var(--moe-pop);
+  --radius-card: var(--moe-radius);
 }
 
 html,

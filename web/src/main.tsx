@@ -18,9 +18,6 @@ const queryClient = new QueryClient({
   },
 })
 
-// Web Push 的 service worker：路径固定在 /console/sw.js，已有的推送订阅绑在它上面。
-navigator.serviceWorker?.register('/console/sw.js', { scope: '/console/' }).catch(() => null)
-
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>

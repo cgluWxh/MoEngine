@@ -2,12 +2,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 
+	"moengine/core/internal/cli"
+	"moengine/core/internal/lite"
 	"moengine/core/internal/manifest"
 )
 
@@ -42,7 +46,7 @@ Server
   moe git key                     the server's SSH public key
 
 Data (owner and admins; for debugging live data)
-  moe kv ls|get|set|rm [key [json]] [--scope app|user] [--user U] [--prefix P] [--values]
+  moe kv ls|get|set|rm [key [json]] [--scope app|user] [--user U] [--prefix P] [--updated-after MS] [--values]
                                   platform KV; --user U reads or writes that user's data
   moe files ls|get|put|rm [id|file] [--scope app|user] [--user U] [-o out] [--as NAME]
                                   platform Files
@@ -61,6 +65,12 @@ moe itself
   moe update [--check] [--force]  update moe from the latest GitHub release
 
 Local
+  moe zerg                        open the local MoEngine Lite workbench
+  moe host [dir] [--show]         register a static project and optionally show it in Chat
+  moe show <app|file.md> [--session UUID] present an app or Markdown in Lite
+  moe unhost <app>                remove a project from Lite without deleting data
+  moe invalidate <topic> [--user U] [--app name] [--local]
+  moe kv ... --local | moe files ... --local   use Lite instead of Core
   moe init [name] [--kind static|flask]
                                   create a new project here (moe.yaml, example, AGENTS.md)
   moe check                       check moe.yaml and common deploy problems locally
@@ -91,9 +101,16 @@ func run(args []string) error {
 		return nil
 	}
 	switch args[0] {
+	case "zerg":
+		if len(args) != 1 {
+			return errors.New("usage: moe zerg")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return lite.Serve(ctx, cli.OpenBrowser)
 	case "dev":
 		return runDev(args[1:])
-	case "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
+	case "host", "show", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
 		return runRemote(args[0], args[1:])
 	case "version", "update":
 		return runSelf(args[0], args[1:])

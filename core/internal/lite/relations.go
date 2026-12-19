@@ -1,0 +1,412 @@
+package lite
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// The first session UUID is also the stable view key before promotion. It is
+// not an authority: membership, not the continued existence of that session,
+// determines access. Documents can use their source UUID without a workspace.
+const relationsSchema = `
+CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,origin TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT NOT NULL,promoted INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS workspace_sessions(session TEXT PRIMARY KEY,workspace TEXT NOT NULL,kind TEXT NOT NULL,cwd TEXT NOT NULL,title TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS members ON workspace_sessions(workspace);
+CREATE TABLE IF NOT EXISTS workspace_resources(id TEXT PRIMARY KEY,scope TEXT NOT NULL,asset TEXT NOT NULL,project TEXT NOT NULL,data_id TEXT NOT NULL,root TEXT NOT NULL,name TEXT NOT NULL,title TEXT NOT NULL,markdown INTEGER NOT NULL,source TEXT NOT NULL,legacy_closed INTEGER NOT NULL DEFAULT 0, UNIQUE(scope,asset));
+CREATE TABLE IF NOT EXISTS presentation_intents(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,resource TEXT NOT NULL,source TEXT NOT NULL,origin TEXT NOT NULL,refresh INTEGER NOT NULL,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS invites ON presentation_intents(resource,seq);
+CREATE TABLE IF NOT EXISTS topic_bindings(resource TEXT NOT NULL,topic TEXT NOT NULL,session TEXT NOT NULL,PRIMARY KEY(resource,topic));
+CREATE TABLE IF NOT EXISTS chat_attachments(cid TEXT PRIMARY KEY,session TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ask_receipts(cid TEXT PRIMARY KEY,session TEXT NOT NULL,created INTEGER NOT NULL);`
+
+type queryer interface{ QueryRow(string, ...any) *sql.Row }
+
+func scopeFor(q queryer, id string) string {
+	var scope string
+	if q.QueryRow(`SELECT workspace FROM workspace_sessions WHERE session=?`, id).Scan(&scope) == nil {
+		return scope
+	}
+	return id
+}
+func ensureScope(tx *sql.Tx, session, title, cwd string) (string, error) {
+	scope := scopeFor(tx, session)
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO workspaces(id,origin,title,cwd) VALUES(?,?,?,?)`, scope, session, title, cwd); err != nil {
+		return "", err
+	}
+	_, err := tx.Exec(`INSERT OR IGNORE INTO workspace_sessions VALUES(?,?,?,?,?,?)`, session, scope, "general", cwd, "", time.Now().UnixMilli())
+	return scope, err
+}
+func addMember(tx *sql.Tx, scope, id, kind, cwd, title string) error {
+	if _, err := tx.Exec(`INSERT INTO workspace_sessions VALUES(?,?,?,?,?,?)`, id, scope, kind, cwd, title, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE workspaces SET promoted=1 WHERE id=?`, scope)
+	return err
+}
+
+func recordShow(tx *sql.Tx, session, projectID string, t presentation, refresh bool) error {
+	scope := scopeFor(tx, session)
+	if !t.Markdown {
+		var err error
+		scope, err = ensureScope(tx, session, t.Title, t.Root)
+		if err != nil {
+			return err
+		}
+	}
+	var resource, origin string
+	err := tx.QueryRow(`SELECT r.id,i.origin FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id WHERE r.scope=? AND r.asset=? ORDER BY i.seq DESC LIMIT 1`, scope, t.AppID).Scan(&resource, &origin)
+	if errors.Is(err, sql.ErrNoRows) {
+		if refresh {
+			return errors.New("请先展示应用")
+		}
+		resource = rand.Text()
+		_, err = tx.Exec(`INSERT INTO workspace_resources VALUES(?,?,?,?,?,?,?,?,?,?,?)`, resource, scope, t.AppID, projectID, projectID, t.Root, t.Name, t.Title, t.Markdown, session, t.Closed)
+	} else if err == nil {
+		_, err = tx.Exec(`UPDATE workspace_resources SET legacy_closed=?,title=? WHERE id=?`, t.Closed, t.Title, resource)
+	}
+	if err != nil {
+		return err
+	}
+	if !refresh {
+		origin = session
+	}
+	_, err = tx.Exec(`INSERT INTO presentation_intents(id,resource,source,origin,refresh,created) VALUES(?,?,?,?,?,?)`, t.ID, resource, session, origin, refresh, time.Now().UnixMilli())
+	return err
+}
+
+// Preserve the old JSON, including closed associations. Only mark migration
+// complete in the same transaction as all recovered references.
+func migrateRelations(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(relationsSchema); err != nil {
+		return err
+	}
+	var marker int
+	if err = tx.QueryRow(`SELECT 1 FROM metadata WHERE owner=1 AND key='relations-v1'`).Scan(&marker); err == nil {
+		return tx.Commit()
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	read := func(key string, out any) error {
+		var raw string
+		err := tx.QueryRow(`SELECT value FROM metadata WHERE owner=1 AND key=?`, key).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(raw), out)
+	}
+	var tabs map[string][]presentation
+	var projects map[string]project
+	if err = read("projects", &projects); err != nil {
+		return err
+	}
+	if err = read("tabs", &tabs); err != nil {
+		return err
+	}
+	if tabs == nil {
+		var old map[string]presentation
+		if err = read("panels", &old); err != nil {
+			return err
+		}
+		tabs = map[string][]presentation{}
+		for id, p := range old {
+			tabs[id] = []presentation{p}
+		}
+	}
+	for id, entries := range tabs {
+		for _, t := range entries {
+			projectID := ""
+			if !t.Markdown {
+				if p, ok := projects[t.Name]; ok && siteID(p, t.Root) == t.AppID {
+					projectID = p.id()
+				}
+			}
+			if err = recordShow(tx, id, projectID, t, false); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = tx.Exec(`INSERT INTO metadata VALUES(1,'relations-v1','true')`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+const resourceSQL = `SELECT i.id,r.asset,r.name,r.title,r.markdown,r.root,r.id,i.seq,i.refresh,r.legacy_closed,r.project,r.scope,i.origin FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id `
+
+type scanner interface{ Scan(...any) error }
+
+func scanResource(row scanner) (presentation, error) {
+	var t presentation
+	err := row.Scan(&t.ID, &t.AppID, &t.Name, &t.Title, &t.Markdown, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.Closed, &t.project, &t.Scope, &t.Origin)
+	return t, err
+}
+func (h *hosts) matches(t presentation) bool {
+	if t.Root != "" {
+		root, err := filepath.EvalSymlinks(t.Root)
+		if err != nil || root != t.Root || !h.readableRoot(root) {
+			return false
+		}
+	}
+	if t.Markdown {
+		return true
+	}
+	p, ok := h.projects[t.Name]
+	if !ok || t.project != "" && t.project != p.id() {
+		return false
+	}
+	return siteID(p, t.Root) == t.AppID
+}
+func (h *hosts) findTab(id string) (presentation, bool) {
+	t, err := scanResource(h.store.db.QueryRow(resourceSQL+`WHERE i.id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		// A device may reopen a migrated reference without changing other views.
+		t, err = scanResource(h.store.db.QueryRow(resourceSQL+`WHERE r.id=? ORDER BY i.seq DESC LIMIT 1`, id))
+		return t, err == nil && h.matches(t)
+	}
+	return t, err == nil && !t.Closed && h.matches(t)
+}
+
+// The console may list associations, but opening a frame still requires an
+// explicit grant for its original project and directory.
+func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	items, err := h.resources("")
+	if err != nil {
+		commandError(w, err.Error(), 500)
+		return
+	}
+	for i, t := range items {
+		if t.Closed {
+			items[i].ID = t.Resource
+		}
+	}
+	for _, p := range h.projects {
+		key := "app:" + p.id()
+		items = append(items, presentation{ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true})
+	}
+	respond(w, items)
+}
+func (h *hosts) resources(session string) ([]presentation, error) {
+	scope := scopeFor(h.store.db, session)
+	rows, err := h.store.db.Query(resourceSQL+`WHERE (?='' OR r.scope=?) AND i.seq=(SELECT max(seq) FROM presentation_intents WHERE resource=r.id) ORDER BY i.seq`, scope, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []presentation{}
+	for rows.Next() {
+		t, err := scanResource(rows)
+		if err != nil {
+			return nil, err
+		}
+		t.Unavailable = !h.matches(t)
+		t.Root = ""
+		if !t.Markdown && !t.Unavailable {
+			t.ProjectID = h.projects[t.Name].id()
+		}
+		t.project = ""
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+func (h *hosts) snapshot(session string) (presentation, []presentation, uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	tabs, _ := h.resources(session)
+	var latest presentation
+	for _, t := range tabs {
+		if !t.Closed && !t.Unavailable {
+			latest = t
+		}
+	}
+	return latest, tabs, h.revision
+}
+func (h *hosts) version() uint64 {
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.revision
+}
+func (h *hosts) workbench(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	id := r.PathValue("session")
+	scope := scopeFor(h.store.db, id)
+	tabs, err := h.resources(id)
+	if err != nil {
+		commandError(w, err.Error(), 500)
+		return
+	}
+	var title, cwd string
+	var promoted bool
+	err = h.store.db.QueryRow(`SELECT title,cwd,promoted FROM workspaces WHERE id=?`, scope).Scan(&title, &cwd, &promoted)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		commandError(w, err.Error(), 500)
+		return
+	}
+	for i, t := range tabs {
+		if t.Closed {
+			tabs[i].ID = t.Resource
+		}
+	}
+	respond(w, map[string]any{"scope": scope, "title": title, "cwd": cwd, "promoted": promoted, "resources": tabs, "revision": h.revision})
+}
+func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
+	var q struct{ ID, Title, Resource, Kind, Cwd string }
+	if !decode(w, r, &q) {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	db := h.store.db
+	session := r.PathValue("session")
+	scope := scopeFor(db, session)
+	var cwd string
+	if db.QueryRow(`SELECT cwd FROM workspaces WHERE id=?`, scope).Scan(&cwd) != nil {
+		commandError(w, "当前对话尚未关联应用", 409)
+		return
+	}
+	if r.Method == "PATCH" {
+		title := strings.TrimSpace(q.Title)
+		if title == "" || len(title) > 256 {
+			commandError(w, "请输入工作区名称", 400)
+			return
+		}
+		if _, err := db.Exec(`UPDATE workspaces SET title=? WHERE id=?`, title, scope); err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		h.revision++
+		w.WriteHeader(204)
+		return
+	}
+	if !validID.MatchString(q.ID) || q.ID == session || !(q.Kind == "discussion" || q.Kind == "development" || q.Kind == "reuse") {
+		commandError(w, "无效的新会话", 400)
+		return
+	}
+	var reuse presentation
+	if q.Resource != "" || q.Kind != "discussion" {
+		t, err := scanResource(db.QueryRow(resourceSQL+`WHERE r.scope=? AND r.id=? ORDER BY seq DESC LIMIT 1`, scope, q.Resource))
+		if err != nil || !h.matches(t) || t.Markdown {
+			commandError(w, "应用不可用", 409)
+			return
+		}
+		if q.Kind == "reuse" {
+			cwd = q.Cwd
+			reuse, err = h.presentation(cwd, t.Name)
+			if err != nil || cwd == "" {
+				commandError(w, "无效的工作目录", 400)
+				return
+			}
+		} else if q.Kind == "development" {
+			cwd = h.projects[t.Name].Dir
+		} else if t.Root != "" {
+			cwd = t.Root
+		}
+	}
+	if _, err := h.store.directory(cwd); err != nil {
+		commandError(w, "工作目录不可用", 409)
+		return
+	}
+	tx, err := db.Begin()
+	if err == nil {
+		defer tx.Rollback()
+		if q.Kind == "reuse" {
+			var count int
+			err = tx.QueryRow(`SELECT count(*) FROM workspace_sessions WHERE session=?`, q.ID).Scan(&count)
+			if err == nil && count != 0 {
+				err = errors.New("目标已存在")
+			}
+			if err == nil {
+				err = recordShow(tx, q.ID, reuse.project, reuse, false)
+			}
+		} else {
+			err = addMember(tx, scope, q.ID, q.Kind, cwd, q.Title)
+		}
+		if err == nil {
+			err = tx.Commit()
+		}
+	}
+	if err != nil {
+		commandError(w, err.Error(), 409)
+		return
+	}
+	h.revision++
+	w.WriteHeader(204)
+}
+
+// Compatibility for old console builds only. New clients never POST a view
+// change: each device remembers its own hidden tabs.
+func (h *hosts) legacyTab(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	db := h.store.db
+	if r.Method == "DELETE" {
+		res, err := db.Exec(`UPDATE workspace_resources SET legacy_closed=1 WHERE id=(SELECT resource FROM presentation_intents WHERE id=?)`, r.PathValue("id"))
+		if err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			http.NotFound(w, r)
+			return
+		}
+	} else {
+		session := r.PathValue("session")
+		t, err := scanResource(db.QueryRow(resourceSQL+`WHERE scope=? AND asset=? ORDER BY seq DESC LIMIT 1`, scopeFor(db, session), r.PathValue("asset")))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if !h.matches(t) {
+			commandError(w, "原应用不可用", 409)
+			return
+		}
+		if t.Markdown {
+			f, e := openLocal(t.Root, t.Name)
+			if e != nil {
+				commandError(w, "文档不可用", 409)
+				return
+			}
+			f.Close()
+		} else if _, e := os.Stat(h.projects[t.Name].Dir); e != nil {
+			commandError(w, "应用不可用", 409)
+			return
+		}
+		t.ID = rand.Text()
+		t.Closed = false
+		tx, e := db.Begin()
+		if e == nil {
+			defer tx.Rollback()
+			e = recordShow(tx, session, t.project, t, true)
+			if e == nil {
+				e = tx.Commit()
+			}
+		}
+		if e != nil {
+			commandError(w, fmt.Sprint(e), 500)
+			return
+		}
+	}
+	h.revision++
+	w.WriteHeader(204)
+}

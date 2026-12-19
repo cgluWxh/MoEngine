@@ -1,0 +1,137 @@
+package lite
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"moengine/core/internal/moeapi"
+)
+
+func TestWorkspaceTabsAndStreams(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "work")
+	for name, body := range map[string]string{"app/moe.yaml": "name: player\nstatic: web\n", "app/web/index.html": "player", "app/web/localfiles/a.txt": "static", "work/notes/a.md": "![图](../a%20b.png)", "work/a b.png": "picture", "work/clips/a.mp4": "0123456789", "work/.env": "secret", "outside.png": "private"} {
+		path := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := openDB(filepath.Join(home, "lite.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	stores := moeapi.NewStores(home)
+	defer stores.Close()
+	mux := http.NewServeMux()
+	h := newHosts(metadata{db, home}, &loginGate{next: mux, login: t.Context(), cookie: "console"}, mux, stores)
+	h.workspace = func(string) string { return root }
+	p, err := h.register(filepath.Join(home, "app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.update(p, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"player", "notes/a.md", "./notes/a.md"} {
+		if err = h.show(testID, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, tabs, _ := h.snapshot(testID)
+	if len(tabs) != 2 || !doc.Markdown || doc.Root != "" || tabs[0].AppID == p.id() {
+		t.Fatal(tabs)
+	}
+	request := func(method, path, cookie, span string, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Cookie", cookie)
+		if method != "GET" && method != "HEAD" {
+			req.Header.Set("Origin", origin)
+		}
+		if span != "" {
+			req.Header.Set("Range", span)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != code {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+		return w
+	}
+	const console = "moe_zerg=console"
+	endpoint := origin + "/api/lite/document/" + doc.ID
+	request("GET", endpoint, "", "", 401)
+	request("GET", endpoint, console, "", 200)
+	if w := request("GET", endpoint+"?image="+url.QueryEscape("../a%20b.png?v=1"), console, "", 200); w.Body.String() != "picture" {
+		t.Fatal(w.Body.String())
+	}
+	request("GET", endpoint+"?image=../../outside.png", console, "", 404)
+	app := tabs[0]
+	w := request("POST", origin+"/api/lite/apps/player/open?tab="+app.ID+"&appId="+app.AppID, console, "", 200)
+	var launch struct{ URL string }
+	if err = json.Unmarshal(w.Body.Bytes(), &launch); err != nil {
+		t.Fatal(err)
+	}
+	cookie := request("GET", launch.URL, "", "", 200).Result().Cookies()[0]
+	auth := cookie.Name + "=" + cookie.Value
+	site := "http://" + app.AppID + "." + host
+	files := site + "/_moe/localfiles/"
+	request("GET", files+"clips/a.mp4", "", "", 401)
+	w = request("GET", files+"clips/a.mp4", auth, "bytes=2-5", 206)
+	if w.Body.String() != "2345" || w.Header().Get("Content-Range") != "bytes 2-5/10" {
+		t.Fatal(w)
+	}
+	request("HEAD", files+"clips/a.mp4", auth, "", 200)
+	for _, path := range []string{"clips/", "%2e%2e/outside.png", ".env", "app/web/index.html"} {
+		request("GET", files+path, auth, "", 404)
+	}
+	if os.Symlink(filepath.Join(home, "outside.png"), filepath.Join(root, "link.png")) == nil {
+		request("GET", files+"link.png", auth, "", 404)
+	}
+	if w = request("GET", site+"/localfiles/a.txt", auth, "", 200); w.Body.String() != "static" {
+		t.Fatal("reserved ordinary app path")
+	}
+	request("DELETE", origin+"/api/lite/tabs/"+doc.ID, console, "", 204)
+	request("GET", endpoint, console, "", 404)
+	if h.panel(testID) != app {
+		t.Fatal("lost remaining tab")
+	}
+	request("DELETE", origin+"/api/lite/tabs/"+app.ID, console, "", 204)
+	mux = http.NewServeMux()
+	h = newHosts(metadata{db, home}, &loginGate{next: mux, login: t.Context(), cookie: "console"}, mux, stores)
+	latest, entries, _ := h.snapshot(testID)
+	if latest.ID != "" || len(entries) != 2 || !entries[0].Closed || !entries[1].Closed {
+		t.Fatal("closed associations not restored", entries)
+	}
+	reopen := origin + "/api/lite/sessions/" + testID + "/reopen/"
+	request("POST", origin+"/api/lite/sessions/other/reopen/"+app.AppID, console, "", 404)
+	request("POST", reopen+doc.AppID, console, "", 204)
+	restored := h.panel(testID)
+	if restored.ID == doc.ID || restored.AppID != doc.AppID {
+		t.Fatal(restored)
+	}
+	request("GET", origin+"/api/lite/document/"+restored.ID, console, "", 200)
+	request("POST", reopen+app.AppID, console, "", 204)
+	if h.panel(testID).AppID != app.AppID {
+		t.Fatal("lost workspace binding")
+	}
+	if err = h.update(p, true); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", reopen+app.AppID, console, "", 409)
+	replacement := p
+	replacement.Dir = root
+	if err = h.update(replacement, false); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", reopen+app.AppID, console, "", 409)
+}

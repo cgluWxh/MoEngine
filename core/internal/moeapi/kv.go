@@ -89,7 +89,11 @@ func (k *KV) Put(ctx context.Context, app string, owner int64, key string, value
 	if err != nil {
 		return Entry{}, err
 	}
-	return e, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return Entry{}, err
+	}
+	k.stores.events.publish(app, owner, change{Type: "kv", Key: key, Op: "put"})
+	return e, nil
 }
 
 func (k *KV) Delete(ctx context.Context, app string, owner int64, key string, ifVersion int64) error {
@@ -115,11 +119,17 @@ func (k *KV) Delete(ctx context.Context, app string, owner int64, key string, if
 		}
 		return ErrNotFound
 	}
+	k.stores.events.publish(app, owner, change{Type: "kv", Key: key, Op: "delete"})
 	return nil
 }
 
 // List 按 key 排序列出，cursor 是上一页最后一个 key。
 func (k *KV) List(ctx context.Context, app string, owner int64, prefix, cursor string, limit int, values bool) ([]Entry, string, error) {
+	return k.ListAfter(ctx, app, owner, prefix, cursor, limit, values, 0)
+}
+
+// ListAfter keeps key pagination; updatedAfter is an exclusive Unix millisecond cutoff.
+func (k *KV) ListAfter(ctx context.Context, app string, owner int64, prefix, cursor string, limit int, values bool, updatedAfter int64) ([]Entry, string, error) {
 	if limit <= 0 || limit > maxListLimit {
 		limit = 100
 	}
@@ -133,6 +143,10 @@ func (k *KV) List(ctx context.Context, app string, owner int64, prefix, cursor s
 	}
 	query := `SELECT ` + cols + ` FROM kv WHERE owner_id = ? AND key > ?`
 	args := []any{owner, cursor}
+	if updatedAfter > 0 {
+		query += ` AND updated_at > ?`
+		args = append(args, updatedAfter)
+	}
 	if prefix != "" {
 		// 前缀范围：[prefix, prefix + U+10FFFF)，避免 LIKE 的转义问题。
 		query += ` AND key >= ? AND key < ?`

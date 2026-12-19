@@ -1,0 +1,275 @@
+package claude
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+)
+
+type Prompt struct {
+	Text   string   `json:"text"`
+	Images []string `json:"images,omitempty"`
+	Model  string   `json:"model"`
+	Effort string   `json:"effort"`
+	CID    string   `json:"cid"`
+}
+type Progress struct {
+	Items      []Block `json:"items"`
+	Status     string  `json:"status"`
+	ActiveTool bool    `json:"activeTool"`
+	Output     int     `json:"output"`
+	Estimated  bool    `json:"estimated"`
+	Used       int     `json:"used"`
+	Model      string  `json:"model"`
+}
+type Windows struct {
+	Five  *Window `json:"five_hour"`
+	Seven *Window `json:"seven_day"`
+	At    int64   `json:"at"`
+}
+type Window struct {
+	Utilization *float64 `json:"utilization"`
+	ResetsAt    *float64 `json:"resetsAt"`
+}
+type packet struct {
+	Type, Subtype, Status, Result string
+	Parent                        string `json:"parent_tool_use_id"`
+	IsError                       bool   `json:"is_error"`
+	Event                         struct {
+		Type    string
+		Block   part `json:"content_block"`
+		Message struct{ Usage usage }
+		Usage   usage
+		Delta   struct {
+			Type, Text, Thinking string
+			PartialJSON          string `json:"partial_json"`
+		}
+	}
+	Message struct {
+		Content []part
+		Model   string
+		Usage   usage
+	}
+	Rate struct {
+		Windows *Windows `json:"unifiedWindows"`
+	} `json:"rate_limit_info"`
+	ModelUsage map[string]struct{ ContextWindow int }
+}
+
+func (p Prompt) input() []byte {
+	blocks := []any{}
+	for _, im := range p.Images {
+		kind, data, _ := strings.Cut(im, ";base64,")
+		blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": strings.TrimPrefix(kind, "data:"), "data": data}})
+	}
+	if p.Text != "" {
+		blocks = append(blocks, partInput{Type: "text", Text: p.Text})
+	}
+	b, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": blocks}})
+	return append(b, '\n')
+}
+
+type partInput struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+func (p Prompt) Initial() Progress {
+	return Progress{Model: p.Model, Status: "正在启动 Claude", Items: []Block{{Kind: "user", Text: p.Text, Images: p.Images}}}
+}
+
+const liteInstructions = `You are working in MoEngine, a local AI workspace that lets you present Markdown documents and webpages alongside the conversation.
+
+Whenever you think a document or webpage would help the user better understand something or accomplish their task, feel free to create and present one, even without an explicit request.
+
+You can update a live page, and users can send questions or results from it back to chat for confirmation through the built-in SDK.
+
+Run "$MOE_CLI" guide lite to learn how to present content and connect it to chat. Always invoke moe via "$MOE_CLI", never via the moe command on PATH.`
+
+// Run has the lifetime of the local service, not the POST or event subscription.
+func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota func(Windows), window func(string, int)) error {
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "auto", "--model", p.Model, "--effort", p.Effort}
+	// Let Claude preserve the original prompt snapshot, including for CLI sessions.
+	if s.Path == "" {
+		args = append(args, "--append-system-prompt", liteInstructions, "--session-id", s.ID)
+	} else {
+		args = append(args, "--resume", s.ID)
+	}
+	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd.Dir = s.Cwd
+	cmd.Stdin = bytes.NewReader(p.input())
+	cmd.WaitDelay = 3 * time.Second
+	isolate(cmd)
+	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(s string) bool {
+		for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_AGENT_SDK"} {
+			if strings.HasPrefix(s, k) {
+				return true
+			}
+		}
+		return false
+	})
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd.Env = append(cmd.Env, "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=1800000", "MOE_CHAT_SESSION="+s.ID, "MOE_CLI="+exe)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	state := p.Initial()
+	state.Status = "正在思考"
+	publish(state)
+	scan := bufio.NewScanner(stdout)
+	scan.Buffer(make([]byte, 65536), 32<<20)
+	newText := true
+	partial := false
+	var completed, streamedBytes, reported int
+	var completedEstimated bool
+	var failure error
+	var result bool
+	for scan.Scan() {
+		var d packet
+		if json.Unmarshal(scan.Bytes(), &d) != nil || d.Parent != "" {
+			continue
+		}
+		switch d.Type {
+		case "stream_event":
+			e := d.Event
+			switch e.Type {
+			case "message_start":
+				completedEstimated = state.Estimated
+				completed, streamedBytes, reported = state.Output, 0, e.Message.Usage.Output
+				state.Status, state.ActiveTool = "正在思考", false
+			case "message_delta":
+				reported = max(reported, e.Usage.Output)
+				if e.Usage.Output > 0 {
+					streamedBytes = 0
+				}
+			case "content_block_start":
+				state.ActiveTool = false
+				switch e.Block.Type {
+				case "text":
+					newText = true
+					state.Status = "正在撰写"
+				case "thinking", "redacted_thinking":
+					state.Status = "正在思考"
+				case "tool_use", "server_tool_use":
+					state.Status = e.Block.tool()
+				}
+			case "content_block_delta":
+				n := len(e.Delta.Text) + len(e.Delta.Thinking) + len(e.Delta.PartialJSON)
+				if n == 0 {
+					continue
+				}
+				streamedBytes += n
+				if e.Delta.Type == "text_delta" && e.Delta.Text != "" {
+					if newText {
+						state.Items = append(state.Items, Block{Kind: "assistant"})
+						newText = false
+					}
+					partial = true
+					state.Items[len(state.Items)-1].Text += e.Delta.Text
+				}
+			default:
+				continue
+			}
+		case "assistant":
+			reported = max(reported, d.Message.Usage.Output)
+			if d.Message.Model != "" {
+				state.Model = d.Message.Model
+			}
+			if n := d.Message.Usage.tokens(); n > 0 {
+				state.Used = n
+			}
+			for _, b := range d.Message.Content {
+				switch b.Type {
+				case "tool_use", "server_tool_use":
+					state.Status = b.tool()
+					state.ActiveTool = true
+					state.Items = append(state.Items, Block{Kind: "tool", Text: state.Status})
+					newText = true
+				case "text":
+					state.Status, state.ActiveTool = "正在撰写", false
+					if !partial && b.Text != "" {
+						state.Items = append(state.Items, Block{Kind: "assistant", Text: b.Text})
+					}
+					newText = true
+				}
+			}
+			partial = false
+		case "system":
+			if d.Status == "compacting" {
+				state.ActiveTool = false
+				state.Status = "正在压缩上下文"
+			} else if d.Subtype == "compact_boundary" {
+				state.Items = append(state.Items, Block{Kind: "compact", Text: "已压缩上下文"})
+				state.Status, state.ActiveTool = "正在思考", false
+				state.Used = 0
+				newText = true
+			} else {
+				continue
+			}
+		case "rate_limit_event":
+			if q := d.Rate.Windows; q != nil {
+				q.At = time.Now().UnixMilli()
+				quota(*q)
+			}
+			continue
+		case "result":
+			result = true
+			for m, u := range d.ModelUsage {
+				if u.ContextWindow > 0 {
+					window(m, u.ContextWindow)
+				}
+			}
+			if d.IsError {
+				failure = fmt.Errorf("Claude: %s %s", d.Subtype, d.Result)
+			}
+			continue
+		default:
+			continue
+		}
+		// Usage is cumulative within one model message, not per content block.
+		// Estimate only until the CLI reports the final output count.
+		estimate := (streamedBytes + 3) / 4
+		state.Output = completed + max(reported, estimate)
+		state.Estimated = completedEstimated || estimate > reported
+		copyState := state
+		copyState.Items = slices.Clone(state.Items)
+		publish(copyState)
+	}
+	if scan.Err() != nil {
+		_ = cmd.Cancel()
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if scan.Err() != nil {
+		return scan.Err()
+	}
+	if failure != nil {
+		return failure
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, Short(stderr.String(), 1200))
+	}
+	if !result {
+		return errors.New("Claude 在返回结果前结束，请检查 CLI 登录和版本")
+	}
+	return nil
+}

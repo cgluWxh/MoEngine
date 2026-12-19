@@ -1,0 +1,500 @@
+package lite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"moengine/core/internal/lite/claude"
+)
+
+type chat struct {
+	metadata
+	hosts       *hosts
+	ctx         context.Context
+	index       *claude.Index
+	mu          sync.Mutex
+	sessions    map[string]*run
+	seen        map[string]time.Time
+	listVersion uint64
+	wg          sync.WaitGroup
+}
+type run struct {
+	Session  claude.Session  `json:"session"`
+	ID       string          `json:"id"`
+	Cut      int64           `json:"cut"`
+	Live     claude.Progress `json:"live"`
+	Queue    []claude.Prompt `json:"queue"`
+	Error    string          `json:"error"`
+	Stopping bool            `json:"stopping"`
+	cancel   context.CancelFunc
+	seq      uint64
+}
+
+func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, gateway *hosts) func() {
+	m := metadata{db, home}
+	m.routes(mux)
+	c := &chat{metadata: m, hosts: gateway, ctx: ctx, index: claude.NewIndex(m.home), sessions: map[string]*run{}, seen: map[string]time.Time{}}
+	if gateway != nil {
+		gateway.workspace = func(id string) string {
+			c.mu.Lock()
+			var cwd string
+			if r := c.sessions[id]; r != nil {
+				cwd = r.Session.Cwd
+			}
+			c.mu.Unlock()
+			if cwd != "" {
+				return cwd
+			}
+			if s := c.index.Find(id); s.Cwd != "" {
+				return s.Cwd
+			}
+			if c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&cwd) == nil && cwd != "" {
+				return cwd
+			}
+			var raw string
+			var d draft
+			if c.db.QueryRow(`SELECT body FROM drafts WHERE owner=1 AND id=?`, id).Scan(&raw) == nil && json.Unmarshal([]byte(raw), &d) == nil && d.Cwd != "" {
+				return d.Cwd
+			}
+			return m.defaultDir()
+		}
+		mux.HandleFunc("POST /api/lite/ask/{action}", c.ask)
+	}
+	mux.HandleFunc("GET /api/chat/sessions", c.list)
+	mux.HandleFunc("GET /api/chat/history/{id}", c.history)
+	mux.HandleFunc("GET /api/chat/events/{id}", c.events)
+	mux.HandleFunc("POST /api/chat/send/{id}", c.send)
+	mux.HandleFunc("POST /api/chat/control/{id}", c.control)
+	return c.wg.Wait
+}
+
+type summary struct {
+	claude.Session
+	Running   bool   `json:"running"`
+	Failed    bool   `json:"failed"`
+	Draft     bool   `json:"draft"`
+	Pinned    bool   `json:"pinned"`
+	Archived  bool   `json:"archived"`
+	Scope     string `json:"scope,omitempty"`
+	Group     string `json:"group,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	Resources string `json:"resources,omitempty"`
+}
+
+func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
+	byID := map[string]summary{}
+	for _, s := range c.index.List() {
+		if validID.MatchString(s.ID) {
+			byID[s.ID] = summary{Session: s}
+		}
+	}
+	c.mu.Lock()
+	for id, r := range c.sessions {
+		s := byID[id]
+		if s.ID == "" {
+			s.Session = r.Session
+		}
+		s.Running = r.ID != ""
+		s.Failed = r.Error != ""
+		s.At = max(s.At, r.Session.At)
+		byID[id] = s
+	}
+	c.mu.Unlock()
+	rows, err := c.db.Query(`SELECT id,body FROM drafts WHERE owner=1`)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	for rows.Next() {
+		var id, raw string
+		var d draft
+		if rows.Scan(&id, &raw) != nil || json.Unmarshal([]byte(raw), &d) != nil || d.Text == "" && d.Quote == "" {
+			continue
+		}
+		s := byID[id]
+		if s.ID == "" {
+			s.Session = claude.Session{ID: id, Cwd: d.Cwd, Title: claude.Short(d.Text+d.Quote, 90)}
+		}
+		s.Draft = true
+		byID[id] = s
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	rows, err = c.db.Query(`SELECT s.session,s.workspace,s.kind,s.cwd,s.title,s.created,CASE WHEN w.promoted THEN w.title ELSE '' END,coalesce(a.names,'') FROM workspace_sessions s JOIN workspaces w ON s.workspace=w.id LEFT JOIN (SELECT scope,group_concat(title || ' ' || name,' ') names FROM workspace_resources GROUP BY scope) a ON a.scope=w.id`)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	for rows.Next() {
+		var id, scope, kind, cwd, title, group, names string
+		var created int64
+		if err = rows.Scan(&id, &scope, &kind, &cwd, &title, &created, &group, &names); err != nil {
+			rows.Close()
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		s := byID[id]
+		s.Scope = scope
+		s.Group = group
+		s.Kind = kind
+		s.Resources = names
+		if s.ID == "" {
+			s.Session = claude.Session{ID: id, Cwd: cwd, At: created, Title: title}
+		}
+		if title != "" {
+			s.Title = title
+		}
+		byID[id] = s
+	}
+	rows.Close()
+	if rows.Err() != nil {
+		http.Error(w, rows.Err().Error(), 500)
+		return
+	}
+	flags := map[string]string{}
+	c.get("flags", &flags)
+	items := []summary{}
+	for id, s := range byID {
+		s.Pinned = flags[id] == "pin"
+		s.Archived = flags[id] == "archive"
+		items = append(items, s)
+	}
+	slices.SortFunc(items, func(a, b summary) int {
+		if a.Pinned != b.Pinned {
+			if a.Pinned {
+				return -1
+			}
+			return 1
+		}
+		if a.At > b.At {
+			return -1
+		}
+		if a.At < b.At {
+			return 1
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	var quota claude.Windows
+	c.get("quota", &quota)
+	var dirs directoryHistory
+	c.get("recentDirs", &dirs)
+	respond(w, map[string]any{"items": items, "directory": c.defaultDir(), "home": c.home, "quota": quota, "dirs": dirs})
+}
+func (c *chat) history(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !validID.MatchString(id) {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	end := int64(-1)
+	if v := r.URL.Query().Get("before"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			http.Error(w, "invalid cursor", 400)
+			return
+		}
+		end = n
+	}
+	c.mu.Lock()
+	if run := c.sessions[id]; run != nil && run.ID != "" && (end < 0 || end > run.Cut) {
+		end = run.Cut
+	}
+	c.mu.Unlock()
+	s := c.index.Find(id)
+	if s.Path == "" {
+		_ = c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&s.Cwd)
+	}
+	p := claude.Page{Items: []claude.Block{}}
+	if s.Path != "" && end != 0 {
+		var err error
+		p, err = claude.Read(s.Path, end)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+	}
+	var win int
+	c.get("window:"+p.Model, &win)
+	respond(w, map[string]any{"page": p, "window": win, "session": s})
+}
+func (c *chat) send(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	var q struct {
+		claude.Prompt
+		Cwd string
+	}
+	if !decode(w, req, &q) {
+		return
+	}
+	c.enqueue(w, id, q.Cwd, q.Prompt, nil)
+}
+func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, commit func(*claude.Prompt) error) {
+	if !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !slices.Contains([]string{"opus", "sonnet", "haiku"}, p.Model) || !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, p.Effort) {
+		http.Error(w, "请检查消息、模型和强度", 400)
+		return
+	}
+	for _, im := range p.Images {
+		kind, data, ok := strings.Cut(im, ";base64,")
+		if !ok || !strings.HasPrefix(kind, "data:") || !claude.ImageType(strings.TrimPrefix(kind, "data:")) {
+			http.Error(w, "不支持的图片", 400)
+			return
+		}
+		if _, err := base64.StdEncoding.DecodeString(data); err != nil {
+			http.Error(w, "图片无效", 400)
+			return
+		}
+	}
+	s := c.index.Find(id)
+	if s.Path == "" {
+		s.Cwd = cwd
+		var memberDir string
+		if c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&memberDir) == nil && memberDir != "" {
+			s.Cwd = memberDir
+		}
+		s.Title = claude.Short(p.Text, 110)
+		if s.Title == "" {
+			s.Title = "图片"
+		}
+	}
+	dir, err := c.directory(s.Cwd)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	s.Cwd = dir
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ctx.Err() != nil {
+		http.Error(w, "正在退出", 503)
+		return
+	}
+	key := id + ":" + p.CID
+	if _, ok := c.seen[key]; ok {
+		w.WriteHeader(204)
+		return
+	}
+	for k, t := range c.seen {
+		if time.Since(t) > 24*time.Hour {
+			delete(c.seen, k)
+		}
+	}
+	if commit != nil {
+		if err := commit(&p); err != nil {
+			commandError(w, err.Error(), 409)
+			return
+		}
+	}
+	c.seen[key] = time.Now()
+	r := c.sessions[id]
+	if r == nil {
+		r = &run{}
+		c.sessions[id] = r
+	}
+	if r.ID != "" || len(r.Queue) > 0 {
+		r.Queue = append(r.Queue, p)
+		r.seq++
+	} else {
+		r.Session = s
+		c.start(r, p)
+	}
+	w.WriteHeader(204)
+}
+
+// start is called under mu; only the previous worker may hand off to a queued turn.
+func (c *chat) start(r *run, p claude.Prompt) {
+	s := r.Session
+	s.At = time.Now().UnixMilli()
+	r.Cut = 0
+	if found := c.index.Find(s.ID); found.Path != "" {
+		s.Path = found.Path
+		if st, err := os.Stat(s.Path); err == nil {
+			r.Cut = st.Size()
+		}
+	}
+	ctx, cancel := context.WithCancel(c.ctx)
+	r.cancel = cancel
+	r.Session = s
+	r.ID = p.CID
+	r.Live = p.Initial()
+	r.Error = ""
+	r.Stopping = false
+	r.seq++
+	c.listVersion++
+	c.wg.Go(func() {
+		defer cancel()
+		err := claude.Run(ctx, s, p, func(progress claude.Progress) {
+			c.mu.Lock()
+			r.Live = progress
+			r.seq++
+			c.mu.Unlock()
+		}, func(q claude.Windows) {
+			_ = c.put("quota", q)
+			c.mu.Lock()
+			c.listVersion++
+			c.mu.Unlock()
+		}, func(m string, n int) { _ = c.put("window:"+m, n) })
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		r.ID = ""
+		r.cancel = nil
+		r.seq++
+		c.listVersion++
+		if r.Stopping {
+			r.Error = "已停止"
+		} else if err != nil {
+			r.Error = err.Error()
+		}
+		r.Stopping = false
+		// Keep in-memory output if the CLI failed before writing any transcript.
+		if f := c.index.Find(s.ID); f.Path != "" {
+			if st, e := os.Stat(f.Path); e == nil && st.Size() > r.Cut {
+				r.Live = claude.Progress{}
+			}
+		}
+		if r.Error == "" && len(r.Queue) > 0 && c.ctx.Err() == nil {
+			next := r.Queue[0]
+			r.Queue = slices.Delete(r.Queue, 0, 1)
+			c.start(r, next)
+		}
+	})
+}
+
+func (c *chat) control(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	if !validID.MatchString(id) {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	var q struct{ Action, CID string }
+	if !decode(w, req, &q) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if slices.Contains([]string{"pin", "archive", "clear"}, q.Action) {
+		flags := map[string]string{}
+		c.get("flags", &flags)
+		if q.Action == "clear" {
+			delete(flags, id)
+		} else {
+			flags[id] = q.Action
+		}
+		if err := c.put("flags", flags); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		c.listVersion++
+		w.WriteHeader(204)
+		return
+	}
+	r := c.sessions[id]
+	if r == nil {
+		http.Error(w, "会话已结束", 409)
+		return
+	}
+	switch q.Action {
+	case "stop":
+		if r.cancel != nil && q.CID == r.ID {
+			r.Stopping = true
+			r.cancel()
+		}
+	case "remove":
+		r.Queue = slices.DeleteFunc(r.Queue, func(p claude.Prompt) bool { return p.CID == q.CID })
+	case "resume":
+		if r.ID == "" && len(r.Queue) > 0 && c.ctx.Err() == nil {
+			p := r.Queue[0]
+			r.Queue = slices.Delete(r.Queue, 0, 1)
+			c.start(r, p)
+		}
+	default:
+		http.Error(w, "unknown action", 400)
+		return
+	}
+	r.seq++
+	w.WriteHeader(204)
+}
+
+// Coalesce deltas into replaceable snapshots. Slow/closed subscribers never block Claude.
+func (c *chat) events(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	if !validID.MatchString(id) {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	rc := http.NewResponseController(w)
+	tick := time.NewTicker(90 * time.Millisecond)
+	defer tick.Stop()
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	var seq, list uint64
+	var previousPanel uint64
+	first := true
+	for {
+		revision := c.hosts.version()
+		c.mu.Lock()
+		r := c.sessions[id]
+		if r == nil {
+			r = &run{}
+		}
+		changed := first || seq != r.seq || list != c.listVersion || previousPanel != revision
+		previousPanel = revision
+		var snap run
+		if changed {
+			snap = *r
+			snap.Queue = slices.Clone(r.Queue)
+			seq = r.seq
+			list = c.listVersion
+		}
+		c.mu.Unlock()
+		if changed {
+			first = false
+			// The transcript supplies full images after the turn. Never resend base64 on each token.
+			for i, p := range snap.Queue {
+				if len(p.Images) > 0 {
+					snap.Queue[i].Text = fmt.Sprintf("[%d 张图片] %s", len(p.Images), p.Text)
+					snap.Queue[i].Images = nil
+				}
+			}
+			if len(snap.Live.Items) > 0 && len(snap.Live.Items[0].Images) > 0 {
+				snap.Live.Items = slices.Clone(snap.Live.Items)
+				b := &snap.Live.Items[0]
+				b.Text = fmt.Sprintf("[%d 张图片] %s", len(b.Images), b.Text)
+				b.Images = nil
+			}
+			var win int
+			if snap.Live.Model != "" {
+				c.get("window:"+snap.Live.Model, &win)
+			}
+			data, _ := json.Marshal(map[string]any{"run": snap, "seq": seq, "list": list, "window": win, "workspaceRevision": revision})
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil || rc.Flush() != nil {
+				return
+			}
+		}
+		select {
+		case <-req.Context().Done():
+			return
+		case <-c.ctx.Done():
+			return
+		case <-tick.C:
+		case <-heartbeat.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || rc.Flush() != nil {
+				return
+			}
+		}
+	}
+}

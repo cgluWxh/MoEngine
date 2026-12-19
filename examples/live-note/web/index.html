@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>实时便笺</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f4f1e8; color: #263e36; font: 14px/1.6 system-ui,sans-serif }
+  main { max-width: 760px; margin: auto; padding: 8vh clamp(20px, 6vw, 64px) }
+  header, footer { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+  header { font-size: 13px; letter-spacing: .06em }
+  header span { font: 12px monospace; color:#557369 }
+  article { margin: 24px 0; padding: clamp(22px, 5vw, 48px); background:#fffefa; border-radius: 3px 20px 3px 3px; box-shadow:0 5px 24px #46381b0b }
+  h1 { font: 600 clamp(22px,4.5vw,38px)/1.65 Georgia,serif; overflow-wrap:anywhere; white-space:pre-wrap; margin:0; min-height:35vh }
+  footer { font-size:12px; color:#597267; padding-top:16px; border-top:1px solid #e1e5da }
+  button { background:transparent; color:inherit; border:1px solid #c6d3ca; border-radius:8px; padding:6px 14px; cursor:pointer }
+  p { color:#61756b; line-height:1.9 }
+</style>
+<main>
+  <header><b>实时便笺</b><span>LIVE NOTE / 01</span></header>
+  <article>
+    <h1 id="text" aria-live="polite">正在读取…</h1>
+    <footer><span id="status">等待同步</span><button type="button">重新读取</button></footer>
+  </article>
+  <p>试着在对话里说：「把便笺换成一句关于清晨的诗。」<br>文字来自本机 KV，不需要重新加载这个页面。</p>
+</main>
+<script type="module">
+  import { createClient } from '/_moe/client.mjs'
+  const kv = createClient().kv('app')
+  const text = document.querySelector('#text')
+  const status = document.querySelector('#status')
+  let request = 0
+  async function load() {
+    const current = ++request
+    try {
+      const entry = await kv.getEntry('text')
+      if (current !== request) return
+      text.textContent = entry ? String(entry.value) : '这里等着你的第一句话。'
+      status.textContent = entry ? `第 ${entry.version} 版 · ${new Date(entry.updated_at).toLocaleTimeString()}` : '暂无内容'
+    } catch (error) {
+      if (current === request) status.textContent = `读取失败：${error.message}`
+    }
+  }
+  kv.subscribe(load, { key: 'text' })
+  document.querySelector('button').onclick = load
+</script>
+</html>

@@ -69,7 +69,7 @@ func (h *Handler) moeProxy(w http.ResponseWriter, r *http.Request, _ *auth.User)
 	}
 	r2 := r.Clone(r.Context())
 	r2.URL.Path, r2.URL.RawPath = "/_moe/v1/"+plain, "/_moe/v1/"+escaped
-	h.opts.Moe.ServeMoe(w, r2, &appctx.Call{App: app, Identity: id, Role: access.RoleOwner, Internal: true})
+	h.opts.Moe.ServeMoe(w, r2, &appctx.Call{App: appctx.App{ID: app.ID, Manifest: app.Manifest}, Identity: id, Role: access.RoleOwner, Internal: true})
 }
 
 // appToken 铸一个这个 App 上的短期 token，身份是调用者自己（moe curl 用它请求 App 的域名）。

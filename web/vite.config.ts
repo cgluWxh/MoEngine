@@ -5,8 +5,8 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { compression } from 'vite-plugin-compression2'
 
-// 产物直接放进 Go 的 embed 目录（见 core/internal/platform/web.go）。
-const outDir = resolve(import.meta.dirname, '../core/internal/platform/webdist')
+// 产物直接放进 Go 的 embed 目录（见 core/internal/console/web.go）。
+const outDir = resolve(import.meta.dirname, '../core/internal/console/webdist')
 
 // vite 构建前会清空输出目录；目录里的占位文件要保留（没构建时 go build 也要能通过）。
 const keepPlaceholder = (): Plugin => ({
