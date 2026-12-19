@@ -107,7 +107,6 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 	cmd.Dir = s.Cwd
 	cmd.Stdin = bytes.NewReader(p.input())
 	cmd.WaitDelay = 3 * time.Second
-	isolate(cmd)
 	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(s string) bool {
 		for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_AGENT_SDK"} {
 			if strings.HasPrefix(s, k) {
@@ -127,9 +126,11 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 	if err != nil {
 		return err
 	}
-	if err = cmd.Start(); err != nil {
+	cleanup, err := startIsolated(cmd)
+	if err != nil {
 		return err
 	}
+	defer cleanup()
 	state := p.Initial()
 	state.Status = "正在思考"
 	publish(state)

@@ -1,6 +1,6 @@
 # 推送 v* 标签时编译 moe 和 moe-core 并发布到 GitHub Releases：
 #   git tag v0.1.0 && git push origin v0.1.0
-# 产物 moe_<os>_<arch>.tar.gz、moe-core_<os>_<arch>.tar.gz（各只有一个同名文件）和 checksums.txt；
+# Unix 产物为 tar.gz，Windows 为 moe_windows_amd64.zip（仅含 moe.exe），另附 checksums.txt；
 # install.sh、moe update 和 moe-core update 都从这里下载。
 name: release
 
@@ -12,7 +12,26 @@ permissions:
   contents: write
 
 jobs:
+  windows-lite:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: core
+    env:
+      CGO_ENABLED: "0"
+      MOE_TEST_ZERGIT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - run: go test ./cmd/moe ./internal/cli ./internal/lite/...
+
   release:
+    needs: windows-lite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +46,7 @@ jobs:
           cache: yarn
           cache-dependency-path: web/yarn.lock
 
-      # 控制台前端由 go:embed 打进 moe-core，要在编译之前构建。
+      # Core 和 Lite 都嵌入控制台，必须先构建前端。
       - name: Build web console
         working-directory: web
         run: yarn install --frozen-lockfile && yarn test && yarn build
@@ -44,21 +63,39 @@ jobs:
         run: |
           set -e
           mkdir -p ../dist
-          for target in linux/amd64 linux/arm64 darwin/arm64; do
-            os=${target%/*}; arch=${target#*/}
-            for name in moe moe-core; do
-              dir=$(mktemp -d)
-              GOOS=$os GOARCH=$arch go build -trimpath \
-                -ldflags="-s -w -X moengine/core/internal/version.Version=$VERSION" \
-                -o "$dir/$name" "./cmd/$name"
-              tar -C "$dir" -czf "../dist/${name}_${os}_${arch}.tar.gz" "$name"
-            done
+          build() {
+            local name=$1 target=$2
+            local os=${target%/*} arch=${target#*/} binary=$name
+            local archive="../dist/${name}_${os}_${arch}"
+            if [[ $os == windows ]]; then binary+=.exe; fi
+            local version=moengine/core/internal/version.Version
+            local dir
+            dir=$(mktemp -d)
+            GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags="-s -w -X $version=$VERSION" \
+              -o "$dir/$binary" "./cmd/$name"
+            if [[ $os == windows ]]; then
+              zip -j "$archive.zip" "$dir/$binary"
+            else
+              tar -C "$dir" -czf "$archive.tar.gz" "$binary"
+            fi
+          }
+          for target in linux/amd64 linux/arm64; do
+            build moe-core "$target"
           done
+          for target in linux/amd64 linux/arm64 darwin/arm64; do
+            build moe "$target"
+          done
+          # Windows 适配完成后再发布。
+          # build moe windows/amd64
           cd ../dist
-          sha256sum *.tar.gz > checksums.txt
+          shopt -s nullglob
+          sha256sum *.tar.gz *.zip > checksums.txt
           cat checksums.txt
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/*
+          --title "$GITHUB_REF_NAME" --generate-notes

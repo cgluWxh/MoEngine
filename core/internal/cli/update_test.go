@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -85,7 +86,7 @@ func TestUpdate(t *testing.T) {
 	must(t, updater(good, "v0.1.0").Update(context.Background(), false, false))
 	info, err := os.Stat(exe)
 	must(t, err)
-	if read() != "NEW BINARY" || info.Mode().Perm()&0o111 == 0 {
+	if read() != "NEW BINARY" || (runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0) {
 		t.Errorf("after update: %q %v", read(), info.Mode())
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(exe)); len(entries) != 1 {

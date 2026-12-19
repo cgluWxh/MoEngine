@@ -4,8 +4,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 )
 
@@ -37,6 +40,10 @@ func TestExtractSource(t *testing.T) {
 		{Name: "abs", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
 	}, map[string]string{"moe.yaml": "name: a", "src/a.txt": "hi"})
 	count, err := extractSource(archive, dir)
+	// Windows without Developer Mode may require elevated symlink privileges.
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+		t.Skip("creating symlinks requires Developer Mode or elevated privileges")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
