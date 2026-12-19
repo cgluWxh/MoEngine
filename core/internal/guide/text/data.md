@@ -1,6 +1,6 @@
 # 数据放哪里
 
-Lite 网页直接用内置浏览器 SDK：在 `<script type="module">` 中写 `import { createClient } from '/_moe/client.mjs'` 和 `const moe = createClient()`，后续复用该实例。普通脚本可改用 `<script src="/_moe/client.js"></script>` 和 `const moe = Moe.createClient()`。这些 URL 由运行中的服务提供，不是本机文件；无需项目源码、安装包或搜索磁盘。网页向对话提问或提交结果用 `moe.chat.request()`，见下方「应用内 Ask AI」。
+Lite 网页直接用内置浏览器 SDK：在 `<script type="module">` 中写 `import { createClient } from '/_moe/client.mjs'` 和 `const moe = createClient()`，后续复用该实例。普通脚本可改用 `<script src="/_moe/client.js"></script>` 和 `const moe = Moe.createClient()`。这些 URL 由运行中的服务提供，不是本机文件；无需项目源码、安装包或搜索磁盘。网页向对话提问或提交结果用 `moe.chat.compose()`，见下方「应用内 Ask AI」。
 
 三种存储，按需选：
 
@@ -88,11 +88,11 @@ img.src = moe.files.url(f.id)
 
 ## 本地工作台
 
-先运行 `moe zerg`，再从已构建的静态应用目录执行 `moe host`，在应用页打开。`moe kv`、`moe files` 和 `moe invalidate` 加 `--local` 才会走 Lite；它与 `moe dev`、云端数据分开。CLI 默认是共享 app 作用域，JS SDK 默认是私有 user 作用域。对应 `moe.kv('user')` 要用 `moe kv set draft '"hello"' --local --user 1`。非 KV 数据更新后可以 `moe invalidate analysis --local --user 1` 提示网页重读，云端则去掉 `--local` 并指定真实用户。不要把敏感内容放在主题名里。
+先运行 `moe zerg`，再从已构建的静态应用目录执行 `moe host`，在应用页打开。`moe kv`、`moe files` 和 `moe invalidate` 加 `--local` 才会走 Lite；它与 `moe dev`、云端数据分开。CLI 默认是共享 app 作用域，JS SDK 默认是私有 user 作用域。对应 `moe.kv('user')` 要用 `moe kv set draft '"hello"' --local --app ./quiz.html --current-user`。非 KV 数据更新后可以 `moe invalidate analysis --local --app ./quiz.html --current-user` 提示网页重读。`--current-user` 仅限 Lite，不与 `--user` 混用；云端用 `--user` 指定真实用户。大 JSON 先确认输出格式再用管道或重定向交给脚本处理，只把必要样本和摘要带入对话。不要把敏感内容放在主题名里。
 
 ### 在 Lite 对话旁展示应用
 
-Lite 启动的 Claude 进程会收到 `MOE_CLI`（当前 moe 可执行文件路径）和 `MOE_CHAT_SESSION`（当前会话 ID）。要展示用户要求制作的页面，在独立目录写 `moe.yaml` 和 `web/index.html`，例如 `name: live-note`、`static: web`。不要把整个工作目录当作静态根目录。
+Lite 启动的 Claude 进程会收到 `MOE_CLI`（当前 moe 可执行文件路径）和 `MOE_CHAT_SESSION`（当前会话 ID）。优先使用 `"$MOE_CLI" show ./quiz.html`，单文件无需 host。需要多文件时，在独立目录写 `moe.yaml` 和 `web/index.html`，例如 `name: live-note`、`static: web`。不要把整个工作目录当作静态根目录。
 
 ```bash
 "$MOE_CLI" host ./live-note --show                # 登记并请求当前会话展示
@@ -100,15 +100,17 @@ Lite 启动的 Claude 进程会收到 `MOE_CLI`（当前 moe 可执行文件路�
 "$MOE_CLI" show live-note                          # 已登记的应用可再次展示
 ```
 
+普通终端用 `moe context --session <UUID>` 查看工作目录与关联应用，`moe migrate <旧路径> <新路径>` 将应用登记迁移到已准备的新来源，保留数据。
+
 普通终端可用 `moe show <name> --session <UUID>` 或 `moe host <dir> --show --session <UUID>`，UUID 取自 `/console/chat/<UUID>`。未指定会话时不猜最近活跃的对话。`moe host` 不加 `--show` 仍只登记；`moe unhost <name>` 取消登记。数据更新只写 KV，不要每次再 show。程序改动后可再次 show，已打开的同一应用会提示用户选择是否刷新。应用本身只用同源 SDK，不传递会话 ID、CLI 凭证或聊天内容。
 
 ### 应用内 Ask AI（Lite 工作台）
 
-只在用户点击提问时调用 `moe.chat.request`。应用提交问题与当时的必要资料，不要把整个题库、凭证或无关个人数据发过去。宿主展示可编辑的确认窗，用户可以选择当前、已有或新建对话和模型。取消不会调用 Claude；确认后忙时排队，回答只显示在 Chat。不要在应用里再实现聊天记录或运行管理。
+只在用户主动操作时调用 `moe.chat.compose`（旧名 `moe.chat.request` 是同一函数）。应用提交问题与当时的必要资料，不要把整个题库、凭证或无关个人数据发过去。宿主展示可编辑的确认窗，用户可以选择当前、已有或新建对话和模型。取消不会调用 Claude；确认后忙时排队，回答只显示在 Chat。不要在应用里再实现聊天记录或运行管理。
 
 ```js
 const moe = createClient() // 从 /_moe/client.mjs 导入 createClient
-const receipt = await moe.chat.request({
+const receipt = await moe.chat.compose({
   message: '为什么不能选 B？',
   target: 'topic', topic: 'chapter:3', title: '第三章讨论',
   context: { question: '…', choices: ['…', '…'], answer: 'B' },
@@ -116,7 +118,7 @@ const receipt = await moe.chat.request({
 // receipt.status: accepted / cancelled / busy / unknown
 ```
 
-`message` 必填（上限 8000 个 UTF-16 代码单元），`context` 可省略，支持文本、JSON 对象或数组，UTF-8 上限 4 MiB。超过 16 KiB 时，确认后宿主自动生成本机附件，不必自行落盘。`target` 只是推荐：默认 `current` 优先推荐已关联的当前对话，无关的并排对话不会自动接收资料，`return` 交回发起展示的对话，`new` 建相关讨论，`topic` 按稳定的 `topic` 键（最多 128 个 UTF-16 单元）续聊，`title` 可给建议标题。首次确认新建主题讨论才绑定；改选已有对话只转发本次。accepted 只代表已提交，不代表执行完成。unknown 或连接失败时先检查对话，不自动重发。从 Lite 的应用列表独立打开也能提问；无关联时建议新建对话。脱离工作台的独立浏览器页面不能提问，捕获 `panel_required` 并提示用户从 Lite 打开。示例见 `examples/quiz`。
+`message` 和 `context` 至少提供一项。正文 `message` 上限 8000 个 UTF-16 代码单元，资料附件 `context` 支持文本、JSON 对象或数组，UTF-8 上限 4 MiB。超过 16 KiB 时，确认后宿主自动生成本机附件，不必自行落盘。`target` 只是推荐：默认 `current` 优先推荐已关联的当前对话，无关的并排对话不会自动接收资料，`return` 交回发起展示的对话，`new` 建相关讨论，`topic` 按稳定的 `topic` 键（最多 128 个 UTF-16 单元）续聊，`title` 可给建议标题。首次确认新建主题讨论才绑定；改选已有对话只转发本次。accepted 只代表已提交，不代表执行完成。unknown 或连接失败时先检查对话，不自动重发。从 Lite 的应用列表独立打开也能提问；无关联时建议新建对话。脱离工作台的独立浏览器页面不能提问，捕获 `panel_required` 并提示用户从 Lite 打开。示例见 `examples/quiz`。
 
 ## 查看和修改线上数据（调试用）
 

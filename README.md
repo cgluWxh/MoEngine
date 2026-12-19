@@ -42,13 +42,17 @@ Enter 换行，Ctrl+Enter 或点箭头发送。生成期间再次发送会排队
 moe host                                      # 也可指定项目目录：moe host ./my-app
 moe kv set preview/1 '{"ready":true}' --local
 moe kv ls --local --prefix preview/ --updated-after 1700000000000 --values
-moe invalidate analysis --local --user 1      # 提示当前用户的页面重读 analysis
+moe invalidate analysis --local --current-user      # 提示当前用户的页面重读 analysis
 moe unhost my-app                             # 参数是清单里的 name；不删除项目和数据
 ```
 
-在工作台「应用」页点刷新，再点击应用卡片打开。`moe host` 不执行项目脚本、不上传文件、不启动后端。应用用 `/_moe/client.mjs` 访问本机 KV、Files 和订阅；见 `moe guide data`。**`kv`、`files`、`invalidate` 不加 `--local` 仍然访问云端**，默认作用域是 `app`，本机私有数据加 `--user 1`。
+从工作台「应用」的展示记录中打开应用。`moe host` 不执行项目脚本、不上传文件、不启动后端。应用用 `/_moe/client.mjs` 访问本机 KV、Files 和订阅；见 `moe guide data`。**`kv`、`files`、`invalidate` 不加 `--local` 仍然访问云端**，默认作用域是 `app`，本机私有数据加 `--current-user`。
+
+在全局「应用」列表中，点应用右侧的星标可收藏到首页。取消收藏不关闭运行中的标签，不删除文件、KV 或关联对话，也不撤销授权；要停止托管请使用 `moe unhost`。
 
 ### 试用对话与应用分栏
+
+单文件可直接 `./core/bin/moe show ./quiz.html --session UUID`。首页只显示收藏，展示记录按应用最近展示时间排列；取消收藏不撤销托管。应用侧「更多」可刷新、外部打开或收藏。应用新建对话的交接说明是可删改的引用，不是系统提示。
 
 从 Lite 打开一个对话，复制地址栏 `/console/chat/` 后的 UUID。从仓库根目录在另一个终端运行下面的命令（把 UUID 换成真实值）。[实时便笺](examples/live-note/web/index.html) 无需安装依赖。
 
@@ -58,7 +62,7 @@ moe unhost my-app                             # 参数是清单里的 name；不
 ./core/bin/moe kv set text '"第二条消息，不刷新页面。"' --local --app live-note
 ```
 
-也可以直接在 Lite 里让 Claude 生成这样的页面。Lite 会告诉它如何通过 `"$MOE_CLI" host <目录> --show` 展示应用，无需手填 UUID。桌面导航的「应用」「对话」打开全局浮窗，手机底栏先切换到对应一侧，再点一次打开列表。左右两组标签独立：新建、切换或关闭对话不会重置右侧页面，关闭标签也不会停止后台任务。点对话栏「+」可新建独立任务或相关讨论，点两侧的关联按钮可找回对应应用、文档或对话。并排显示不会自动建立关联或改变应用可读目录；单独展示 Markdown 不创建工作区。仅改数据不用重复 show。
+也可以直接在 Lite 里让 Claude 生成这样的页面。Lite 会告诉它如何通过 `"$MOE_CLI" host <目录> --show` 展示应用，无需手填 UUID。桌面导航的「应用」「对话」打开全局浮窗，手机底栏先切换到对应一侧，再点一次打开列表。左右两组标签独立：新建、切换或关闭对话不会重置右侧页面，关闭标签也不会停止后台任务。点对话栏「+」直接新建空白对话。应用栏的「关联对话」始终打开浮层，可继续已有对话、新建相关讨论、在项目目录修改应用，或在新任务中使用应用。新任务默认选中当前工作目录，可重新选择。先只读参考来源数据，AI 根据需求决定是否绑定空白、共享或复制的数据空间，也可派生新应用。首页和展示记录右键或长按应用，可选择从已绑定的工作区打开。并排显示不会自动建立关联或改变应用可读目录；单独展示 Markdown 不创建工作区。仅改数据不用重复 show。
 
 ### 应用样式与公式
 
@@ -74,7 +78,7 @@ moe unhost my-app                             # 参数是清单里的 name；不
 
 ### 试用题库 Ask AI
 
-保持 `moe zerg` 运行，在仓库根目录执行 `./core/bin/moe host ./examples/quiz --show --session UUID`，把 UUID 替换成当前对话地址栏里的会话 ID。选择答案后点 **Ask AI**，可以在工作台的原生确认窗改写问题、删改题目资料、选择对话和模型。确认才会调用 Claude，忙时进入原队列；取消不会提交。题库保存本机个人 KV 作答，不读取对话历史或 AI 回复。从 Lite 应用入口打开也能提问，优先推荐关联对话；无关联时，确认新建才创建对话。另开浏览器标签、脱离 Lite 宿主的网页只能做题。SDK 用法见 `moe guide data`。
+保持 `moe zerg` 运行，在仓库根目录执行 `./core/bin/moe host ./examples/quiz --show --session UUID`，把 UUID 替换成当前对话地址栏里的会话 ID。选择答案后点 **Ask AI**，会打开带题目资料卡的输入框。桌面可以拖动浮窗，继续从对话或 Markdown 划词「引用」或「回复」，手机使用模态窗。点附件卡片可查看或编辑，点图片放大，单独点 × 移除。底部选择目标对话、模型和思考强度。确认才会调用 Claude，忙时进入原队列；取消不会提交。题库保存本机个人 KV 作答，不读取对话历史或 AI 回复。从 Lite 应用入口打开也能提问，优先推荐关联对话；无关联时，确认新建才创建对话。另开浏览器标签、脱离 Lite 宿主的网页只能做题。SDK 用法见 `moe guide data`。
 
 ## 发布应用
 

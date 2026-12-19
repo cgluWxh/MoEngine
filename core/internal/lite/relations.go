@@ -20,6 +20,7 @@ const relationsSchema = `
 CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,origin TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT NOT NULL,promoted INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS workspace_sessions(session TEXT PRIMARY KEY,workspace TEXT NOT NULL,kind TEXT NOT NULL,cwd TEXT NOT NULL,title TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS members ON workspace_sessions(workspace);
+CREATE TABLE IF NOT EXISTS reuse_refs(scope TEXT NOT NULL,project TEXT NOT NULL,data_id TEXT NOT NULL,PRIMARY KEY(scope,project));
 CREATE TABLE IF NOT EXISTS workspace_resources(id TEXT PRIMARY KEY,scope TEXT NOT NULL,asset TEXT NOT NULL,project TEXT NOT NULL,data_id TEXT NOT NULL,root TEXT NOT NULL,name TEXT NOT NULL,title TEXT NOT NULL,markdown INTEGER NOT NULL,source TEXT NOT NULL,legacy_closed INTEGER NOT NULL DEFAULT 0, UNIQUE(scope,asset));
 CREATE TABLE IF NOT EXISTS presentation_intents(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,resource TEXT NOT NULL,source TEXT NOT NULL,origin TEXT NOT NULL,refresh INTEGER NOT NULL,created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS invites ON presentation_intents(resource,seq);
@@ -68,7 +69,10 @@ func recordShow(tx *sql.Tx, session, projectID string, t presentation, refresh b
 			return errors.New("请先展示应用")
 		}
 		resource = rand.Text()
-		_, err = tx.Exec(`INSERT INTO workspace_resources VALUES(?,?,?,?,?,?,?,?,?,?,?)`, resource, scope, t.AppID, projectID, projectID, t.Root, t.Name, t.Title, t.Markdown, session, t.Closed)
+		if t.dataID == "" {
+			t.dataID = projectID
+		}
+		_, err = tx.Exec(`INSERT INTO workspace_resources VALUES(?,?,?,?,?,?,?,?,?,?,?)`, resource, scope, t.AppID, projectID, t.dataID, t.Root, t.Name, t.Title, t.Markdown, session, t.Closed)
 	} else if err == nil {
 		_, err = tx.Exec(`UPDATE workspace_resources SET legacy_closed=?,title=? WHERE id=?`, t.Closed, t.Title, resource)
 	}
@@ -147,13 +151,13 @@ func migrateRelations(db *sql.DB) error {
 	return tx.Commit()
 }
 
-const resourceSQL = `SELECT i.id,r.asset,r.name,r.title,r.markdown,r.root,r.id,i.seq,i.refresh,r.legacy_closed,r.project,r.scope,i.origin FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id `
+const resourceSQL = `SELECT i.id,r.asset,r.name,r.title,r.markdown,r.root,r.id,i.seq,i.refresh,r.legacy_closed,r.project,r.scope,i.origin,i.created,r.data_id FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id `
 
 type scanner interface{ Scan(...any) error }
 
 func scanResource(row scanner) (presentation, error) {
 	var t presentation
-	err := row.Scan(&t.ID, &t.AppID, &t.Name, &t.Title, &t.Markdown, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.Closed, &t.project, &t.Scope, &t.Origin)
+	err := row.Scan(&t.ID, &t.AppID, &t.Name, &t.Title, &t.Markdown, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.Closed, &t.project, &t.Scope, &t.Origin, &t.LastShown, &t.dataID)
 	return t, err
 }
 func (h *hosts) matches(t presentation) bool {
@@ -170,7 +174,7 @@ func (h *hosts) matches(t presentation) bool {
 	if !ok || t.project != "" && t.project != p.id() {
 		return false
 	}
-	return siteID(p, t.Root) == t.AppID
+	return dataSite(p, t.Root, t.dataID) == t.AppID
 }
 func (h *hosts) findTab(id string) (presentation, bool) {
 	t, err := scanResource(h.store.db.QueryRow(resourceSQL+`WHERE i.id=?`, id))
@@ -201,6 +205,23 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 		key := "app:" + p.id()
 		items = append(items, presentation{ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true})
 	}
+	var favorites map[string]bool
+	h.store.get("favoriteApps", &favorites)
+	latest := map[string]int64{}
+	for i, t := range items {
+		items[i].Favorite = favorites[t.ProjectID]
+		if t.ProjectID != "" {
+			latest[t.ProjectID] = max(latest[t.ProjectID], t.LastShown)
+			if p, ok := h.projects[t.Name]; ok && !t.Unavailable {
+				items[i].Title = p.Title
+			}
+		}
+	}
+	for i, t := range items {
+		if t.Standalone {
+			items[i].LastShown = latest[t.ProjectID]
+		}
+	}
 	respond(w, items)
 }
 func (h *hosts) resources(session string) ([]presentation, error) {
@@ -220,6 +241,7 @@ func (h *hosts) resources(session string) ([]presentation, error) {
 		t.Root = ""
 		if !t.Markdown && !t.Unavailable {
 			t.ProjectID = h.projects[t.Name].id()
+			t.DefaultData = t.dataID == "" || t.dataID == t.ProjectID
 		}
 		t.project = ""
 		out = append(out, t)
@@ -281,7 +303,8 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 	session := r.PathValue("session")
 	scope := scopeFor(db, session)
 	var cwd string
-	if db.QueryRow(`SELECT cwd FROM workspaces WHERE id=?`, scope).Scan(&cwd) != nil {
+	standalone := r.PathValue("name") != ""
+	if !standalone && db.QueryRow(`SELECT cwd FROM workspaces WHERE id=?`, scope).Scan(&cwd) != nil {
 		commandError(w, "当前对话尚未关联应用", 409)
 		return
 	}
@@ -303,17 +326,38 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 		commandError(w, "无效的新会话", 400)
 		return
 	}
+	var app project
 	var reuse presentation
-	if q.Resource != "" || q.Kind != "discussion" {
+	var sourceData string
+	if standalone {
+		p, ok := h.projects[r.PathValue("name")]
+		if !ok || q.Resource != "app:"+p.id() {
+			commandError(w, "应用登记已变化", 409)
+			return
+		}
+		app = p
+		sourceData = p.id()
+		cwd = p.Dir
+		if q.Kind == "reuse" {
+			cwd = q.Cwd
+		}
+		var err error
+		reuse, err = h.presentation(cwd, p.Name)
+		if err != nil {
+			commandError(w, err.Error(), 400)
+			return
+		}
+	} else if q.Resource != "" || q.Kind != "discussion" {
 		t, err := scanResource(db.QueryRow(resourceSQL+`WHERE r.scope=? AND r.id=? ORDER BY seq DESC LIMIT 1`, scope, q.Resource))
 		if err != nil || !h.matches(t) || t.Markdown {
 			commandError(w, "应用不可用", 409)
 			return
 		}
+		app = h.projects[t.Name]
+		sourceData = t.dataID
 		if q.Kind == "reuse" {
 			cwd = q.Cwd
-			reuse, err = h.presentation(cwd, t.Name)
-			if err != nil || cwd == "" {
+			if !h.readableRoot(cwd) || cwd == "" {
 				commandError(w, "无效的工作目录", 400)
 				return
 			}
@@ -330,17 +374,30 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 	tx, err := db.Begin()
 	if err == nil {
 		defer tx.Rollback()
-		if q.Kind == "reuse" {
+		if standalone || q.Kind == "reuse" {
 			var count int
 			err = tx.QueryRow(`SELECT count(*) FROM workspace_sessions WHERE session=?`, q.ID).Scan(&count)
 			if err == nil && count != 0 {
 				err = errors.New("目标已存在")
 			}
-			if err == nil {
+			if err == nil && q.Kind == "reuse" {
+				if sourceData == "" {
+					sourceData = app.id()
+				}
+				if _, err = ensureScope(tx, q.ID, app.Title, cwd); err == nil {
+					_, err = tx.Exec(`INSERT INTO reuse_refs VALUES(?,?,?)`, q.ID, app.id(), sourceData)
+				}
+			} else if err == nil {
 				err = recordShow(tx, q.ID, reuse.project, reuse, false)
+			}
+			if err == nil && q.Kind != "reuse" {
+				_, err = tx.Exec(`UPDATE workspace_sessions SET kind=?,title=? WHERE session=?`, q.Kind, q.Title, q.ID)
 			}
 		} else {
 			err = addMember(tx, scope, q.ID, q.Kind, cwd, q.Title)
+		}
+		if err == nil && app.Name != "" {
+			err = h.seedDraft(tx, app, q.ID, q.Kind, cwd)
 		}
 		if err == nil {
 			err = tx.Commit()

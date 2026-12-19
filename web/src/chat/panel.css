@@ -47,7 +47,7 @@
   gap: 7px;
   align-items: center;
   padding: 0 15px;
-  height: 66px;
+  height: 44px;
   flex-shrink: 0;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
@@ -214,6 +214,32 @@
     max-width: var(--panel-width);
   }
 }
+.related-actions {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.zerg .related-actions > button {
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+}
+.related-actions > strong,
+.related-actions > small {
+  padding: 4px 12px;
+  overflow-wrap: anywhere;
+}
+.related-actions > small {
+  color: var(--muted);
+}
+.related-actions > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sessions.library:has(.related-actions) {
+  overflow-y: auto;
+}
 .library-items {
   flex: 1;
   overflow: auto;
@@ -226,6 +252,42 @@
   text-align: center;
   color: var(--muted);
 }
+.library-row {
+  display: flex;
+  align-items: center;
+}
+.library-row > button:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.app-more {
+  z-index: 100;
+  min-width: 158px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 12px;
+  box-shadow: 0 5px 22px #0002;
+  font-size: 14px;
+}
+.app-more [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  cursor: pointer;
+  border-radius: 8px;
+  outline: none;
+}
+.app-more [data-highlighted] {
+  background: var(--surface-2);
+}
+.zerg .favorite-app {
+  color: var(--muted);
+  flex: none;
+}
+.zerg .library-row > button:first-child,
 .zerg .library-items > button {
   display: flex;
   width: 100%;
@@ -318,7 +380,7 @@
   .app-panel > header,
   .chat-tabs {
     padding: 0 6px;
-    height: 54px;
+    height: 42px;
     gap: 2px;
   }
 }

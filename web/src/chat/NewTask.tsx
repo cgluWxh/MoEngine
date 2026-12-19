@@ -1,79 +1,90 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import { FolderPlus, MessageSquarePlus, Wrench } from 'lucide-react'
 import { api } from '@/api/client'
-import { client, type Overview, type Presentation, message } from './client'
+import { client, message, type Overview, type Presentation } from './client'
 import { DirectoryPicker } from './DirectoryPicker'
 
-export function NewTask({
-  id,
-  overview,
+export function RelatedActions({
   app,
-  close,
-  pick,
-  refresh,
+  overview,
+  directory,
+  onCreated,
 }: {
-  id: string
+  app: Presentation
   overview: Overview
-  app?: Presentation
-  close: () => void
-  pick: (s: string) => void
-  refresh: () => void
+  directory: string
+  onCreated: (id: string) => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const [cwd, setDir] = useState(overview.directory),
-    [busy, setBusy] = useState(false),
-    [error, fail] = useState('')
-  useLayoutEffect(() => {
-    dialog.current?.showModal()
-  }, [])
-  async function start(kind: string) {
+  const [cwd, setDir] = useState(directory)
+  const [reuse, setReuse] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, fail] = useState('')
+  async function start(kind: 'discussion' | 'development' | 'reuse') {
     setBusy(true)
-    const next = crypto.randomUUID()
+    fail('')
+    const id = crypto.randomUUID()
+    const base = app.standalone ? `apps/${encodeURIComponent(app.name)}` : `workspaces/${app.scope}`
     try {
-      if (kind === 'task') {
-        if (cwd !== overview.directory) await client.save(next, { rev: 0, cwd, text: '', quote: '' })
-      } else
-        await api('POST', `/api/lite/workspaces/${id}/members`, {
-          id: next,
-          kind,
-          resource: app?.resource,
-          cwd,
-          title: kind === 'development' ? `修改 ${app?.title}` : '',
-        })
-      refresh()
-      close()
-      pick(next)
+      await api('POST', `/api/lite/${base}/members`, {
+        id,
+        kind,
+        resource: app.resource,
+        cwd: kind === 'reuse' ? cwd : undefined,
+        title: kind === 'development' ? `修改 ${app.title}` : '',
+      })
+      onCreated(id)
     } catch (e) {
       fail(message(e))
       setBusy(false)
     }
   }
   return (
-    <dialog ref={dialog} className="z-dialog workspace-history" onClose={close}>
-      <header>
-        新建<button onClick={close}>关闭</button>
-      </header>
-      {app && (
+    <fieldset className="related-actions" disabled={busy}>
+      {reuse ? (
         <>
-          <button disabled={busy} onClick={() => void start('discussion')}>
-            相关讨论 · {app.title}
+          <strong>在新任务中使用 {app.title}</strong>
+          <DirectoryPicker api={client} overview={overview} value={cwd} onChange={setDir} />
+          <small>先创建对话，AI 可只读查看来源数据。复用后应用可读取所选目录中的普通文件。</small>
+          <div>
+            <button
+              onClick={() => {
+                setReuse(false)
+                fail('')
+              }}
+            >
+              返回
+            </button>
+            <button className="z-primary" onClick={() => void start('reuse')}>
+              创建任务
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <button onClick={() => void start('discussion')}>
+            <MessageSquarePlus size={16} />
+            新建相关讨论
           </button>
-          <button disabled={busy} onClick={() => void start('development')}>
-            修改应用 · 项目目录
+          <button onClick={() => void start('development')}>
+            <Wrench size={16} />
+            修改应用
+          </button>
+          <button
+            onClick={() => {
+              setReuse(true)
+              fail('')
+            }}
+          >
+            <FolderPlus size={16} />
+            在新任务中使用…
           </button>
         </>
       )}
-      <hr />
-      <p>独立任务的工作目录</p>
-      <DirectoryPicker api={client} overview={overview} value={cwd} onChange={setDir} />
-      <button disabled={busy} onClick={() => void start('task')}>
-        新任务 · 空白对话
-      </button>
-      {app && (
-        <button disabled={busy} onClick={() => void start('reuse')}>
-          新任务中使用 {app.title}（沿用应用数据）
-        </button>
+      {error && (
+        <p role="alert" className="z-error">
+          {error}
+        </p>
       )}
-      {error && <p role="alert">{error}</p>}
-    </dialog>
+    </fieldset>
   )
 }

@@ -1,0 +1,212 @@
+package lite
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+func (p project) source() string {
+	if p.File != "" {
+		return p.File
+	}
+	return p.Dir
+}
+func (h *hosts) bySource(path string) (project, bool) {
+	if real, e := filepath.EvalSymlinks(path); e == nil {
+		path = real
+	}
+	for _, p := range h.projects {
+		if p.source() == path {
+			return p, true
+		}
+	}
+	return project{}, false
+}
+
+var titleRE = regexp.MustCompile(`(?is)<title(?:\s[^>]*)?>(.*?)</title\s*>`)
+
+func single(path string) (project, error) {
+	var p project
+	real, e := filepath.EvalSymlinks(path)
+	if e != nil {
+		return p, e
+	}
+	if !filepath.IsAbs(real) || !strings.EqualFold(filepath.Ext(real), ".html") {
+		return p, errors.New("需要 HTML 文件")
+	}
+	st, e := os.Stat(real)
+	if e != nil || !st.Mode().IsRegular() {
+		return p, errors.New("HTML 不可用")
+	}
+	f, e := os.Open(real)
+	if e != nil {
+		return p, e
+	}
+	defer f.Close()
+	head, e := io.ReadAll(io.LimitReader(f, 128<<10))
+	if e != nil {
+		return p, e
+	}
+	title := ""
+	if m := titleRE.FindSubmatch(head); m != nil {
+		title = strings.Join(strings.Fields(html.UnescapeString(string(m[1]))), " ")
+	}
+	if title == "" || len(title) > 512 {
+		title = filepath.Base(real)
+	}
+	var id [12]byte
+	rand.Read(id[:])
+	key := fmt.Sprintf("m-%x", id)
+	return project{Name: key, Stable: key, Title: title, Dir: filepath.Dir(real), File: real}, nil
+}
+func serveSingle(w http.ResponseWriter, r *http.Request, p project) {
+	if (r.Method != "GET" && r.Method != "HEAD") || (r.URL.Path != "/" && r.URL.Path != "/index.html") {
+		http.NotFound(w, r)
+		return
+	}
+	real, e := filepath.EvalSymlinks(p.File)
+	if e != nil || real != p.File {
+		http.NotFound(w, r)
+		return
+	}
+	f, e := os.Open(p.File)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	http.ServeContent(w, r, p.File, st.ModTime(), f)
+}
+
+// Caller holds h.mu. Only show implicitly registers a file.
+func (h *hosts) showSource(path string) (string, error) {
+	old, ok := h.bySource(path)
+	if ok && old.File == "" {
+		return old.Name, nil
+	}
+	p, e := single(path)
+	if e != nil {
+		return "", e
+	}
+	if ok {
+		p.Name = old.Name
+		p.Stable = old.id()
+		if p == old {
+			return old.Name, nil
+		}
+	}
+	next := maps.Clone(h.projects)
+	next[p.Name] = p
+	if e = h.store.put("projects", next); e != nil {
+		return "", e
+	}
+	h.projects = next
+	return p.Name, nil
+}
+func (h *hosts) sourceCommand(w http.ResponseWriter, r *http.Request) {
+	var q struct{ Source, Destination string }
+	if !decode(w, r, &q) {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	old, ok := h.bySource(q.Source)
+	if !ok {
+		commandError(w, "源应用未登记", 404)
+		return
+	}
+	if r.URL.Path == "/api/lite/resolve" {
+		respond(w, map[string]string{"name": old.Name})
+		return
+	}
+	if err := h.migrateSource(old, q.Destination); err != nil {
+		commandError(w, err.Error(), 409)
+		return
+	}
+	w.WriteHeader(204)
+}
+func (h *hosts) migrateSource(old project, dst string) error {
+	if _, ok := h.bySource(dst); ok {
+		return errors.New("目标已登记")
+	}
+	var p project
+	var err error
+	if strings.EqualFold(filepath.Ext(dst), ".html") {
+		p, err = single(dst)
+	} else {
+		p, err = h.register(dst)
+	}
+	if err != nil {
+		return err
+	}
+	if _, ok := h.projects[p.Name]; ok && old.Name != p.Name {
+		return errors.New("目标名称已占用")
+	}
+	p.Stable = old.id()
+	next := maps.Clone(h.projects)
+	delete(next, old.Name)
+	next[p.Name] = p
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	tx, err := h.store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`INSERT OR REPLACE INTO metadata VALUES(1,'projects',?)`, string(raw)); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT id,root,data_id FROM workspace_resources WHERE project=?`, p.id())
+	if err != nil {
+		return err
+	}
+	sites := map[string]string{}
+	for rows.Next() {
+		var id, root, data string
+		if err = rows.Scan(&id, &root, &data); err != nil {
+			rows.Close()
+			return err
+		}
+		sites[id] = dataSite(p, root, data)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for id, site := range sites {
+		if _, err = tx.Exec(`UPDATE workspace_resources SET name=?,title=?,asset=? WHERE id=?`, p.Name, p.Title, site, id); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	h.projects = next
+	h.revision++
+	for k, g := range h.grants {
+		if g.name == old.Name {
+			g.cancel()
+			delete(h.grants, k)
+		}
+	}
+	return nil
+}

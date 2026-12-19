@@ -6,6 +6,7 @@ import { notifyApi, useDeliverySettings, useEndpoints, useMe, useQuickEndpoint, 
 import type { ChannelName, DeliverySettings, Endpoint } from '@/api/types'
 import { logout } from '@/layout/Shell'
 import { Button } from '@/ui/Button'
+import { Select } from '@/ui/Select'
 import { Card, Row, Section } from '@/ui/Card'
 import { Chip } from '@/ui/StatusBadge'
 import { Modal } from '@/ui/Modal'
@@ -68,15 +69,16 @@ function Account() {
         </Button>
       </Row>
       <Row label="时区" hint="定时任务和通知里的时间按这个时区显示。">
-        <select
+        <Select
+          options={zones}
           value={tz}
           disabled={busy || !me.data}
-          aria-label="时区"
+          label="时区"
           className={`${inputClass} w-52`}
-          onChange={async (e) => {
+          onChange={async (zone) => {
             setBusy(true)
             try {
-              await notifyApi.setTimezone(e.target.value)
+              await notifyApi.setTimezone(zone)
               await client.invalidateQueries({ queryKey: ['me'] })
               toast('时区已保存')
             } catch (err) {
@@ -85,11 +87,7 @@ function Account() {
               setBusy(false)
             }
           }}
-        >
-          {zones.map((z) => (
-            <option key={z}>{z}</option>
-          ))}
-        </select>
+        />
       </Row>
     </Section>
   )

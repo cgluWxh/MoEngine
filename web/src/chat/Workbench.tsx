@@ -1,17 +1,30 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Boxes, Columns2, FileText, Maximize2, MessageSquare, Plus, Search, X } from 'lucide-react'
+import {
+  Star,
+  History,
+  Boxes,
+  Columns2,
+  FileText,
+  Maximize2,
+  MessageSquare,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react'
 import { api } from '@/api/client'
 import { client, type Overview, type Presentation } from './client'
 import { AppPanel } from './AppPanel'
 import { Conversation } from './Conversation'
-import { NewTask } from './NewTask'
-import type { AskHost } from './AskAI'
+import { QuoteLayer } from './AttachmentCards'
+import { WorkspaceMenu } from './WorkspaceMenu'
+import { RelatedActions } from './NewTask'
+import { FloatingLayer, type ComposerHost } from './FloatingComposer'
 
 export type Mode = 'chat' | 'split' | 'app'
 export type Surface = { mode: Mode; apps: () => void; chat: () => void }
-type Status = Pick<AskHost, 'cwd' | 'title' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'>
+type Status = Pick<ComposerHost, 'cwd' | 'title' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'>
 type View = {
   chats: string[]
   id: string
@@ -21,7 +34,7 @@ type View = {
   width: number
   seen: number
 }
-type Popup = 'apps' | 'chats' | 'relatedApps' | 'relatedChats' | 'new'
+type Popup = 'apps' | 'chats' | 'relatedApps' | 'relatedChats'
 const key = 'zerg.tabs.v1'
 const mobile = () => matchMedia('(max-width:760px)').matches
 const add = (items: string[], id: string) => (items.includes(id) ? items : [...items, id])
@@ -123,10 +136,16 @@ export function Workbench({ route, surface, list }: Props) {
     : active
       ? [active]
       : []
+  const defaults = uses.filter((t) => t.defaultData)
   const source = active?.standalone
-    ? (uses.filter((t) => t.scope === scope).at(-1) ?? uses.at(-1) ?? active)
+    ? (defaults.filter((t) => t.scope === scope).at(-1) ?? defaults.at(-1) ?? active)
     : active
-  const related = overview?.items.filter((s) => uses.some((t) => t.scope === (s.scope || s.id))) ?? []
+  const related =
+    overview?.items.filter((s) =>
+      (active?.standalone ? defaults : uses.filter((t) => t.scope === active?.scope)).some(
+        (t) => t.scope === (s.scope || s.id),
+      ),
+    ) ?? []
   const status = info?.id === id ? info.status : undefined
   const change = useCallback((patch: Partial<View>) => setView((v) => ({ ...v, ...patch })), [])
   useLayoutEffect(() => {
@@ -156,7 +175,7 @@ export function Workbench({ route, surface, list }: Props) {
     sync()
     refresh()
     function esc(e: KeyboardEvent) {
-      if (e.key === 'Escape') show(undefined)
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) show(undefined)
     }
     document.addEventListener('keydown', esc)
     return () => document.removeEventListener('keydown', esc)
@@ -187,13 +206,13 @@ export function Workbench({ route, surface, list }: Props) {
       .querySelectorAll('.panel-tabs .current')
       .forEach((el) => el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }))
   }, [id, view.active, mode])
-  function pick(next: string) {
+  function pick(next: string, fromComposer = false) {
     show(undefined)
     setView((v) => ({
       ...v,
       chats: add(v.chats, next),
       id: next,
-      mode: mobile() || !v.active || v.mode === 'chat' ? 'chat' : 'split',
+      mode: mobile() || !v.active || (!fromComposer && v.mode === 'chat') ? 'chat' : 'split',
     }))
     navigate('/chat/' + next, { replace: true })
   }
@@ -241,7 +260,7 @@ export function Workbench({ route, surface, list }: Props) {
     )
   const currentID = source?.scope === scope ? id : source?.origin || ''
   const member = overview.items.find((s) => s.id === currentID)
-  const ask: AskHost = {
+  const ask: ComposerHost = {
     overview,
     session: currentID,
     scope: source?.scope || '',
@@ -257,7 +276,7 @@ export function Workbench({ route, surface, list }: Props) {
       refresh()
       sync()
     },
-    pick,
+    pick: (target) => pick(target, true),
     intent: source?.id,
   }
   const blank = !active && !id
@@ -276,86 +295,80 @@ export function Workbench({ route, surface, list }: Props) {
         setAnchor(right ? 'right' : 'left')
       }}
     >
-      {id && (
-        <Conversation
-          key={id}
-          id={id}
-          api={client}
-          overview={overview}
-          refresh={refresh}
-          report={report}
-          images={images[id] ?? []}
-          setImages={(update) =>
-            storeImages((old) => ({
-              ...old,
-              [id]: typeof update === 'function' ? update(old[id] ?? []) : update,
-            }))
-          }
-          create={create}
-        >
-          <ChatTabs
-            view={view}
-            overview={overview}
-            status={status}
-            pick={pick}
-            closeChat={closeChat}
-            show={show}
-            expand={expand}
-            select={select}
-            linked={linked}
-          />
-        </Conversation>
-      )}
-      {active && (
-        <AppPanel
-          key="global-apps"
-          panel={active}
-          tabs={tabs}
-          width={width}
-          resize={(n) => change({ width: Math.max(32, Math.min(68, n)) })}
-          full={mode === 'app'}
-          visible={mode !== 'chat'}
-          expand={() => expand('app')}
-          select={select}
-          close={close}
-          onHistory={() => show('apps')}
-          related={() => (related.length === 1 ? pick(related[0].id) : show('relatedChats'))}
-          ask={ask}
-        />
-      )}
+      <QuoteLayer>
+        <FloatingLayer host={ask}>
+          {id && (
+            <Conversation
+              key={id}
+              id={id}
+              api={client}
+              overview={overview}
+              refresh={refresh}
+              report={report}
+              images={images[id] ?? []}
+              setImages={(update) =>
+                storeImages((old) => ({
+                  ...old,
+                  [id]: typeof update === 'function' ? update(old[id] ?? []) : update,
+                }))
+              }
+              create={create}
+            >
+              <ChatTabs
+                create={create}
+                view={view}
+                overview={overview}
+                status={status}
+                pick={pick}
+                closeChat={closeChat}
+                show={show}
+                expand={expand}
+                select={select}
+                linked={linked}
+              />
+            </Conversation>
+          )}
+          {active && (
+            <AppPanel
+              key="global-apps"
+              panel={active}
+              tabs={tabs}
+              width={width}
+              resize={(n) => change({ width: Math.max(32, Math.min(68, n)) })}
+              full={mode === 'app'}
+              visible={mode !== 'chat'}
+              expand={() => expand('app')}
+              select={select}
+              close={close}
+              related={() => show('relatedChats')}
+              ask={ask}
+            />
+          )}
+        </FloatingLayer>
+      </QuoteLayer>
       {blank && (
         <div className="z-page">
-          <h1>应用</h1>
+          <h1>首页</h1>
+          <button onClick={() => show('apps')}>展示记录</button>
           <button className="z-primary" onClick={create}>
             新对话
           </button>
           <div className="home-apps">
             {items
-              .filter((t) => t.standalone)
+              .filter((t) => t.standalone && t.favorite)
               .map((t) => (
-                <button key={t.resource} className="launcher" onClick={() => select(t.resource)}>
-                  <Boxes size={24} />
-                  <strong>{t.title}</strong>
-                  <small>{t.name}</small>
-                </button>
+                <WorkspaceMenu app={t} items={items} overview={overview} select={select} key={t.resource}>
+                  <button className="launcher" onClick={() => select(t.resource)}>
+                    <Boxes size={24} />
+                    <strong>{t.title}</strong>
+                    <small>{t.name}</small>
+                  </button>
+                </WorkspaceMenu>
               ))}
           </div>
         </div>
       )}
-      {popup === 'new' && (
-        <NewTask
-          id={id}
-          overview={overview}
-          app={active?.scope === scope && !active.markdown ? active : linked.find((t) => !t.markdown)}
-          close={() => show(undefined)}
-          pick={pick}
-          refresh={() => {
-            refresh()
-            sync()
-          }}
-        />
-      )}
-      {popup && popup !== 'new' && (
+      {popup && (
         <>
           <button className="list-mask" aria-label="关闭列表" onClick={() => show(undefined)} />
           {popup === 'chats' ? (
@@ -368,6 +381,23 @@ export function Workbench({ route, surface, list }: Props) {
               overview={overview}
               linked={linked}
               related={related}
+              actions={
+                popup === 'relatedChats' &&
+                source &&
+                !source.markdown && (
+                  <RelatedActions
+                    key={source.resource}
+                    app={source}
+                    overview={overview}
+                    directory={status?.cwd || current?.cwd || member?.cwd || overview.directory}
+                    onCreated={(next) => {
+                      refresh()
+                      sync()
+                      pick(next, true)
+                    }}
+                  />
+                )
+              }
               items={items}
               select={select}
               pick={pick}
@@ -387,6 +417,7 @@ type TabActions = {
   linked: Presentation[]
 }
 function ChatTabs({
+  create,
   view,
   overview,
   status,
@@ -397,6 +428,7 @@ function ChatTabs({
   select,
   linked,
 }: TabActions & {
+  create: () => void
   view: View
   status?: Status
   closeChat: (id: string) => void
@@ -433,7 +465,7 @@ function ChatTabs({
           )
         })}
       </div>
-      <button title="新建" onClick={() => show('new')}>
+      <button title="新建空白对话" onClick={create}>
         <Plus size={18} />
       </button>
       <button
@@ -453,6 +485,7 @@ function ChatTabs({
   )
 }
 function Library({
+  actions,
   popup,
   show,
   overview,
@@ -461,59 +494,123 @@ function Library({
   items,
   select,
   pick,
-}: TabActions & { popup: Popup; related: Overview['items']; items: Presentation[] }) {
+}: TabActions & { actions: ReactNode; popup: Popup; related: Overview['items']; items: Presentation[] }) {
   const [filter, search] = useState('')
+  const [home, setHome] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, fail] = useState('')
+  const cache = useQueryClient()
+  async function favorite(t: Presentation) {
+    setSaving(true)
+    fail('')
+    try {
+      await api('PUT', `/api/lite/apps/${encodeURIComponent(t.name)}/favorite`, {
+        projectId: t.projectId,
+        favorite: !t.favorite,
+      })
+      await cache.invalidateQueries({ queryKey: ['lite-library'] })
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
   const matches = (s: string) => s.toLowerCase().includes(filter.trim().toLowerCase())
   const choices =
     popup === 'relatedApps'
       ? linked
       : items
-          .filter((t) => !t.unavailable)
-          .sort((a, b) => Number(!!b.standalone) - Number(!!a.standalone) || b.seq - a.seq)
+          .filter((t) => !t.unavailable && (home ? t.standalone && t.favorite : t.standalone || t.markdown))
+          .sort((a, b) => (b.lastShown || 0) - (a.lastShown || 0))
   const appChoice = (t: Presentation) => {
     const owner = overview.items.find((s) => s.id === t.scope)
     const desc = t.standalone
-      ? '独立打开 · 项目目录'
+      ? t.lastShown
+        ? new Date(t.lastShown).toLocaleString()
+        : '已登记 · 尚未展示'
       : [owner?.group || owner?.title, owner?.cwd || t.name].filter(Boolean).join(' · ')
     return matches(`${t.title} ${t.name} ${desc}`) ? (
-      <button key={t.resource} onClick={() => select(t.resource)}>
-        {t.markdown ? <FileText size={16} /> : <Boxes size={16} />}
-        <span>
-          {t.title}
-          <small>{desc}</small>
-        </span>
-      </button>
+      <div className="library-row" key={t.resource}>
+        <WorkspaceMenu app={t} items={items} overview={overview} select={select}>
+          <button onClick={() => select(t.resource)}>
+            {t.markdown ? <FileText size={16} /> : <Boxes size={16} />}
+            <span>
+              {t.title}
+              <small>{desc}</small>
+            </span>
+          </button>
+        </WorkspaceMenu>
+        {t.standalone && (
+          <button
+            className="favorite-app"
+            title={`${t.favorite ? '取消收藏' : '收藏到首页'} ${t.title}`}
+            disabled={saving}
+            onClick={() => void favorite(t)}
+          >
+            <Star size={16} fill={t.favorite ? 'currentColor' : 'none'} />
+          </button>
+        )}
+      </div>
     ) : null
   }
   return (
     <aside className="sessions library">
       <header>
         <strong>
-          {popup === 'apps' ? '全部应用与文档' : popup === 'relatedApps' ? '关联应用与文档' : '关联对话'}
+          {home
+            ? '首页'
+            : popup === 'apps'
+              ? '展示记录'
+              : popup === 'relatedApps'
+                ? '关联应用与文档'
+                : '关联对话'}
         </strong>
         <button title="关闭列表" onClick={() => show(undefined)}>
           <X size={16} />
         </button>
       </header>
-      <label>
-        <Search size={15} />
-        <input placeholder="搜索" value={filter} onChange={(e) => search(e.target.value)} />
-      </label>
-      <div className="library-items">
-        {popup === 'relatedChats'
-          ? related
-              .filter((s) => matches(s.title + ' ' + s.cwd))
-              .map((s) => (
-                <button key={s.id} onClick={() => pick(s.id)}>
-                  <MessageSquare size={16} />
-                  <span>
-                    {s.title || '新对话'}
-                    <small>{s.cwd}</small>
-                  </span>
-                </button>
-              ))
-          : choices.map(appChoice)}
-      </div>
+      {actions}
+      {(popup !== 'relatedChats' || related.length > 0) && (
+        <>
+          <label>
+            <Search size={15} />
+            <input placeholder="搜索" value={filter} onChange={(e) => search(e.target.value)} />
+          </label>
+          <div className="library-items">
+            {popup === 'relatedChats'
+              ? related
+                  .filter((s) => matches(s.title + ' ' + s.cwd))
+                  .map((s) => (
+                    <button key={s.id} onClick={() => pick(s.id)}>
+                      <MessageSquare size={16} />
+                      <span>
+                        {s.title || '新对话'}
+                        <small>{s.cwd}</small>
+                      </span>
+                    </button>
+                  ))
+              : choices.map(appChoice)}
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="z-error" role="alert">
+          {error}
+        </p>
+      )}
+      {popup === 'apps' && (
+        <button
+          className="favorite-link"
+          onClick={() => {
+            setHome(!home)
+            search('')
+            fail('')
+          }}
+        >
+          {home ? <History size={15} /> : <Star size={15} />}
+          {home ? '展示记录' : '首页'}
+        </button>
+      )}
       {popup === 'relatedChats' && <button onClick={() => show('chats')}>全部对话</button>}
       {popup === 'relatedApps' && <button onClick={() => show('apps')}>全部应用</button>}
     </aside>

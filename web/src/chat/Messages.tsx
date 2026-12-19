@@ -4,6 +4,8 @@ import DOMPurify from 'dompurify'
 import { protectMath, typeset } from './math'
 import { createMarkdown, esc } from './vendor/markdown.js'
 import type { Block } from './client'
+import { Cards, useQuote } from './AttachmentCards'
+import { parseMessage } from './attachments'
 
 const hooks = {
   link: (label: string, url: string) =>
@@ -21,38 +23,41 @@ export function render(text: string, image?: (alt: string, href: string) => stri
     ? createMarkdown({ ...hooks, image, heading: (level, html) => `<h${level}>${html}</h${level}>` })
     : md
   const math = protectMath(text)
-  const fragment = DOMPurify.sanitize(renderer.render(math.source.replace(/^([ \t]*```)choices\b/gm, '$1text')), {
-    RETURN_DOM_FRAGMENT: true,
-    ALLOWED_TAGS: [
-      'p',
-      'br',
-      'h4',
-      ...(image ? ['img', 'h1', 'h2', 'h3', 'h5', 'h6'] : []),
-      'hr',
-      'span',
-      'b',
-      'i',
-      'em',
-      'strong',
-      's',
-      'del',
-      'a',
-      'pre',
-      'code',
-      'section',
-      'header',
-      'button',
-      'blockquote',
-      'div',
-      'table',
-      'tbody',
-      'tr',
-      'td',
-      'th',
-    ],
-    ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'type', ...(image ? ['src', 'alt'] : [])],
-    ALLOWED_URI_REGEXP: /^https?:\/\//i,
-  })
+  const fragment = DOMPurify.sanitize(
+    renderer.render(math.source.replace(/^([ \t]*```)choices\b/gm, '$1text')),
+    {
+      RETURN_DOM_FRAGMENT: true,
+      ALLOWED_TAGS: [
+        'p',
+        'br',
+        'h4',
+        ...(image ? ['img', 'h1', 'h2', 'h3', 'h5', 'h6'] : []),
+        'hr',
+        'span',
+        'b',
+        'i',
+        'em',
+        'strong',
+        's',
+        'del',
+        'a',
+        'pre',
+        'code',
+        'section',
+        'header',
+        'button',
+        'blockquote',
+        'div',
+        'table',
+        'tbody',
+        'tr',
+        'td',
+        'th',
+      ],
+      ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'type', ...(image ? ['src', 'alt'] : [])],
+      ALLOWED_URI_REGEXP: /^https?:\/\//i,
+    },
+  )
   if (fragment) typeset(fragment, math)
   return fragment
 }
@@ -73,18 +78,18 @@ const Message = memo(function Message({
   kind,
   text,
   images,
-  quote,
 }: {
   kind: Block['kind']
   text: string
   images?: string[]
-  quote: (s: string) => void
 }) {
+  const quote = useQuote()
+  const parsed = kind === 'user' ? parseMessage(text) : undefined
   const markdown = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!markdown.current) return
     if (kind === 'user') {
-      const math = protectMath(text)
+      const math = protectMath(parsed?.body ?? text)
       const fragment = document.createDocumentFragment()
       fragment.append(math.source)
       typeset(fragment, math)
@@ -103,9 +108,7 @@ const Message = memo(function Message({
   return (
     <article className={'turn ' + kind}>
       <div className="turn-text">
-        {images?.map((src, i) => (
-          <img key={i} loading="lazy" alt="用户附件" src={src} />
-        ))}
+        {parsed && <Cards parts={parsed.parts} images={images} />}
         {kind === 'user' ? (
           <span ref={markdown} />
         ) : (
@@ -137,11 +140,10 @@ interface Props {
   live: Block[]
   before: number
   older: () => Promise<void>
-  quote: (s: string) => void
   status: string
   ready: boolean
 }
-export function Messages({ id, items, live, before, older, quote, status, ready }: Props) {
+export function Messages({ id, items, live, before, older, status, ready }: Props) {
   const box = useRef<HTMLDivElement>(null),
     content = useRef<HTMLDivElement>(null)
   const follow = useRef(true),
@@ -150,7 +152,6 @@ export function Messages({ id, items, live, before, older, quote, status, ready 
   const [away, setAway] = useState(false),
     [expanded, setExpanded] = useState(false),
     [busy, setBusy] = useState(false)
-  const [selection, setSelection] = useState<{ text: string; x: number; y: number }>()
   const split = items.map((b) => b.kind).lastIndexOf('compact')
   useLayoutEffect(() => {
     const el = box.current!
@@ -174,21 +175,7 @@ export function Messages({ id, items, live, before, older, quote, status, ready 
     })
     observer.observe(body)
     observer.observe(el)
-    const select = () => {
-      const sel = window.getSelection()
-      const text = sel?.toString().trim()
-      if (!sel || !text || !sel.rangeCount || !body.contains(sel.anchorNode) || !body.contains(sel.focusNode)) {
-        setSelection(undefined)
-        return
-      }
-      const rect = sel.getRangeAt(0).getBoundingClientRect()
-      setSelection({ text, x: Math.max(8, Math.min(rect.left, innerWidth - 105)), y: Math.max(6, rect.top - 44) })
-    }
-    document.addEventListener('selectionchange', select)
-    return () => {
-      observer.disconnect()
-      document.removeEventListener('selectionchange', select)
-    }
+    return () => observer.disconnect()
   }, [])
   function remember() {
     const el = box.current!
@@ -196,7 +183,7 @@ export function Messages({ id, items, live, before, older, quote, status, ready 
     follow.current = false
   }
   const rows = (blocks: Block[], prefix: string) =>
-    blocks.map((b, i) => <Message key={prefix + i} kind={b.kind} images={b.images} text={b.text} quote={quote} />)
+    blocks.map((b, i) => <Message key={prefix + i} kind={b.kind} images={b.images} text={b.text} />)
   return (
     <div
       className="messages"
@@ -206,7 +193,6 @@ export function Messages({ id, items, live, before, older, quote, status, ready 
         const distance = el.scrollHeight - el.clientHeight - el.scrollTop
         follow.current = distance < 48
         setAway(distance > 250)
-        setSelection(undefined)
         if (restore.current) {
           if (follow.current) positions.delete(id)
           else positions.set(id, el.scrollTop)
@@ -269,21 +255,6 @@ export function Messages({ id, items, live, before, older, quote, status, ready 
           }}
         >
           <ArrowDown size={17} />
-        </button>
-      )}
-      {selection && (
-        <button
-          className="z-quote-btn"
-          style={{ left: selection.x, top: selection.y }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            quote(selection.text)
-            window.getSelection()?.removeAllRanges()
-            setSelection(undefined)
-          }}
-        >
-          <Quote size={14} />
-          引用
         </button>
       )}
     </div>

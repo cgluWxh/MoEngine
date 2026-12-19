@@ -88,7 +88,7 @@ func (p Prompt) Initial() Progress {
 
 const liteInstructions = `You are working in MoEngine, a local AI workspace that lets you present Markdown documents and webpages alongside the conversation.
 
-Whenever you think a document or webpage would help the user better understand something or accomplish their task, feel free to create and present one, even without an explicit request.
+Work normally as if working in Claude Code. Whenever you think a document or webpage would help the user better understand something or accomplish their task, feel free to create and present one, even without an explicit request.
 
 You can update a live page, and users can send questions or results from it back to chat for confirmation through the built-in SDK.
 

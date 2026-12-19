@@ -32,9 +32,14 @@ type project struct {
 	Title  string `json:"title"`
 	Static string `json:"static"`
 	SPA    bool   `json:"spa"`
+	File   string `json:"file,omitempty"`
+	Stable string `json:"stable,omitempty"`
 }
 
 func (p project) id() string {
+	if p.Stable != "" {
+		return p.Stable
+	}
 	sum := sha256.Sum256([]byte(p.Name + "\x00" + p.Dir))
 	return fmt.Sprintf("m-%x", sum[:12])
 }
@@ -76,18 +81,23 @@ type presentation struct {
 	Origin      string `json:"origin,omitempty"`
 	ProjectID   string `json:"projectId,omitempty"`
 	Standalone  bool   `json:"standalone,omitempty"`
+	Favorite    bool   `json:"favorite,omitempty"`
+	LastShown   int64  `json:"lastShown,omitempty"`
 	project     string
+	dataID      string
+	DefaultData bool `json:"defaultData,omitempty"`
 }
 
 type grant struct {
-	name, root string
-	cookie     string
-	tickets    map[string]time.Time
-	ctx        context.Context
-	cancel     context.CancelFunc
+	name, root, dataID string
+	cookie             string
+	tickets            map[string]time.Time
+	ctx                context.Context
+	cancel             context.CancelFunc
 }
 type hosts struct {
 	store     metadata
+	stores    *moeapi.Stores
 	api       *moeapi.Handler
 	console   *loginGate
 	secret    string
@@ -99,16 +109,33 @@ type hosts struct {
 }
 
 func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.Stores) *hosts {
-	h := &hosts{store: m, console: gate, secret: rand.Text(), projects: map[string]project{}, grants: map[string]*grant{}, api: &moeapi.Handler{KV: moeapi.NewKV(stores), Files: moeapi.NewFiles(stores, 200<<20), Logger: slog.Default()}}
+	h := &hosts{store: m, stores: stores, console: gate, secret: rand.Text(), projects: map[string]project{}, grants: map[string]*grant{}, api: &moeapi.Handler{KV: moeapi.NewKV(stores), Files: moeapi.NewFiles(stores, 200<<20), Logger: slog.Default()}}
 	m.get("projects", &h.projects)
+	var favorites map[string]bool
+	m.get("favoriteApps", &favorites)
+	if favorites == nil {
+		var archived map[string]bool
+		m.get("archivedApps", &archived)
+		favorites = map[string]bool{}
+		for _, p := range h.projects {
+			if !archived[p.id()] {
+				favorites[p.id()] = true
+			}
+		}
+		if err := m.put("favoriteApps", favorites); err != nil {
+			slog.Warn("初始化应用收藏失败", "error", err)
+		}
+	}
 	mux.HandleFunc("GET /api/lite/workspaces/{session}", h.workbench)
 	mux.HandleFunc("POST /api/lite/workspaces/{session}/members", h.member)
+	mux.HandleFunc("POST /api/lite/apps/{name}/members", h.member)
 	mux.HandleFunc("PATCH /api/lite/workspaces/{session}", h.member)
 	mux.HandleFunc("GET /api/lite/document/{id}", h.document)
 	mux.HandleFunc("DELETE /api/lite/tabs/{id}", h.legacyTab)
 	mux.HandleFunc("POST /api/lite/sessions/{session}/reopen/{asset}", h.legacyTab)
 	mux.HandleFunc("GET /api/lite/apps", h.list)
 	mux.HandleFunc("GET /api/lite/library", h.library)
+	mux.HandleFunc("PUT /api/lite/apps/{name}/favorite", h.favoriteApp)
 	mux.HandleFunc("POST /api/lite/apps/{name}/open", h.launch)
 	return h
 }
@@ -126,13 +153,32 @@ func (h *hosts) present(session, name string, refresh bool) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	db := h.store.db
-	if p, ok := h.projects[name]; ok {
-		var existing string
-		if db.QueryRow(`SELECT root FROM workspace_resources WHERE scope=? AND project=? ORDER BY rowid DESC LIMIT 1`, scopeFor(db, session), p.id()).Scan(&existing) == nil {
-			root = existing
+	if filepath.IsAbs(name) && !strings.EqualFold(filepath.Ext(name), ".md") && !strings.EqualFold(filepath.Ext(name), ".markdown") {
+		var err error
+		name, err = h.showSource(name)
+		if err != nil {
+			return err
 		}
 	}
+	var data string
+	if p, ok := h.projects[name]; ok {
+		route, e := h.route(session, p)
+		if e != nil {
+			return e
+		}
+		if route.pending {
+			return needUse
+		}
+		if route.bound {
+			root = route.root
+		}
+		data = route.data
+	}
 	tab, err := h.presentation(root, name)
+	if err == nil && data != "" {
+		tab.dataID = data
+		tab.AppID = dataSite(h.projects[name], tab.Root, data)
+	}
 	if err != nil {
 		return err
 	}
@@ -152,6 +198,40 @@ func (h *hosts) present(session, name string, refresh bool) error {
 func (h *hosts) panel(session string) presentation {
 	latest, _, _ := h.snapshot(session)
 	return latest
+}
+
+func (h *hosts) favoriteApp(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		ProjectID string
+		Favorite  *bool
+	}
+	if !decode(w, r, &q) {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p, ok := h.projects[r.PathValue("name")]
+	if !ok || p.id() != q.ProjectID {
+		commandError(w, "应用登记已变化，请重新打开列表", 409)
+		return
+	}
+	if q.Favorite == nil {
+		commandError(w, "缺少收藏状态", 400)
+		return
+	}
+	favorites := map[string]bool{}
+	h.store.get("favoriteApps", &favorites)
+	if *q.Favorite {
+		favorites[p.id()] = true
+	} else {
+		delete(favorites, p.id())
+	}
+	if err := h.store.put("favoriteApps", favorites); err != nil {
+		commandError(w, "保存收藏状态失败", 500)
+		return
+	}
+	h.revision++
+	w.WriteHeader(http.StatusNoContent)
 }
 func (h *hosts) list(w http.ResponseWriter, _ *http.Request) {
 	h.mu.Lock()
@@ -179,7 +259,7 @@ func (h *hosts) register(dir string) (project, error) {
 	if mf.HasBackend() || mf.Static == "" {
 		return p, errors.New("目前只支持有 static 且没有 run 的应用，请先自行构建静态资源")
 	}
-	p = project{mf.Name, dir, mf.DisplayName(), mf.Static, mf.SPA}
+	p = project{Name: mf.Name, Dir: dir, Title: mf.DisplayName(), Static: mf.Static, SPA: mf.SPA}
 	root, err := p.root()
 	if err != nil {
 		return p, err
@@ -199,7 +279,7 @@ func (h *hosts) update(p project, remove bool) error {
 	if remove && !exists {
 		return errors.New("应用未登记")
 	}
-	if !remove && exists && old.Dir != p.Dir {
+	if !remove && exists && (old.Dir != p.Dir || old.File != p.File) {
 		return errors.New("同名应用已登记，请先 moe unhost")
 	}
 	next := make(map[string]project, len(h.projects))
@@ -209,6 +289,9 @@ func (h *hosts) update(p project, remove bool) error {
 	if remove {
 		delete(next, p.Name)
 	} else {
+		if exists {
+			p.Stable = old.Stable
+		}
 		next[p.Name] = p
 	}
 	if err := h.store.put("projects", next); err != nil {
@@ -233,7 +316,7 @@ func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p, ok := h.projects[r.PathValue("name")]
-	root, site := p.Dir, p.host()
+	root, site, dataID := p.Dir, p.host(), p.id()
 	if id := r.URL.Query().Get("tab"); id != "" {
 		t, found := h.findTab(id)
 		if !found || t.Markdown || t.Name != p.Name {
@@ -244,6 +327,9 @@ func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
 			root = t.Root
 		}
 		site = t.AppID + "." + host
+		if t.dataID != "" {
+			dataID = t.dataID
+		}
 	}
 	if !ok || (r.URL.Query().Has("appId") && r.URL.Query().Get("appId")+"."+host != site) {
 		http.NotFound(w, r)
@@ -252,7 +338,7 @@ func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
 	g := h.grants[site]
 	if g == nil || g.ctx.Err() != nil {
 		ctx, cancel := context.WithCancel(login)
-		g = &grant{name: p.Name, root: root, ctx: ctx, cancel: cancel, tickets: make(map[string]time.Time)}
+		g = &grant{name: p.Name, root: root, dataID: dataID, ctx: ctx, cancel: cancel, tickets: make(map[string]time.Time)}
 		h.grants[site] = g
 	}
 	for key, until := range g.tickets {
@@ -346,10 +432,16 @@ func (h *hosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/_moe/auth/me":
 		respond(w, map[string]any{"user": p.call(false).Identity.User, "role": "owner"})
 	case strings.HasPrefix(r.URL.Path, "/_moe/v1/"):
-		h.api.ServeMoe(w, r, p.call(false))
+		call := p.call(false)
+		call.App.ID = g.dataID
+		h.api.ServeMoe(w, r, call)
 	case strings.HasPrefix(r.URL.Path, "/_moe/"):
 		http.NotFound(w, r)
 	default:
+		if p.File != "" {
+			serveSingle(w, r, p)
+			return
+		}
 		root, err := p.root()
 		if err != nil {
 			http.NotFound(w, r)
@@ -374,6 +466,18 @@ func commandError(w http.ResponseWriter, msg string, status int) {
 func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Origin") != "" || r.Header.Get("Authorization") != "Bearer "+h.secret {
 		http.Error(w, "forbidden", 403)
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/lite/use" {
+		h.useCommand(w, r)
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/lite/context" {
+		h.contextCommand(w, r)
+		return
+	}
+	if r.Method == "POST" && (r.URL.Path == "/api/lite/resolve" || r.URL.Path == "/api/lite/migrate") {
+		h.sourceCommand(w, r)
 		return
 	}
 	if r.URL.Path == "/api/lite/show" && r.Method == "POST" {
@@ -416,12 +520,32 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 	name, path, found := strings.Cut(rest, "/moe/")
 	h.mu.Lock()
 	p, exists := h.projects[name]
+	var route dataRoute
+	var routeErr error
+	if exists {
+		route, routeErr = h.route(r.Header.Get("X-Moe-Session"), p)
+	}
 	h.mu.Unlock()
+	if routeErr != nil {
+		commandError(w, routeErr.Error(), 400)
+		return
+	}
+	if route.pending && r.Method != "GET" && r.Method != "HEAD" {
+		commandError(w, needUse.Error(), 409)
+		return
+	}
 	if !ok || !found || !exists {
 		commandError(w, "应用未登记，请先 moe host", 404)
 		return
 	}
-	if q := r.URL.Query(); q.Has("user") || q.Has("user_id") && q.Get("user_id") != "1" {
+	q := r.URL.Query()
+	owner := fmt.Sprint(p.call(true).Identity.User.ID)
+	if q.Get("user") == "@current" && !q.Has("user_id") {
+		q.Del("user")
+		q.Set("user_id", owner)
+		r.URL.RawQuery = q.Encode()
+	}
+	if q.Has("user") || q.Has("user_id") && q.Get("user_id") != owner {
 		http.Error(w, "Lite 仅支持用户 1", 400)
 		return
 	}
@@ -432,5 +556,7 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 	}
 	r.URL.Path = "/_moe/v1/" + plain
 	r.URL.RawPath = "/_moe/v1/" + path
-	h.api.ServeMoe(w, r, p.call(true))
+	call := p.call(true)
+	call.App.ID = route.data
+	h.api.ServeMoe(w, r, call)
 }

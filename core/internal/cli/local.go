@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // LocalConfig never loads or modifies the user's Core credentials.
@@ -20,7 +21,71 @@ func LocalConfig() (Config, error) {
 	}
 	return Config{Server: "http://127.0.0.1:4533", Token: string(token)}, nil
 }
+func localSource(name string) (string, error) {
+	if strings.ContainsAny(name, `/\`) || strings.EqualFold(filepath.Ext(name), ".html") || name == "." {
+		return filepath.Abs(name)
+	}
+	return name, nil
+}
+func (c *Client) ResolveLocal(ctx context.Context, name string) (string, error) {
+	path, err := localSource(name)
+	if err != nil || !filepath.IsAbs(path) {
+		return path, err
+	}
+	var out struct{ Name string }
+	err = c.call(ctx, "POST", "/api/lite/resolve", map[string]string{"source": path}, &out)
+	return out.Name, err
+}
+func (c *Client) Migrate(ctx context.Context, src, dst string) error {
+	from, err := filepath.Abs(src)
+	if err != nil {
+		return err
+	}
+	to, err := filepath.Abs(dst)
+	if err != nil {
+		return err
+	}
+	return c.call(ctx, "POST", "/api/lite/migrate", map[string]string{"source": from, "destination": to}, nil)
+}
+
+type localSession string
+
+func (s localSession) RoundTrip(req *http.Request) (*http.Response, error) {
+	r := req.Clone(req.Context())
+	r.Header.Set("X-Moe-Session", string(s))
+	return http.DefaultTransport.RoundTrip(r)
+}
+func (c *Client) SetLocalSession(session string) {
+	if session != "" {
+		c.SetTransport(localSession(session))
+	}
+}
+func (c *Client) Use(ctx context.Context, source, session, mode string) error {
+	if session == "" {
+		return fmt.Errorf("请在 Lite 对话中执行或指定 --session")
+	}
+	path, err := localSource(source)
+	if err != nil {
+		return err
+	}
+	return c.call(ctx, "POST", "/api/lite/use", map[string]string{"session": session, "source": path, "mode": mode}, nil)
+}
+func (c *Client) LocalContext(ctx context.Context, session string) error {
+	var out struct{ Text string }
+	if err := c.call(ctx, "POST", "/api/lite/context", map[string]string{"session": session}, &out); err != nil {
+		return err
+	}
+	fmt.Fprintln(c.Out, out.Text)
+	return nil
+}
 func (c *Client) Show(ctx context.Context, name, session string, refresh bool) error {
+	if ext := strings.ToLower(filepath.Ext(name)); ext != ".md" && ext != ".markdown" {
+		var err error
+		name, err = localSource(name)
+		if err != nil {
+			return err
+		}
+	}
 	if session == "" {
 		return fmt.Errorf("请在 Lite 会话中执行，或用 --session UUID 指定目标会话")
 	}
@@ -36,7 +101,11 @@ func (c *Client) Host(ctx context.Context, arg string, remove bool, showIn strin
 	body := map[string]string{}
 	if remove {
 		method = http.MethodDelete
-		body["name"] = arg
+		resolved, err := c.ResolveLocal(ctx, arg)
+		if err != nil {
+			return err
+		}
+		body["name"] = resolved
 	} else {
 		dir, err := filepath.Abs(arg)
 		if err != nil {

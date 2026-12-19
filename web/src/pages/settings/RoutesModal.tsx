@@ -4,6 +4,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { notifyApi, useNotifyConfig, useRoutes } from '@/api/hooks'
 import type { Endpoint } from '@/api/types'
 import { Button } from '@/ui/Button'
+import { Select } from '@/ui/Select'
 import { Modal } from '@/ui/Modal'
 import { Chip } from '@/ui/StatusBadge'
 import { Field, inputClass, Skeleton } from '@/ui/misc'
@@ -98,14 +99,10 @@ export function RoutesModal({ endpoint, onClose }: { endpoint: Endpoint; onClose
             </Field>
           )}
           <Field label="目标应用">
-            <select value={appId} onChange={(e) => setApp(e.target.value)} className={inputClass} disabled={apps.length === 0}>
-              {apps.length === 0 ? <option value="">（暂无声明 inbound 的应用）</option> : apps.map((id) => <option key={id}>{id}</option>)}
-            </select>
+            <Select label="目标应用" value={appId} onChange={setApp} className={inputClass} options={apps} placeholder="（暂无声明 inbound 的应用）" />
           </Field>
           <Field label="Inbound 路径">
-            <select value={pathValue} onChange={(e) => setPath(e.target.value)} className={inputClass} disabled={paths.length === 0}>
-              {paths.length === 0 ? <option value="">（该应用没有声明 inbound）</option> : paths.map((p) => <option key={p}>{p}</option>)}
-            </select>
+            <Select label="Inbound 路径" value={pathValue} onChange={setPath} className={inputClass} options={paths} placeholder="（该应用没有声明 inbound）" />
           </Field>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={() => setForm(null)}>

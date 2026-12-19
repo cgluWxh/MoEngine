@@ -45,6 +45,9 @@ export interface Presentation {
   origin?: string
   projectId?: string
   standalone?: boolean
+  defaultData?: boolean
+  favorite?: boolean
+  lastShown?: number
   seq: number
   closed?: boolean
   unavailable?: boolean

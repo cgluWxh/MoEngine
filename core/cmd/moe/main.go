@@ -67,7 +67,11 @@ moe itself
 Local
   moe zerg                        open the local MoEngine Lite workbench
   moe host [dir] [--show]         register a static project and optionally show it in Chat
-  moe show <app|file.md> [--session UUID] present an app or Markdown in Lite
+  moe show <app|file.html|file.md> [--session UUID] present in Lite
+  moe use <app|path> --fresh|--share|--copy   bind and show a referenced Lite app
+  moe migrate <source> <destination> move a Lite registration, not source files
+  moe context [--session UUID]    show the current Lite session and applications
+  --current-user                  private scope for local kv, files and invalidate
   moe unhost <app>                remove a project from Lite without deleting data
   moe invalidate <topic> [--user U] [--app name] [--local]
   moe kv ... --local | moe files ... --local   use Lite instead of Core
@@ -110,7 +114,7 @@ func run(args []string) error {
 		return lite.Serve(ctx, cli.OpenBrowser)
 	case "dev":
 		return runDev(args[1:])
-	case "host", "show", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
+	case "host", "show", "use", "migrate", "context", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
 		return runRemote(args[0], args[1:])
 	case "version", "update":
 		return runSelf(args[0], args[1:])

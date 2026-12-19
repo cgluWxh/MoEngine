@@ -31,6 +31,9 @@ func runRemote(command string, args []string) error {
 	var (
 		refresh      = flags.Bool("refresh", false, "moe show: offer a refresh without changing the return conversation")
 		show         = flags.Bool("show", false, "moe host: present beside this conversation")
+		fresh        = flags.Bool("fresh", false, "use: bind empty KV and Files")
+		share        = flags.Bool("share", false, "use: share source KV and Files")
+		copyData     = flags.Bool("copy", false, "use: snapshot source KV and Files")
 		session      = flags.String("session", os.Getenv("MOE_CHAT_SESSION"), "target Lite conversation UUID")
 		local        = flags.Bool("local", false, "use moe zerg for kv, files or invalidate")
 		dir          = flags.String("dir", "", "project directory (default: nearest one with moe.yaml)")
@@ -45,6 +48,7 @@ func runRemote(command string, args []string) error {
 		confirmName  = flags.String("confirm", "", "app name, to confirm moe delete without a prompt")
 		none         = flags.Bool("none", false, "moe owner: make it a platform app without an owner")
 		scope        = flags.String("scope", "", "moe kv / files: app or user (default: app, or user with --user)")
+		currentUser  = flags.Bool("current-user", false, "Lite: use the current user's private data")
 		userFlag     = flags.String("user", "", "moe kv / files: whose user-scope data (name or ID)")
 		updatedAfter = flags.Int64("updated-after", 0, "moe kv ls: strictly newer than Unix milliseconds")
 		prefix       = flags.String("prefix", "", "moe kv ls: only keys with this prefix")
@@ -73,16 +77,32 @@ func runRemote(command string, args []string) error {
 	if *show && command != "host" {
 		return errors.New("--show requires moe host")
 	}
-	if command == "host" || command == "unhost" || command == "show" || *local {
+	if *currentUser {
+		if !*local || (command != "kv" && command != "files" && command != "invalidate") || *userFlag != "" || (*scope != "" && *scope != "user") {
+			return errors.New("--current-user requires local kv, files or invalidate and conflicts with --user or --scope app")
+		}
+		*scope = "user"
+	}
+	mode := ""
+	for name, enabled := range map[string]bool{"fresh": *fresh, "share": *share, "copy": *copyData} {
+		if enabled {
+			if mode != "" || command != "use" {
+				return errors.New("moe use requires exactly one of --fresh, --share, --copy")
+			}
+			mode = name
+		}
+	}
+	if command == "use" && (len(rest) != 1 || mode == "") {
+		return errors.New("usage: moe use <app|path> --fresh|--share|--copy")
+	}
+	if command == "use" || command == "host" || command == "unhost" || command == "show" || command == "migrate" || command == "context" || *local {
 		switch command {
-		case "host", "show", "unhost", "kv", "files", "invalidate":
+		case "host", "show", "use", "unhost", "migrate", "context", "kv", "files", "invalidate":
 		default:
 			return errors.New("--local is only available for kv, files and invalidate")
 		}
 		config, err = cli.LocalConfig()
-		if *scope == "user" && *userFlag == "" {
-			*userFlag = "1"
-		}
+
 	} else {
 		config, err = cli.LoadConfig()
 	}
@@ -90,6 +110,21 @@ func runRemote(command string, args []string) error {
 		return err
 	}
 	client := cli.New(config, os.Stdout)
+	if command == "use" {
+		return client.Use(ctx, rest[0], *session, mode)
+	}
+	if *local && (command == "kv" || command == "files" || command == "invalidate") {
+		client.SetLocalSession(*session)
+		if *scope == "user" && *userFlag == "" {
+			*userFlag = "@current"
+		}
+		if *appFlag != "" {
+			*appFlag, err = client.ResolveLocal(ctx, *appFlag)
+			if err != nil {
+				return err
+			}
+		}
+	}
 
 	// app 依次取：位置参数（allowPositional）、--app、moe.yaml。
 	app := func(allowPositional bool) (string, error) {
@@ -130,6 +165,16 @@ func runRemote(command string, args []string) error {
 	}
 
 	switch command {
+	case "migrate":
+		if len(rest) != 2 {
+			return errors.New("usage: moe migrate <source> <destination>")
+		}
+		return client.Migrate(ctx, rest[0], rest[1])
+	case "context":
+		if err := done(); err != nil {
+			return err
+		}
+		return client.LocalContext(ctx, *session)
 	case "show":
 		if len(rest) != 1 {
 			return errors.New("usage: moe show <app|file.md> [--session UUID]")

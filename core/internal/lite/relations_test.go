@@ -84,6 +84,15 @@ func TestMigrationAndConfirmedTopic(t *testing.T) {
 	if _, rec, e := h.resolveAsk(q); e != nil || rec.Session != next {
 		t.Fatal(rec, e)
 	}
+	if text := runState.Queue[1].Text; !strings.Contains(text, "本地附件：") || !strings.HasSuffix(text, "\n\n---\n\n解释") {
+		t.Fatal(text)
+	}
+	q.New, q.Bind = false, false
+	q.Message, q.Context, q.CID = "", `{"answer":2}`, "df9c05e6-f873-451d-9129-610ed789c3e5"
+	post("submit", 204)
+	if text := runState.Queue[2].Text; !strings.HasSuffix(text, "```json\n{\"answer\":2}\n```\n\n---") {
+		t.Fatal(text)
+	}
 	if err = h.present(next, p.Name, true); err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +108,61 @@ func TestMigrationAndConfirmedTopic(t *testing.T) {
 	}
 	q.Current = q.CID
 	post("resolve", 409)
+}
+
+func TestRelatedActions(t *testing.T) {
+	home, task := t.TempDir(), t.TempDir()
+	db, err := openDB(filepath.Join(home, "lite.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := project{Name: "quiz", Title: "Quiz", Dir: home}
+	h := &hosts{store: metadata{db, home}, projects: map[string]project{p.Name: p}}
+	create := func(id, scope, kind, dir, want string) {
+		t.Helper()
+		resource := "app:" + p.id()
+		if scope != "" {
+			resource = h.panel(scope).Resource
+		}
+		body, _ := json.Marshal(map[string]string{"id": id, "resource": resource, "kind": kind, "cwd": dir})
+		r := httptest.NewRequest("POST", "/", bytes.NewReader(body))
+		if scope == "" {
+			r.SetPathValue("name", p.Name)
+		} else {
+			r.SetPathValue("session", scope)
+		}
+		w := httptest.NewRecorder()
+		h.member(w, r)
+		if w.Code != 204 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		var cwd string
+		if err := db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&cwd); err != nil || cwd != want {
+			t.Fatal(cwd, err)
+		}
+	}
+	const second = "ae967a56-279e-475c-a2d0-a606473dce5c"
+	const dev = "c3c9eb8e-6f5e-4985-a483-121a9d281199"
+	create(testID, "", "discussion", "", home)
+	create(second, testID, "reuse", task, task)
+	if h.panel(second).ID != "" || h.show(second, p.Name) != needUse {
+		t.Fatal("pending reuse must not present")
+	}
+	if err := h.use(t.Context(), second, p.Name, "fresh"); err != nil {
+		t.Fatal(err)
+	}
+	create(dev, second, "development", "", home)
+	if err := h.present(dev, p.Name, true); err != nil {
+		t.Fatal(err)
+	}
+	route, err := h.route(dev, p)
+	if err != nil || !route.bound || route.data == p.id() || route.root != task {
+		t.Fatal(route, err)
+	}
+	if scopeFor(db, dev) != second || scopeFor(db, second) != second || h.panel(dev).Resource == h.panel(testID).Resource {
+		t.Fatal("incorrect task association")
+	}
 }
 
 func TestStandaloneAppConfirmation(t *testing.T) {

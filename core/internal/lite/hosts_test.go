@@ -83,6 +83,32 @@ func TestHostGrantAndStorage(t *testing.T) {
 	key := app + "/_moe/v1/kv/user/one"
 	request("PUT", key, auth, origin, 403)
 	request("PUT", key, auth, app, 200)
+	favorite := func(id, value string, status int) {
+		t.Helper()
+		r := httptest.NewRequest("PUT", origin+"/api/lite/apps/demo/favorite", strings.NewReader(`{"projectId":"`+id+`","favorite":`+value+`}`))
+		r.Header.Set("Cookie", "moe_zerg=console")
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	favorite(p.id(), "true", 204)
+	request("GET", key, auth, "", 200)
+	checkLibrary := func(want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		restored.library(w, httptest.NewRequest("GET", origin+"/api/lite/library", nil))
+		if w.Code != 200 || strings.Count(w.Body.String(), `"favorite":true`) != want || restored.panel(testID) != shown {
+			t.Fatal(w.Body.String())
+		}
+	}
+	checkLibrary(2) // Both launcher and usage entries, without invalidating the grant.
+	favorite("stale-project", "false", 409)
+	checkLibrary(2)
+	favorite(p.id(), "false", 204)
+	checkLibrary(0)
 	if err = h.update(p, true); err != nil {
 		t.Fatal(err)
 	}

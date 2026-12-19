@@ -2,6 +2,8 @@
 
 展示不只是打开页面。你可以通过 KV 更新正在运行的网页；用户可以从网页把问题、选中内容或结果发回对话。只需展示时不必接入 SDK。需要「问这题」「把结果交给 AI 分析」时，用下面的原生接口，不要让用户复制粘贴。
 
+优先写一份自包含的 HTML，使用简短语义文件名，先检查是否重名。`"$MOE_CLI" show ./particles.html` 自动登记并展示，不需要工程、Manifest 或 host。只提供指定 HTML，不发布相邻文件。业务数据优先用 KV。改代码后 `"$MOE_CLI" show ./particles.html --refresh`；只改数据不刷新。`"$MOE_CLI" context` 可查询当前目录及关联应用。移动或升级时先准备未登记的新文件或工程，用 `"$MOE_CLI" migrate ./particles.html ./particles/` 延续身份和数据，再 show 新路径。迁移不移动源码。
+
 ## 网页与对话通信
 
 浏览器 SDK 和本指南都已编入 MoEngine。`/_moe/client.mjs` 是 Lite 在应用同源提供的 **HTTP 路径**，不是磁盘路径。直接按以下接口写代码，无需安装依赖、查找源码、搜索本机目录或复制 SDK。单文件网页也可以这样写：
@@ -15,7 +17,7 @@
   ask.onclick = async () => {
     ask.disabled = true
     try {
-      const { status } = await moe.chat.request({
+      const { status } = await moe.chat.compose({
         message: '为什么这里用 に？',
         context: { question: '机の上＿本があります。', selected: 'で', correct: 'に' },
         target: 'topic', topic: 'particles:q7', title: '日语助词 · 存在句',
@@ -28,17 +30,19 @@
 </script>
 ```
 
-实际使用时读取点击时的题目、用户选择及必要解释。随机排序时 `topic` 用稳定题目 ID，不用当前序号。普通追问可省略 `target`，提交整份结果用 `target: 'return'`，另起讨论用 `'new'`。宿主负责让用户编辑和确认，每次确认后才发送。应用只收状态，不收模型回复，不自动重试。
+`compose` 为用户准备消息，不直接调用模型。`message` 是可编辑正文，`context` 是独立资料卡，至少提供一项。让用户自己写问题时只传 `context` 即可。实际使用时读取点击时的题目、用户选择及必要解释。随机排序时 `topic` 用稳定题目 ID，不用当前序号。普通追问可省略 `target`，提交整份结果用 `target: 'return'`，另起讨论用 `'new'`。宿主负责让用户编辑和确认，每次确认后才发送。应用只收状态，不收模型回复，不自动重试。
 
-反向更新：在同一个模块里用 `const kv = moe.kv('user')`，`await kv.set('answer', value)` 保存，`await kv.get('answer')` 读取。要实时接收你从 CLI 写入的数据，用 `kv.subscribe(async () => render(await kv.get('hint')), { key: 'hint' })`（`render` 由页面实现，首次连接也会通知）。例如 `"$MOE_CLI" kv set hint '"注意存在的位置"' --local --app particles --user 1`，把 `particles` 换成清单名。无需刷新页面。
+反向更新：在同一个模块里用 `const kv = moe.kv('user')`，`await kv.set('answer', value)` 保存，`await kv.get('answer')` 读取。要实时接收你从 CLI 写入的数据，用 `kv.subscribe(async () => render(await kv.get('hint')), { key: 'hint' })`（`render` 由页面实现，首次连接也会通知）。例如 `"$MOE_CLI" kv set hint '"注意存在的位置"' --local --app ./particles.html --current-user`，把路径换成实际 HTML 或已登记的工程路径。无需刷新页面。
 
 ## 展示文档与网页
 
 文档直接用 `"$MOE_CLI" show ./notes/plan.md`。路径相对于对话工作目录。面板只读，直接修改源文件即可；本地图片如 `![图](../assets/a.png)` 相对文档解析。文档和网页可以同时打开，关闭标签不删除文件或注销应用。
 
-已有合适的本地应用时优先复用。静态图文、动画演示和可操作的工具都可以；只做任务需要的部分。比如展示 PID 调参时，直接用浏览器计算并绘制响应曲线即可，不必为滑块建数据库。
+已有合适的本地应用时优先复用。若 `"$MOE_CLI" context` 显示仅参考，先读 `"$MOE_CLI" guide reuse`，决定复用后用 use 绑定并展示，不要直接 show 原应用。静态图文、动画演示和可操作的工具都可以；只做任务需要的部分。比如展示 PID 调参时，直接用浏览器计算并绘制响应曲线即可，不必为滑块建数据库。
 
-新页面放在独立目录（例如 `./pid-demo/`），写 `web/index.html` 和同级于 `web/` 的 `moe.yaml`：
+将单文件升级为完整应用时，建议在工程根目录（与 `moe.yaml` 同级）写一份简短的 `APP_USAGE_CONTEXT.md`，让后续讨论知道应用用途、常用操作、KV 作用域和键名、Files 引用及可用脚本。不复制用户记录或凭证。构建、修改和验证方式另写在 `AGENTS.md` 或 `CLAUDE.md`。单文件应用无需额外说明文件。
+
+只有需要多文件静态资源或构建时才建工程。将工程放在独立目录（例如 `./pid-demo/`），写 `web/index.html` 和同级于 `web/` 的 `moe.yaml`：
 
 ```yaml
 name: pid-demo

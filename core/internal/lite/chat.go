@@ -123,7 +123,11 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		}
 		s := byID[id]
 		if s.ID == "" {
-			s.Session = claude.Session{ID: id, Cwd: d.Cwd, Title: claude.Short(d.Text+d.Quote, 90)}
+			title := claude.Short(d.Text, 90)
+			if title == "" {
+				title = "引用草稿"
+			}
+			s.Session = claude.Session{ID: id, Cwd: d.Cwd, Title: title}
 		}
 		s.Draft = true
 		byID[id] = s

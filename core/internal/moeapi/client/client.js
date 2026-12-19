@@ -204,13 +204,14 @@ const Moe = (() => {
     // confirmation and execution; never put conversation IDs in the app.
     let asking = false;
     const chat = {
-      async request({ message, context = '', target = 'current', topic = '', title = '' } = {}) {
+      async compose({ message = '', context = '', target = 'current', topic = '', title = '' } = {}) {
         if (tokenMode || typeof window === 'undefined' || window.parent === window ||
             !/^m-[a-f0-9]{24}\.app\.localhost:4533$/.test(location.host)) {
           throw new MoeError(0, 'panel_required', '请从 MoEngine Lite 对话分栏中打开应用');
         }
         if (asking) throw new MoeError(0, 'busy', '已有提问等待确认');
-        if (typeof message !== 'string' || !message.trim() || message.length > 8000 ||
+        if (typeof message !== 'string' || message.length > 8000 ||
+            (!message.trim() && typeof context === 'string' && !context.trim()) ||
             !['current', 'return', 'topic', 'new'].includes(target) ||
             typeof topic !== 'string' || topic.length > 128 || (target === 'topic' && !topic.trim()) ||
             typeof title !== 'string' || title.length > 256 ||
@@ -219,8 +220,11 @@ const Moe = (() => {
         }
         const raw = typeof context === 'string' ? context : JSON.stringify(context);
         if ((!raw && typeof context !== 'string') || new TextEncoder().encode(raw).length > 4194304)
-          throw new MoeError(400, 'invalid_request', '参考资料超过 4 MiB 或无法序列化');
-        if (typeof context !== 'string') context = JSON.parse(raw);
+          throw new MoeError(400, 'invalid_request', '应用上下文超过 4 MiB 或无法序列化');
+        if (typeof context !== 'string') {
+          context = JSON.parse(raw);
+          if (!context || typeof context !== 'object') throw new MoeError(400, 'invalid_request', '应用上下文须为文本、JSON 对象或数组');
+        }
         const host = 'http://app.localhost:4533';
         const id = crypto.randomUUID();
         asking = true;
@@ -242,6 +246,7 @@ const Moe = (() => {
       },
     };
 
+    chat.request = chat.compose; // Compatibility with existing Lite applications.
     const client = {
       baseUrl,
       chat,

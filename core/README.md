@@ -54,7 +54,7 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 
 ### Lite 本地托管与实时事件
 
-`moe host [目录]` 将已构建的静态项目登记到运行中的 `moe zerg`，清单需要 `name` 和 `static`，可选 `spa: true`。只读取显式登记的目录，忽略公网 hosts 和访问模式，不运行 build、dev、run；带 run 的项目暂不支持。文件变化直接从磁盘读取，修改清单后需重新登记。`moe unhost <name>` 撤销授权和登记，但不删除项目或业务数据。同名不同目录需先取消旧登记；本版用清单名和规范化目录的哈希作本机身份，移动目录会产生新的命名空间，尚未实现迁移。
+`moe host [目录]` 将已构建的静态项目登记到运行中的 `moe zerg`，清单需要 `name` 和 `static`，可选 `spa: true`。只读取显式登记的目录，忽略公网 hosts 和访问模式，不运行 build、dev、run；带 run 的项目暂不支持。文件变化直接从磁盘读取，修改清单后需重新登记。`moe unhost <name>` 撤销授权和登记，但不删除项目或业务数据。同名不同目录需先取消旧登记；普通工程默认按清单名和规范化目录生成本机身份。`moe show ./quiz.html` 隐式登记单文件并分配独立身份；`moe migrate <旧路径> <新路径>` 将身份和数据关联转到已准备好的 HTML 或静态工程，不搬动文件。`--local --current-user` 使用 Lite 当前身份访问私有数据。新对话交接引用的文案见 `internal/lite/handoff.go`。
 
 登记表在 `~/.moe/lite.db`，KV 和 Files 使用 `~/.moe/data/moe/<本机身份>/`。控制台通过 POST 为指定 Host 签发 30 秒一次性票据，应用在独立的 `m-<标识>.app.localhost:4533` 下换取自己的 HttpOnly Cookie。注销控制台或取消登记会断开旧订阅。应用无权访问 Chat 和控制台 API，不能假定 Host 本身代表已授权。只把可信项目的公开构建目录作为 static，应用代码以该应用本地 owner 身份读写数据。
 
@@ -62,15 +62,17 @@ CLI 的 `--local` 显式使用 `127.0.0.1:4533` 与进程级 `~/.moe/zerg.token`
 
 ### Chat 展示请求
 
-`moe host --show` 先登记，再和 `moe show` 走同一个只允许本机 CLI 调用的展示接口。`--session` 优先，否则取 Claude 子进程的 `MOE_CHAT_SESSION`。`lite.db` 在事务中一次性迁移旧 tabs/panels，原 JSON 保留。Markdown 只记录来源和文档引用；首次展示应用才建立隐式工作区，增加相关对话后原地升为分组。工作区键沿用首个会话 UUID，成员关系独立于归档。每次展示记录来源，`show --refresh` 仅提示更新并沿用上一次邀请的返回目标。应用使用记录绑定项目、原工作目录和数据身份；本阶段新任务复用仍共享应用 KV/Files，不提供独立数据副本。
+`moe host --show` 先登记，再和 `moe show` 走同一个只允许本机 CLI 调用的展示接口。`--session` 优先，否则取 Claude 子进程的 `MOE_CHAT_SESSION`。`lite.db` 在事务中一次性迁移旧 tabs/panels，原 JSON 保留。Markdown 只记录来源和文档引用；首次展示应用才建立隐式工作区，增加相关对话后原地升为分组。工作区键沿用首个会话 UUID，成员关系独立于归档。每次展示记录来源，`show --refresh` 仅提示更新并沿用上一次邀请的返回目标。应用使用记录绑定项目、原工作目录和数据身份；新任务只写入 `reuse_refs` 参考关系，来源 KV/Files 在该会话的本地 CLI 中只读，不能直接 show。`moe use <路径或应用名> --fresh|--share|--copy` 一次性绑定空白、来源或复制的数据空间并展示。复制保留文件 ID、KV 版本以及 app/user 作用域；代码和本机目录文件不在快照内。会话内自动路由，本地终端可以加 `--session UUID`，省略则访问默认数据。详见 `moe guide reuse`。
 
-`/_moe/localfiles/<路径>` 是认证应用的只读文件流（GET、HEAD、Range），不占用普通网站路径。独立启动使用项目目录；从对话展示时绑定展示当时的工作目录，按应用和目录隔离浏览器来源与授权，平台 KV/Files 仍按原应用共享。目录本身、隐藏路径、符号链接及越界请求不可读。应用脚本可读普通源码和数据，不只媒体；只对可信应用使用，避免把敏感文件放在工作目录。关闭标签不是撤权；注销或 unhost 撤销相应授权。Markdown 从受认证的控制台文档接口读取，图片相对源文件解析，不把网页代码托管在控制台来源。
+`/_moe/localfiles/<路径>` 是认证应用的只读文件流（GET、HEAD、Range），不占用普通网站路径。独立启动使用项目目录；从对话展示时绑定展示当时的工作目录，按应用数据空间和目录隔离浏览器来源与授权，KV、Files 和事件走该空间。目录本身、隐藏路径、符号链接及越界请求不可读。应用脚本可读普通源码和数据，不只媒体；只对可信应用使用，避免把敏感文件放在工作目录。关闭标签不是撤权；注销或 unhost 撤销相应授权。Markdown 从受认证的控制台文档接口读取，图片相对源文件解析，不把网页代码托管在控制台来源。
 
 控制台重新向服务申请单次票据再挂载 iframe。应用在控制台下级域名上独立成源，与控制台同站以便嵌入时使用 Strict Cookie；旧的 `m-<标识>.localhost` 地址不再使用。控制台 CSP 限制可嵌入来源，应用仅允许控制台作为祖先，iframe sandbox 不开放顶层导航。应用页不接收 Chat 订阅、不参与会话鉴权。应用数据变更只走自身 SSE，同一应用的新展示请求只提示刷新，切换移动端视图时保留 iframe。没有通用 RPC、自动执行回调或 HMR。
 
-### iframe 提问协议（试验）
+### 消息编辑与应用交互
 
-`moe.chat.request({message, context})` 通过 `moe.chat.request.v1` 向精确的 Lite 控制台 Origin 发提议。父页面核对 iframe 的实际窗口和签发票据的 Origin，不接受子页面提供的会话 ID、模型、身份或批准标志。一次只显示一个工作台 `<dialog>`；用户确认后宿主生成独立 CID，把编辑后的问题和引用资料作为一条普通消息交给已有的 Chat 发送接口，保留原有草稿。子页面只能收到匹配请求 ID 的 `moe.chat.receipt.v1` 状态，不回传目标、编辑内容、历史或模型输出。请求不自动重试，回执去重只在当前面板生命周期内保留最近 128 个 ID。`/api/lite/ask/resolve` 只读推荐 current（默认）、return、topic 或 new；submit 复用 Chat 队列，按 CID 去重。首次确认新建主题讨论才写入 `(resource,topic)` 绑定，改选既有对话不合并工作区。资料超过 16 KiB 时以私有文件保留在 `~/.moe/attachments/<session>/`，消息只写文件引用，不自动清理。没有独立页面弹窗、后台提问权限或自动执行授权。
+普通输入框与应用共用 Composer。未发送的引用列表以 JSON 字符串保存到原草稿的 quote 字段，兼容旧单段引用；图片只留在当前页面。发送时将引用、评论逐行加 `> `、`→ ` 前缀，来源用 `[标题]`，结构化资料用 JSON 代码块或本地文件引用，附件区以独立的 `---` 结束。历史只读 Claude 原生消息，完整匹配才折叠成卡片，否则显示原文。SQLite 不另存已发送消息结构。
+
+`moe.chat.compose({message, context})`（至少一项，`request` 为兼容别名） 通过 `moe.chat.request.v1` 向精确的 Lite 控制台 Origin 发提议。父页面核对 iframe 的实际窗口和签发票据的 Origin，不接受子页面提供的会话 ID、模型、身份或批准标志。一次只打开一份临时草稿，桌面为可拖动的非模态窗、手机为模态窗；用户确认后宿主生成独立 CID，把编辑后的问题和引用资料作为一条普通消息交给已有的 Chat 发送接口，保留原有草稿。子页面只能收到匹配请求 ID 的 `moe.chat.receipt.v1` 状态，不回传目标、编辑内容、历史或模型输出。请求不自动重试，回执去重只在当前面板生命周期内保留最近 128 个 ID。`/api/lite/ask/resolve` 只读推荐 current（默认）、return、topic 或 new；submit 复用 Chat 队列，按 CID 去重。首次确认新建主题讨论才写入 `(resource,topic)` 绑定，改选既有对话不合并工作区。资料超过 16 KiB 时以私有文件保留在 `~/.moe/attachments/<session>/`，消息只写文件引用，不自动清理。没有独立页面弹窗、后台提问权限或自动执行授权。
 
 ## 控制台前端
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AskBridge, type AskHost } from './AskAI'
+import { ComposerBridge, type ComposerHost } from './FloatingComposer'
 import {
   Boxes,
   FileText,
@@ -8,10 +8,14 @@ import {
   Columns2,
   GripVertical,
   MessageSquare,
-  Plus,
+  Ellipsis,
+  Star,
   RefreshCw,
   X,
 } from 'lucide-react'
+import { DropdownMenu } from 'radix-ui'
+import { useQueryClient } from '@tanstack/react-query'
+import { toast } from '@/ui/toast'
 import { DocumentView } from './DocumentView'
 import { api } from '@/api/client'
 import { message, type Presentation } from './client'
@@ -19,7 +23,7 @@ import './panel.css'
 
 interface Props {
   tabs: Presentation[]
-  ask: AskHost
+  ask: ComposerHost
   panel: Presentation
   select: (id: string) => void
   close: (id: string) => void
@@ -27,7 +31,6 @@ interface Props {
   resize: (v: number) => void
   full: boolean
   expand: () => void
-  onHistory: () => void
   related: () => void
   visible: boolean
 }
@@ -55,7 +58,7 @@ function AppFrame({ panel, ask }: Pick<Props, 'panel' | 'ask'>) {
   if (!src) return <p className="z-loading">{error || '正在打开应用…'}</p>
   return (
     <>
-      <AskBridge frame={frame} origin={new URL(src).origin} host={ask} panel={panel} />
+      <ComposerBridge frame={frame} origin={new URL(src).origin} host={ask} panel={panel} />
       <iframe
         ref={frame}
         title={title}
@@ -127,9 +130,20 @@ export function AppPanel({
   expand,
   related,
   visible,
-  onHistory,
   ask,
 }: Props) {
+  const cache = useQueryClient()
+  async function favorite() {
+    try {
+      await api('PUT', `/api/lite/apps/${encodeURIComponent(active.name)}/favorite`, {
+        projectId: active.projectId,
+        favorite: !active.favorite,
+      })
+      await cache.invalidateQueries({ queryKey: ['lite-library'] })
+    } catch (e) {
+      toast.error(e)
+    }
+  }
   const [refreshes, setRefreshes] = useState<Record<string, number>>({})
   function refresh() {
     setRefreshes((old) => ({ ...old, [active.resource]: (old[active.resource] ?? 0) + 1 }))
@@ -165,7 +179,11 @@ export function AppPanel({
             <div key={t.resource} className={t === active || t.id === active.id ? 'current' : ''}>
               <button title={t.name} aria-pressed={t.id === active.id} onClick={() => select(t.resource)}>
                 {t.markdown ? <FileText size={15} /> : <Boxes size={15} />}
-                <span>{t.title}</span>
+                <span>
+                  {t.projectId && tabs.some((other) => other !== t && other.projectId === t.projectId)
+                    ? `${t.standalone ? '默认' : t.scope?.slice(0, 8)} · ${t.title}`
+                    : t.title}
+                </span>
               </button>
               <button title={`关闭 ${t.title}`} onClick={() => close(t.resource)}>
                 <X size={13} />
@@ -173,31 +191,49 @@ export function AppPanel({
             </div>
           ))}
         </div>
-        <button title="打开应用或文档" onClick={onHistory}>
-          <Plus size={18} />
-        </button>
         <button title="关联对话" onClick={related}>
           <MessageSquare size={17} />
         </button>
-        <button title="刷新当前标签" onClick={refresh}>
-          <RefreshCw size={16} />
-        </button>
-        {!active.markdown && (
-          <form
-            method="post"
-            action={`/api/lite/apps/${active.name}/open${active.standalone ? '' : '?tab=' + active.id}`}
-            target="_blank"
-            rel="noopener"
-          >
-            <button title="在新标签页打开">
-              <ExternalLink size={16} />
-            </button>
-          </form>
-        )}
         <button className="expand-panel" title={full ? '分栏' : '全屏'} onClick={expand}>
           {full ? <Columns2 size={16} /> : <Maximize2 size={16} />}
         </button>
+        <DropdownMenu.Root modal={false}>
+          <DropdownMenu.Trigger title="更多" aria-label="更多">
+            <Ellipsis size={18} />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content className="app-more" align="end" sideOffset={6} collisionPadding={8}>
+              <DropdownMenu.Item onSelect={refresh}>
+                <RefreshCw size={16} />
+                刷新
+              </DropdownMenu.Item>
+              {!active.markdown && (
+                <>
+                  <DropdownMenu.Item onSelect={() => document.getElementById('app-external')?.click()}>
+                    <ExternalLink size={16} />
+                    外部打开
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => void favorite()}>
+                    <Star size={16} />
+                    {active.favorite ? '取消收藏' : '收藏到首页'}
+                  </DropdownMenu.Item>
+                </>
+              )}
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
       </header>
+      {!active.markdown && (
+        <form
+          hidden
+          method="post"
+          action={`/api/lite/apps/${encodeURIComponent(active.name)}/open?appId=${encodeURIComponent(active.appId)}${active.standalone ? '' : '&tab=' + active.id}`}
+          target="_blank"
+          rel="noopener"
+        >
+          <button id="app-external" />
+        </form>
+      )}
 
       {/* Reordering live iframe nodes on re-show can reload them. */}
       {tabs

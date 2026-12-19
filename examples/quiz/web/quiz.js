@@ -108,7 +108,7 @@ async function ask(summary) {
   render()
   $('#status').textContent = '正在等待工作台确认…'
   try {
-    const result = await moe.chat.request({
+    const result = await moe.chat.compose({
       message,
       context,
       ...(summary

@@ -50,7 +50,7 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
     }
   }, [endpoint, active])
   return (
-    <div className="panel-doc">
+    <div className="panel-doc" data-source={`来自《${panel.title}》`}>
       {error && <p role="alert">{error}</p>}
       <div
         className="z-md"
