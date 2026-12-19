@@ -224,7 +224,7 @@ func (s *Service) deliverySettings(ctx context.Context, userID int64) ([]map[str
 		preferences[app][endpoint] = r.int("enabled") != 0
 	}
 	installed := s.appIDs()
-	appIDs := map[string]bool{"default": true}
+	appIDs := map[string]bool{"default": true, ChatSource: true}
 	for id := range installed {
 		appIDs[id] = true
 	}
@@ -248,7 +248,7 @@ func (s *Service) deliverySettings(ctx context.Context, userID int64) ([]map[str
 		}
 		sources = append(sources, source{
 			AppID: appID, DisplayName: name, Installed: installed[appID], Configured: len(exact) > 0,
-			Deletable: appID != "default" && !installed[appID], Endpoints: effective,
+			Deletable: appID != "default" && appID != ChatSource && !installed[appID], Endpoints: effective,
 		})
 	}
 	// 默认来源在最前，然后是已安装的 App，再按名字。
@@ -343,8 +343,8 @@ func (s *Service) deletePreferences(ctx context.Context, userID int64, appID str
 	if err != nil {
 		return err
 	}
-	if appID == "default" {
-		return invalid("default preferences cannot be deleted")
+	if appID == "default" || appID == ChatSource {
+		return invalid("system preferences cannot be deleted")
 	}
 	if s.appIDs()[appID] {
 		return invalid("installed app preferences cannot be deleted")

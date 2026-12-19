@@ -22,12 +22,13 @@ type Block struct {
 	Images []string `json:"images,omitempty"`
 }
 type Session struct {
-	ID    string `json:"id"`
-	Path  string `json:"-"`
-	Title string `json:"title"`
-	Cwd   string `json:"cwd"`
-	Model string `json:"model"`
-	At    int64  `json:"at"`
+	ID         string `json:"id"`
+	Path       string `json:"-"`
+	Title      string `json:"title"`
+	NamedTitle string `json:"-"` // Never use the first prompt as a notification title.
+	Cwd        string `json:"cwd"`
+	Model      string `json:"model"`
+	At         int64  `json:"at"`
 }
 type Page struct {
 	Items  []Block `json:"items"`
@@ -327,9 +328,9 @@ func (i *Index) describe(path string) Session {
 				}
 			}
 			if r.CustomTitle != "" {
-				s.Title = r.CustomTitle
+				s.Title, s.NamedTitle = r.CustomTitle, r.CustomTitle
 			} else if r.AiTitle != "" {
-				s.Title = r.AiTitle
+				s.Title, s.NamedTitle = r.AiTitle, r.AiTitle
 			}
 		}
 	}

@@ -250,7 +250,12 @@ func (s *Service) appIDs() map[string]bool {
 	return ids
 }
 
+const ChatSource = "_chat"
+
 func (s *Service) displayName(appID string) string {
+	if appID == ChatSource {
+		return "AI Chat"
+	}
 	for _, a := range s.apps.List() {
 		if a.ID == appID && a.Notify && a.Name != "" {
 			return a.Name
@@ -291,6 +296,18 @@ func marshal(value any) []byte {
 
 // Send 记录一条通知，并为用户每个启用的 outbound endpoint 排一次投递。
 func (s *Service) Send(ctx context.Context, userID int64, appID, title, body string, data map[string]any) (map[string]any, error) {
+	if appID == ChatSource {
+		return nil, invalid("reserved notification source")
+	}
+	return s.send(ctx, userID, appID, title, body, data, newID("mn_", 18))
+}
+
+func (s *Service) SendChat(ctx context.Context, userID int64, event, title, status, target string) error {
+	_, err := s.send(ctx, userID, ChatSource, title, status, map[string]any{"url": target, "tag": "chat-" + event}, fmt.Sprintf("chat_%d_%s", userID, event))
+	return err
+}
+
+func (s *Service) send(ctx context.Context, userID int64, appID, title, body string, data map[string]any, id string) (map[string]any, error) {
 	title = strings.TrimSpace(title)
 	if title != "" && appID != "default" {
 		title = s.displayName(appID) + ": " + title
@@ -305,10 +322,9 @@ func (s *Service) Send(ctx context.Context, userID int64, appID, title, body str
 		data = map[string]any{}
 	}
 	now := time.Now().Unix()
-	id := newID("mn_", 18)
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := exec(ctx, tx, `INSERT INTO notifications(id, user_id, app_id, title, body, data_json, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, id, userID, appID, title, body, string(marshal(data)), now); err != nil {
+		if n, err := exec(ctx, tx, `INSERT INTO notifications(id, user_id, app_id, title, body, data_json, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, id, userID, appID, title, body, string(marshal(data)), now); err != nil || n == 0 {
 			return err
 		}
 		endpoints, err := query(ctx, tx, `

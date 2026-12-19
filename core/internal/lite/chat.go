@@ -19,6 +19,7 @@ import (
 
 type chat struct {
 	metadata
+	notices     *notices
 	hosts       *hosts
 	ctx         context.Context
 	index       *claude.Index
@@ -44,7 +45,10 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	m := metadata{db, home}
 	m.routes(mux)
 	c := &chat{metadata: m, hosts: gateway, ctx: ctx, index: claude.NewIndex(m.home), sessions: map[string]*run{}, seen: map[string]time.Time{}}
+	c.notices = &notices{store: m}
+	c.notices.routes(mux)
 	if gateway != nil {
+		c.notices.bridge = gateway.bridge
 		gateway.workspace = func(id string) string {
 			c.mu.Lock()
 			var cwd string
@@ -361,9 +365,11 @@ func (c *chat) start(r *run, p claude.Prompt) {
 		} else if err != nil {
 			r.Error = err.Error()
 		}
+		stopped := r.Stopping || ctx.Err() != nil
 		r.Stopping = false
 		// Keep in-memory output if the CLI failed before writing any transcript.
-		if f := c.index.Find(s.ID); f.Path != "" {
+		f := c.index.Find(s.ID)
+		if f.Path != "" {
 			if st, e := os.Stat(f.Path); e == nil && st.Size() > r.Cut {
 				r.Live = claude.Progress{}
 			}
@@ -372,6 +378,12 @@ func (c *chat) start(r *run, p claude.Prompt) {
 			next := r.Queue[0]
 			r.Queue = slices.Delete(r.Queue, 0, 1)
 			c.start(r, next)
+		} else if !stopped && c.notices != nil {
+			title := f.NamedTitle
+			if title == "" {
+				_ = c.db.QueryRow(`SELECT title FROM workspace_sessions WHERE session=?`, s.ID).Scan(&title)
+			}
+			c.notices.publish(c.ctx, s.ID, title, completionStatus(err, len(r.Queue) > 0))
 		}
 	})
 }

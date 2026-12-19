@@ -444,27 +444,45 @@
   vertical-align: middle;
   flex-shrink: 0;
 }
+.z-status i {
+  position: relative;
+  width: 5px;
+  height: 5px;
+  margin-inline: 6px 0;
+}
+.z-status i::before,
+.z-status i::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 1px solid var(--ok);
+  border-radius: inherit;
+  opacity: 0.65;
+}
+.z-status i::after {
+  inset: -6px;
+  opacity: 0.35;
+}
 @media (prefers-reduced-motion: no-preference) {
   .z-status i {
-    position: relative;
+    animation: status-core 1.8s ease-in-out infinite;
+  }
+  .z-status i::before,
+  .z-status i::after {
+    animation: status-ring 1.8s ease-in-out -1.65s infinite;
   }
   .z-status i::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border: 1px solid var(--ok);
-    border-radius: inherit;
-    animation: status-ripple 2s ease-out infinite;
+    animation-delay: -1.5s;
   }
 }
-@keyframes status-ripple {
-  from {
-    opacity: 0.4;
+@keyframes status-core {
+  50% {
+    transform: scale(1.18);
   }
-  80%,
-  100% {
-    transform: scale(2.1);
-    opacity: 0;
+}
+@keyframes status-ring {
+  50% {
+    opacity: 0.12;
   }
 }
 .zergit .to-bottom {
@@ -504,7 +522,14 @@
   gap: 0.6em;
   margin: 0.23em 0;
 }
-.z-md .li b {
+.z-md :is(b, strong) {
+  font-weight: 800;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--brand-strong) 16%, transparent);
+  border-radius: 0.18em;
+}
+.z-md .li > b {
+  background: none;
   font-weight: 500;
   color: var(--brand-strong);
 }

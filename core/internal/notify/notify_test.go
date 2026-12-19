@@ -177,11 +177,27 @@ func TestRoutesAndPreferences(t *testing.T) {
 	for _, item := range sources {
 		order = append(order, item.AppID)
 	}
-	if !slices.Equal(order, []string{"default", "notes", "chat"}) || sources[2].Endpoints[phone] {
+	if !slices.Equal(order, []string{"default", "notes", "chat", ChatSource}) || sources[2].Endpoints[phone] || sources[3].Deletable || sources[3].Endpoints[phone] {
 		t.Fatalf("sources: %v %+v", order, sources)
 	}
 	if err := s.deletePreferences(ctx, 7, "notes"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("installed app preferences: %v", err)
+	}
+}
+
+func TestChatNotification(t *testing.T) {
+	s, _ := newService(t, Config{}, false)
+	for range 2 {
+		if err := s.SendChat(ctx, 7, "event", "标题", "任务已完成", "/console/workbench"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history := must(s.history(ctx, 7, 10))
+	if len(history) != 1 || history[0]["title"] != "AI Chat: 标题" {
+		t.Fatal(history)
+	}
+	if _, err := s.Send(ctx, 7, ChatSource, "伪造", "消息", nil); err == nil {
+		t.Fatal("reserved source")
 	}
 }
 

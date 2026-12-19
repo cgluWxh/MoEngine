@@ -78,7 +78,9 @@ const Message = memo(function Message({
   kind,
   text,
   images,
+  count,
 }: {
+  count: number
   kind: Block['kind']
   text: string
   images?: string[]
@@ -100,7 +102,8 @@ const Message = memo(function Message({
     return (
       <div className="tool-line">
         <Terminal size={14} />
-        {text}
+        <span>{text}</span>
+        {count > 1 && <small className="shrink-0 whitespace-nowrap">×{count}</small>}
       </div>
     )
   if (kind === 'compact') return <div className="compact-line">{text}</div>
@@ -182,8 +185,19 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
     anchor.current = { h: el.scrollHeight, y: el.scrollTop }
     follow.current = false
   }
-  const rows = (blocks: Block[], prefix: string) =>
-    blocks.map((b, i) => <Message key={prefix + i} kind={b.kind} images={b.images} text={b.text} />)
+  const history = expanded || split < 1 ? items : items.slice(split)
+  const blocks = history.concat(live)
+  const rows = []
+  for (let i = 0; i < blocks.length; ) {
+    const b = blocks[i]
+    const key = i < history.length ? `h${i}` : `l${i - history.length}`
+    let end = i + 1
+    if (b.kind === 'tool') {
+      while (blocks[end]?.kind === 'tool' && blocks[end].text === b.text) end++
+    }
+    rows.push(<Message key={key} kind={b.kind} images={b.images} text={b.text} count={end - i} />)
+    i = end
+  }
   return (
     <div
       className="messages"
@@ -230,8 +244,7 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
             {expanded ? '收起' : '展开'}压缩前的消息
           </button>
         )}
-        {rows(expanded || split < 1 ? items : items.slice(split), 'h')}
-        {rows(live, 'l')}
+        {rows}
         {status && (
           <div className="z-status">
             <i />

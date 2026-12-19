@@ -10,12 +10,17 @@ import {
 } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
+import { requestChatPermission, showHostedNotice } from './chatNotices'
 import type { Entry, Scene } from './Launcher'
 
 const local = 'http://hosted.localhost:4533'
 const base = '/api/v1/workbench/'
 type NodeInfo = { id: string; origin: string; name: string; apps: Entry[] | null }
-type Command = { type: 'open' | 'pin' | 'chat' | 'preferences'; id?: string; favorite?: boolean }
+type Command = {
+  type: 'open' | 'pin' | 'chat' | 'preferences' | 'noticeOpen'
+  id?: string
+  favorite?: boolean
+}
 type Link = {
   node: NodeInfo
   origin: string
@@ -40,6 +45,7 @@ function NodeFrame({
   onCancel,
   onHome,
   onPinError,
+  onNotice,
 }: {
   link: Link
   visible: boolean
@@ -52,9 +58,21 @@ function NodeFrame({
   onCancel: () => void
   onHome: (id: string, node: string) => void
   onPinError: () => void
+  onNotice: (id: string) => void
 }) {
   const receive = useEffectEvent((m: Record<string, unknown>) => {
     switch (m.type) {
+      case 'moe.permission':
+        if (visible) requestChatPermission()
+        break
+      case 'moe.notice': {
+        const event = m.event as Parameters<typeof showHostedNotice>[0]
+        if (event?.node !== link.node.id || !/^[A-Z2-7]{26}$/.test(event.id)) return
+        void showHostedNotice(event, visible && m.watching === true, () => onNotice(event.id)).then((ok) =>
+          post(link, 'receipt', { id: event.id, ok }),
+        )
+        break
+      }
       case 'moe.scene':
         onScene(m.scene as Scene)
         break
@@ -221,10 +239,19 @@ export function useNodes(
   useEffect(() => {
     if (directory) send('sync')
   }, [directory, send])
-  const suggested =
-    nodes.find((n) => n.id === near) ??
-    nodes.find((n) => n.id === localStorage.getItem('moe.lastNode')) ??
-    (nodes.length === 1 ? nodes[0] : undefined)
+  const [target, clearTarget] = useState(() => {
+    const params = new URLSearchParams(location.search),
+      node = params.get('node'),
+      id = params.get('notice')
+    return work && node && id && /^[a-f0-9]{26}$/.test(node) && /^[A-Z2-7]{26}$/.test(id)
+      ? { node, id }
+      : undefined
+  })
+  const suggested = target
+    ? nodes.find((n) => n.id === target.node)
+    : (nodes.find((n) => n.id === near) ??
+      nodes.find((n) => n.id === localStorage.getItem('moe.lastNode')) ??
+      (nodes.length === 1 ? nodes[0] : undefined))
   function connect(n: NodeInfo, command?: Command, remote = false) {
     const origin = !remote && n.id === near ? local : n.origin
     if (!origin) {
@@ -237,6 +264,11 @@ export function useNodes(
       !window.confirm(`切换到「${label(n)}」？当前应用未保存的页面输入可能丢失。`)
     )
       return
+    if (target) {
+      if (target.node === n.id && !command) command = { type: 'noticeOpen', id: target.id }
+      clearTarget(undefined)
+      history.replaceState(history.state, '', location.pathname)
+    }
     setResume('')
     choose(false)
     menu(undefined)
@@ -345,6 +377,7 @@ export function useNodes(
               onPair={() => pair(true)}
               onCancel={cancel}
               onHome={(id, node) => act({ type: 'open', id }, node)}
+              onNotice={(id) => act({ type: 'noticeOpen', id }, link.node.id)}
               onPinError={() => report('固定失败，请重试')}
               onRecover={() => {
                 if (link === current && !next) fail(false)

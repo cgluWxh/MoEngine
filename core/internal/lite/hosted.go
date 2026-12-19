@@ -53,6 +53,9 @@ type nodeReply struct {
 }
 
 func (b *hosted) request(ctx context.Context, ticket string, leases []string, remote bool) (nodeReply, error) {
+	return b.corePost(ctx, "node", map[string]any{"node": b.node, "ticket": ticket, "leases": leases, "remote": remote})
+}
+func (b *hosted) corePost(ctx context.Context, path string, payload any) (nodeReply, error) {
 	var reply nodeReply
 	if b.approval != "" {
 		var key string
@@ -65,8 +68,8 @@ func (b *hosted) request(ctx context.Context, ticket string, leases []string, re
 	if err != nil || config != b.config {
 		return reply, fmt.Errorf("登录配置变更")
 	}
-	body, _ := json.Marshal(map[string]any{"node": b.node, "ticket": ticket, "leases": leases, "remote": remote})
-	req, err := http.NewRequestWithContext(ctx, "POST", config.Server+"/api/v1/workbench/node", bytes.NewReader(body))
+	body, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, "POST", config.Server+"/api/v1/workbench/"+path, bytes.NewReader(body))
 	if err != nil {
 		return reply, err
 	}

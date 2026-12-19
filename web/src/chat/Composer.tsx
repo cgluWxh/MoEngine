@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { requestChatPermission } from '@/layout/chatNotices'
 import { ArrowUp, ImagePlus } from 'lucide-react'
 import { client, message, type Overview } from './client'
 import { Select, type Option } from '@/ui/Select'
@@ -77,7 +78,10 @@ export function Composer({
   )
   const canSend = !sending && !disabled && !upload && !!(text.trim() || parts.length || images.length)
   const send = (value: string) => {
-    if (canSend) submit(value)
+    if (canSend) {
+      requestChatPermission()
+      submit(value)
+    }
   }
   const prefix = usePrefixMenu(client, cwd, input, floating ? '' : text, edit, send)
   function fitInput() {

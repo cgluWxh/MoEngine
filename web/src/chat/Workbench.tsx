@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useChatNotices } from '@/layout/chatNotices'
 import { Entries, type Entry } from '@/layout/Launcher'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -380,6 +381,17 @@ export function Workbench({ core, route, surface, list }: Props) {
     }
     change({ mode: mode === 'split' ? side : 'split' })
   }
+  useChatNotices(
+    core,
+    (session) =>
+      !background &&
+      id === session &&
+      mode !== 'app' &&
+      !(mode === 'split' && mobile()) &&
+      !popup &&
+      !document.querySelector('dialog[open]'),
+    (session) => pick(session),
+  )
   if (!overview || !library.data)
     return (
       <p className="z-loading">{sessions.error?.message || library.error?.message || '正在读取工作台…'}</p>

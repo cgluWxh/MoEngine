@@ -254,7 +254,7 @@ function Assignments() {
                   <div className="truncate text-sm font-bold">{s.display_name}</div>
                   <div className="text-[13px] text-muted">
                     {s.app_id}
-                    {s.app_id === 'default' ? ' · 未配置来源的默认设置' : s.installed ? ' · 已安装应用' : ' · 外部来源'}
+                    {s.app_id === 'default' ? ' · 未配置来源的默认设置' : s.app_id === '_chat' ? ' · 系统来源' : s.installed ? ' · 已安装应用' : ' · 外部来源'}
                   </div>
                 </div>
                 {s.deletable && (

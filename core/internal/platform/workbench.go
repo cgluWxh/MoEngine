@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"sync"
 	"time"
@@ -55,6 +56,32 @@ func (h *Handler) workbenchRoutes() {
 		}
 	}
 	const base = "/api/v1/workbench/"
+	eventID := regexp.MustCompile(`^[A-Z2-7]{26}$`)
+	h.mux.HandleFunc("POST "+base+"notify", h.cliUser(func(w http.ResponseWriter, r *http.Request, u *auth.User) {
+		var q struct{ Node, ID, Title, Status string }
+		if !readJSON(w, r, &q) {
+			return
+		}
+		key := r.Header.Get(relay.Proof)
+		if !hasToken(r) || len(key) != 26 || q.Node != relay.ID(u.ID, key) {
+			http.Error(w, "device required", 403)
+			return
+		}
+		if !eventID.MatchString(q.ID) || (q.Status != "任务已完成" && q.Status != "任务失败" && q.Status != "额度受限" && q.Status != "任务失败，队列已暂停") {
+			http.Error(w, "invalid event", 400)
+			return
+		}
+		if h.opts.Notify == nil {
+			http.Error(w, "notifications unavailable", 503)
+			return
+		}
+		target := h.opts.Identity.PublicOrigin.JoinPath("console/workbench").String() + "?node=" + q.Node + "&notice=" + q.ID
+		if err := h.opts.Notify.SendChat(r.Context(), u.ID, q.ID, q.Title, q.Status, target); err != nil {
+			h.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, struct{}{})
+	}))
 	h.mux.HandleFunc("POST "+base+"node", h.cliUser(func(w http.ResponseWriter, r *http.Request, u *auth.User) {
 		if !hasToken(r) {
 			http.Error(w, "device token required", 403)
