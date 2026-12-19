@@ -2,7 +2,6 @@
 package lite
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -24,12 +23,17 @@ import (
 const host = "app.localhost:4533"
 const origin = "http://" + host
 
-func Serve(ctx context.Context, open func(string)) error {
-	ln, err := net.Listen("tcp4", "127.0.0.1:4533")
-	if err != nil {
-		return fmt.Errorf("moe zerg 已运行或 4533 端口已被占用: %w", err)
+func Serve(ctx context.Context, open func(string), options ...string) error {
+	revoke := len(options) > 0 && (options[0] == "--revoke-core" || options[0] == "--revoke-devices")
+	var ln net.Listener
+	if !revoke {
+		listener, err := net.Listen("tcp4", "127.0.0.1:4533")
+		if err != nil {
+			return fmt.Errorf("moe zergit 已运行或 4533 端口已被占用: %w", err)
+		}
+		ln = listener
+		defer ln.Close()
 	}
-	defer ln.Close()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -46,6 +50,13 @@ func Serve(ctx context.Context, open func(string)) error {
 		return err
 	}
 	defer db.Close()
+	if revoke {
+		if options[0] == "--revoke-devices" {
+			_, err = db.Exec(`DELETE FROM metadata WHERE owner=1 AND key LIKE 'remote-device:%'`)
+			return err
+		}
+		return (metadata{db, home}).put(approvalKey, "")
+	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /console/", console.Handler())
 	mux.HandleFunc("GET /console/maskable-icon.png", console.Icon)
@@ -58,13 +69,21 @@ func Serve(ctx context.Context, open func(string)) error {
 	stores := moeapi.NewStores(filepath.Join(dir, "data"))
 	defer stores.Close()
 	gateway := newHosts(metadata{db, home}, gate, mux, stores)
+	lines := terminal()
+	gateway.bridge, gateway.username = connect(ctx, gateway.store, mux, lines, len(options) > 0)
+	if ctx.Err() != nil {
+		return nil
+	}
 	stop := routes(ctx, mux, db, home, gateway)
 	defer stop()
-	tokenPath := filepath.Join(dir, "zerg.token")
+	tokenPath := filepath.Join(dir, "zergit.token")
 	if err := os.WriteFile(tokenPath, []byte(gateway.secret), 0600); err != nil {
 		return err
 	}
 	defer os.Remove(tokenPath)
+	if gateway.bridge != nil {
+		gateway.startTunnel(ctx)
+	}
 	launch := func() {
 		link := gate.issue()
 		fmt.Printf("MoEngine Lite · %s/console/\n一次性登录（两分钟内有效）: %s\n按回车重新生成链接，Ctrl+C 退出。\n", origin, link)
@@ -85,14 +104,21 @@ func Serve(ctx context.Context, open func(string)) error {
 			return
 		}
 		resp.Body.Close()
-		launch()
-		if st, err := os.Stdin.Stat(); err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		if b := gateway.bridge; b != nil {
+			link := b.config.Server + "/console/workbench"
+			fmt.Printf("Core 工作台 · %s\n按回车打开独立 Lite，Ctrl+C 退出。\n", link)
+			open(link)
+		} else {
+			launch()
+		}
+		if lines == nil {
 			return
 		}
-		lines := bufio.NewScanner(os.Stdin)
 		for lines.Scan() && ctx.Err() == nil {
 			if lines.Text() == "" {
 				launch()
+			} else if b := gateway.bridge; b != nil {
+				b.confirm(lines.Text())
 			}
 		}
 	}()
@@ -154,7 +180,7 @@ func (g *loginGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Same-origin launch forms need a non-null Origin. Never send the
 	// console path to the app host on the subsequent redirect.
 	h.Set("Referrer-Policy", "same-origin")
-	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src http://*.app.localhost:4533; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src http://*.app.localhost:4533; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 	if r.Host != host || (r.Method != "GET" || r.Header.Get("Origin") != "") && r.Header.Get("Origin") != origin {
 		http.Error(w, "forbidden", 403)
 		return
@@ -162,7 +188,7 @@ func (g *loginGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/login" && r.Method == "GET" {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
-		fmt.Fprint(w, `<!doctype html><meta charset=utf-8><title>MoEngine Lite</title><p>请在运行 moe zerg 的终端按回车获取新的登录链接。</p><script>
+		fmt.Fprint(w, `<!doctype html><meta charset=utf-8><title>MoEngine Lite</title><p>请在运行 moe zergit 的终端按回车获取新的登录链接。</p><script>
 const token=location.hash.slice(1); history.replaceState(null,'','/login');
 if(token) fetch('/login',{method:'POST',body:token}).then(r=>{if(r.ok) location.replace('/console/')})
 </script>`)
@@ -186,11 +212,11 @@ if(token) fetch('/login',{method:'POST',body:token}).then(r=>{if(r.ok) location.
 			g.cookie = rand.Text()
 			g.login, g.revoke = context.WithCancel(context.Background())
 		}
-		http.SetCookie(w, &http.Cookie{Name: "moe_zerg", Value: g.cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 86400 * 30})
+		http.SetCookie(w, &http.Cookie{Name: "moe_zergit", Value: g.cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 86400 * 30})
 		w.WriteHeader(204)
 		return
 	}
-	cookie, err := r.Cookie("moe_zerg")
+	cookie, err := r.Cookie("moe_zergit")
 	ok := err == nil && g.cookie != "" && cookie.Value == g.cookie
 	if ok && r.Method == "POST" && r.URL.Path == "/logout" {
 		g.cookie = ""

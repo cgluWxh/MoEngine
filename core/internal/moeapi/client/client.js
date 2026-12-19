@@ -205,8 +205,9 @@ const Moe = (() => {
     let asking = false;
     const chat = {
       async compose({ message = '', context = '', target = 'current', topic = '', title = '' } = {}) {
+        const remote = typeof location !== 'undefined' && /^a-[a-f0-9]{24}-([a-f0-9]{26}-lite\..+)$/.exec(location.host);
         if (tokenMode || typeof window === 'undefined' || window.parent === window ||
-            !/^m-[a-f0-9]{24}\.app\.localhost:4533$/.test(location.host)) {
+            !remote && !/^m-[a-f0-9]{24}\.(?:app|[a-z2-7]{26}\.hosted)\.localhost:4533$/.test(location.host)) {
           throw new MoeError(0, 'panel_required', '请从 MoEngine Lite 对话分栏中打开应用');
         }
         if (asking) throw new MoeError(0, 'busy', '已有提问等待确认');
@@ -225,7 +226,7 @@ const Moe = (() => {
           context = JSON.parse(raw);
           if (!context || typeof context !== 'object') throw new MoeError(400, 'invalid_request', '应用上下文须为文本、JSON 对象或数组');
         }
-        const host = 'http://app.localhost:4533';
+        const host = remote ? `${location.protocol}//w-${remote[1]}` : location.host.endsWith('.hosted.localhost:4533') ? 'http://hosted.localhost:4533' : 'http://app.localhost:4533';
         const id = crypto.randomUUID();
         asking = true;
         try {

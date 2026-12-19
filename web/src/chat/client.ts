@@ -106,7 +106,7 @@ export class ChatClient {
       headers: data === undefined ? {} : { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     })
-    if (response.status === 401) location.assign('/login')
+    if (response.status === 401 && window.parent === window) location.assign('/login')
     if (!response.ok) throw new Error((await response.text()).trim() || `HTTP ${response.status}`)
     return response.status === 204 ? (undefined as T) : response.json()
   }

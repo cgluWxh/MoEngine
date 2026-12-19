@@ -44,21 +44,30 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 
 ## MoEngine Lite
 
-`moe zerg` 只启动回环服务 `http://app.localhost:4533`，端口被占用即退出。它与 Core 共用 `internal/console` 的静态资源与图标，通过 `/api/v1/console` 选择入口；Lite 不启动平台数据库、管理员登录、Web Push 或应用后端。调试 Lite 用构建后的控制台，不把会重写 Origin 的 Vite 开发代理指向 Lite。
+`moe zergit` 只在回环地址监听，独立入口为 `http://app.localhost:4533`，端口被占用即退出。它与 Core 共用 `internal/console` 的静态资源与图标，通过 `/api/v1/console` 选择入口；Lite 不启动平台数据库、管理员登录、Web Push 或应用后端。调试 Lite 用构建后的控制台，不把会重写 Origin 的 Vite 开发代理指向 Lite。
 
 **认证与内容。** 一次性凭证在登录 URL 的 fragment 中，两分钟内有效，页面先清除地址栏再 POST 交换。登录态只在当前进程中有效，使用 host-only、HttpOnly、SameSite=Strict Cookie，校验 Host 与写请求 Origin。退出本机登录会使所有本机控制台登录失效，断开 SSE，不中断 Claude。Cookie 不按端口隔离，勿在同一主机名的其他端口运行不可信服务。后续生成应用必须使用独立 Host，不能继承控制台权限。前端使用 agent-mini 的 MIT Markdown 渲染器（`web/src/chat/vendor/`，许可证随控制台分发），用 DOMPurify 按白名单净化后插入 DOM；不直接访问模型回复里的本机路径、不自动加载远程媒体。
 
 **状态与执行。** `~/.moe/lite.db` 以本机 owner 1 保存文本草稿、引用、目录设置、置顶归档、模型窗口和订阅额度快照。草稿带版本号，冲突不覆盖；图片仅留在当前页面，提交后由 Claude 保管。模型与强度偏好、上次会话 ID 保存在当前浏览器。额度仅取最近一次 CLI 上报，首版假定一个官方订阅，不主动请求模型刷新，切换账号后快照可能过时。历史从 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）的 `projects` 读取，不改写 JSONL。仅管理本服务发起的轮次，不检测终端同时写入，切回原生 CLI 前请等当前任务和队列结束。
 
-每轮用独立的 `claude -p`，新建传 `--session-id`，继续传 `--resume`，始终使用 `--permission-mode auto`。Auto 不是操作系统沙箱，首版无网页审批或自动放宽权限。同一会话串行，服务内用消息 ID 去重。启动时固定历史文件偏移，SSE 最多每 90ms 发送一次可替换的当前轮快照，重连重新取得快照，结束后切回落盘历史。未实现服务崩溃恢复、远程访问或多用户隔离。
+每轮用独立的 `claude -p`，新建传 `--session-id`，继续传 `--resume`，始终使用 `--permission-mode auto`。Auto 不是操作系统沙箱，首版无网页审批或自动放宽权限。同一会话串行，服务内用消息 ID 去重。启动时固定历史文件偏移，SSE 最多每 90ms 发送一次可替换的当前轮快照，重连重新取得快照，结束后切回落盘历史。未实现服务崩溃恢复或本机多用户隔离。
+
+### 远端网关
+
+以 `public_origin=https://app.831.moe` 为例，工作台是 `w-<节点ID>-lite.831.moe`，应用是 `a-<隔离标识>-<节点ID>-lite.831.moe`。都只占一个 DNS 标签，复用 `*.831.moe` 解析和 HTTPS 证书。Core 保留这两类 Host，普通部署不能注册。**主域和通配符域名都要把原始 Host 转给同一个 Core 实例**，不能仅转发 app 域名或把所有 Host 改写为 app 域名。开发时 `http://app.core.localhost:4532` 对应 `*.core.localhost:4532`。
+
+- Lite 主动连接 `wss://app.831.moe/api/v1/remote/tunnel`。边缘代理需允许 HTTP/1.1 WebSocket Upgrade，保留 Authorization、X-Moe-Node-Key，读写超时应长于心跳。通配符站点关闭响应缓存和 SSE 缓冲，允许 Range 和所需上传大小。不要在网关统一添加阻止嵌入的 `X-Frame-Options` 或更严格的 `frame-ancestors`。不要记录 Cookie、凭据、请求正文或包含启动票据的查询串。
+- `internal/relay` 定义单层域名和 WebSocket/yamux 协议。Lite 首流发送节点名称、应用 ID、标题、固定状态；Core 按账号在内存聚合。应用展示历史、会话、文件不随目录上报。其他 stream 每条承载一个 HTTP 请求，直接交给 Lite 浏览器入口，不能拨任意 TCP 地址、访问 127.0.0.1 CLI 路由或使用独立登录凭据。传输中断后主动重连，不重放写入请求。重建会话可能丢失未保存的页面内存状态。
+- Core 从已登录的浏览器会话签发一次性票据（20 秒），绑定目标节点和直连/隧道模式，管理员不能代替所有者。同机浏览器探测 `hosted.localhost:4533` 并匹配节点 ID，优先直连。隧道还需 Lite 验证设备：工作台 Origin 的 IndexedDB 存不可导出 Web Crypto 私钥，Lite 验证一次性挑战的签名，未识别的公钥须通过终端六位码确认（两分钟）。Lite 存公钥指纹，Core 不保存设备配对关系。配对与账号登录是两道独立检查。`moe zergit --revoke-devices` 使本机全部远程设备重新配对；`--revoke-core` 关闭 Core 接入，二者均不终止 Claude 任务。
+- **信任边界**：HTTPS 在服务器终止，并非浏览器到 Lite 的端到端加密。Core 和前置代理能够看到经过它们的内容；只接入可信服务器。Lite 元数据中的节点密钥决定长期域名，不要让两台同时在线的电脑共用同一份 `lite.db`。
 
 ### Lite 本地托管与实时事件
 
-`moe host [目录]` 将已构建的静态项目登记到运行中的 `moe zerg`，清单需要 `name` 和 `static`，可选 `spa: true`。只读取显式登记的目录，忽略公网 hosts 和访问模式，不运行 build、dev、run；带 run 的项目暂不支持。文件变化直接从磁盘读取，修改清单后需重新登记。`moe unhost <name>` 撤销授权和登记，但不删除项目或业务数据。同名不同目录需先取消旧登记；普通工程默认按清单名和规范化目录生成本机身份。`moe show ./quiz.html` 隐式登记单文件并分配独立身份；`moe migrate <旧路径> <新路径>` 将身份和数据关联转到已准备好的 HTML 或静态工程，不搬动文件。`--local --current-user` 使用 Lite 当前身份访问私有数据。新对话交接引用的文案见 `internal/lite/handoff.go`。
+`moe host [目录]` 将已构建的静态项目登记到运行中的 `moe zergit`，清单需要 `name` 和 `static`，可选 `spa: true`。只读取显式登记的目录，忽略公网 hosts 和访问模式，不运行 build、dev、run；带 run 的项目暂不支持。文件变化直接从磁盘读取，修改清单后需重新登记。`moe unhost <name>` 撤销授权和登记，但不删除项目或业务数据。同名不同目录需先取消旧登记；普通工程默认按清单名和规范化目录生成本机身份。`moe show ./quiz.html` 隐式登记单文件并分配独立身份；`moe migrate <旧路径> <新路径>` 将身份和数据关联转到已准备好的 HTML 或静态工程，不搬动文件。`--local --current-user` 使用 Lite 当前身份访问私有数据。新对话交接引用的文案见 `internal/lite/handoff.go`。
 
 登记表在 `~/.moe/lite.db`，KV 和 Files 使用 `~/.moe/data/moe/<本机身份>/`。控制台通过 POST 为指定 Host 签发 30 秒一次性票据，应用在独立的 `m-<标识>.app.localhost:4533` 下换取自己的 HttpOnly Cookie。注销控制台或取消登记会断开旧订阅。应用无权访问 Chat 和控制台 API，不能假定 Host 本身代表已授权。只把可信项目的公开构建目录作为 static，应用代码以该应用本地 owner 身份读写数据。
 
-CLI 的 `--local` 显式使用 `127.0.0.1:4533` 与进程级 `~/.moe/zerg.token`，不读取云端配置，不把控制凭据下发到网页。所有支持的写入都经过同一服务实例的 `moeapi.Stores`。Core、Lite 和 `moe dev` 的订阅各自独立，直接操作 SQLite 或另一进程的写入不会广播。`/_moe/v1/events` 只传变更提示，慢客户端积压时改发 `sync`。15 秒心跳，约两分钟后正常断开并由 EventSource 重连鉴权，Core 应用网关在实际投递变更时还会复核身份和角色。反向代理要禁用 SSE 缓冲。用法见 `moe guide data`。
+CLI 的 `--local` 显式使用 `127.0.0.1:4533` 与进程级 `~/.moe/zergit.token`，不读取云端配置，不把控制凭据下发到网页。所有支持的写入都经过同一服务实例的 `moeapi.Stores`。Core、Lite 和 `moe dev` 的订阅各自独立，直接操作 SQLite 或另一进程的写入不会广播。`/_moe/v1/events` 只传变更提示，慢客户端积压时改发 `sync`。15 秒心跳，约两分钟后正常断开并由 EventSource 重连鉴权，Core 应用网关在实际投递变更时还会复核身份和角色。反向代理要禁用 SSE 缓冲。用法见 `moe guide data`。
 
 ### Chat 展示请求
 
@@ -295,7 +304,7 @@ cd <项目目录> && moe deploy        # 或 moe pull <app>、moe logs -f
 
 `moe help` 列出全部命令，包括 `enable / disable / start / stop`。`moe guide` 打印给 AI 助手看的发布指南（moe.yaml 写法、流程、规则），控制台“新建应用”里的提示词就是让 AI 先读它。`moe deploy` 在仓库根目录且改动已提交、推送时走 git 部署；有没提交或没推送的改动时退出，`--upload` 改为上传；不是仓库根目录时直接上传。上传遵守 `.gitignore` 和 `.moeignore`，`.env*`、`node_modules`、`.venv`、`.git`、`.moe` 总是不传。
 
-登录凭证在 `~/.config/moe/config.json`（权限 600），也可以用环境变量 `MOE_SERVER`、`MOE_TOKEN`。token 有效期 90 天，在控制台“已授权设备”里可以吊销；它只能管理应用和部署，不能管理账号。
+登录凭证在 `~/.moe/config.json` 的 `login` 字段中（权限 600）。不读取旧路径或旧版平铺配置，升级后请重新 `moe login`。也可以用环境变量 `MOE_SERVER`、`MOE_TOKEN`。token 有效期 90 天，在控制台“已授权设备”里可以吊销；它只能管理应用和部署，不能管理账号。
 
 ## moe dev（本地开发）
 

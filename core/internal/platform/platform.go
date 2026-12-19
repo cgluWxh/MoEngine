@@ -62,8 +62,9 @@ type Options struct {
 }
 
 type Handler struct {
-	opts Options
-	mux  *http.ServeMux
+	remote http.HandlerFunc
+	opts   Options
+	mux    *http.ServeMux
 }
 
 func New(opts Options) *Handler {
@@ -101,6 +102,7 @@ func New(opts Options) *Handler {
 	m.HandleFunc("/api/push/{token}", h.publicNotify)
 	m.HandleFunc("/inbound/wechat", h.publicNotify)
 
+	h.workbenchRoutes()
 	m.HandleFunc("GET /api/v1/me", h.cliUser(h.me))
 	m.HandleFunc("GET /cli/device", h.devicePage)
 	m.HandleFunc("POST /cli/device", h.deviceApprove)
@@ -165,6 +167,14 @@ func New(opts Options) *Handler {
 	m.HandleFunc("PUT /api/v1/admin/users/{id}/admin", h.admin(h.setUserAdmin))
 	m.HandleFunc("POST /api/v1/admin/account-codes", h.admin(h.createAccountCode))
 	return h
+}
+
+func (h *Handler) ServeRemote(w http.ResponseWriter, r *http.Request) {
+	if h.remote == nil {
+		http.NotFound(w, r)
+		return
+	}
+	h.remote(w, r)
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

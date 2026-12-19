@@ -1,0 +1,92 @@
+.quota-ring {
+  position: relative;
+  z-index: 12;
+  color: var(--brand-strong);
+}
+.quota-ring g + g {
+  color: var(--brand);
+}
+#quota-info {
+  position: absolute;
+  left: 100%;
+  bottom: 0;
+  padding-left: 10px;
+  width: min(290px, calc(100vw - 70px));
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+}
+#quota-info .z-quota {
+  box-shadow: 0 8px 30px rgb(var(--shadow-rgb) / 14%);
+}
+.quota-ring:is(:hover, :focus-within) #quota-info {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #quota-info {
+    transition: opacity 150ms ease-out, transform 150ms ease-out, visibility 150ms;
+  }
+  .quota-ring circle {
+    transition: stroke-dasharray 240ms ease-out;
+  }
+}
+.z-quota {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 14px;
+  padding: 13px 16px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.z-quota div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+.z-quota span {
+  min-width: 39px;
+}
+.z-quota span:last-child {
+  text-align: right;
+}
+.z-quota small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.z-quota section {
+  margin: 10px 0;
+  color: var(--brand-strong);
+}
+.z-quota section + section {
+  color: var(--brand);
+}
+.z-quota meter {
+  appearance: none;
+  flex: 1;
+  height: 6px;
+  width: 0;
+  border: none;
+  border-radius: 6px;
+  background: var(--brand-soft);
+  color: inherit;
+}
+.z-quota meter::-webkit-meter-bar {
+  border: none;
+  background: var(--brand-soft);
+}
+.z-quota meter::-webkit-meter-optimum-value {
+  background: currentColor;
+}
+.z-quota meter::-moz-meter-bar {
+  background: currentColor;
+}
+@media (max-width: 760px) {
+  #quota-info {
+    position: fixed;
+    inset: auto 12px calc(52px + env(safe-area-inset-bottom)) auto;
+    padding: 0;
+  }
+}

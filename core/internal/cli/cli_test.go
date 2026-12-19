@@ -122,7 +122,11 @@ func approve(t *testing.T, core *server.Core, origin, code, username, from strin
 }
 
 func login(t *testing.T, core *server.Core, origin, username string) (*cli.Client, *buffer) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MOE_SERVER", "")
+	t.Setenv("MOE_TOKEN", "")
 	out := &buffer{}
 	client := cli.New(cli.Config{}, out)
 	client.PollInterval = 30 * time.Millisecond

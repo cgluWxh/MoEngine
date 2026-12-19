@@ -22,6 +22,7 @@ import (
 	"moengine/core/internal/identity"
 	"moengine/core/internal/manifest"
 	"moengine/core/internal/moeapi"
+	"moengine/core/internal/relay"
 	"moengine/core/internal/static"
 )
 
@@ -96,6 +97,8 @@ type grant struct {
 	cancel             context.CancelFunc
 }
 type hosts struct {
+	bridge    *hosted
+	username  string
 	store     metadata
 	stores    *moeapi.Stores
 	api       *moeapi.Handler
@@ -335,6 +338,17 @@ func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	scheme := "http"
+	if s, ok := r.Context().Value(sessionKey{}).(*hostedSession); ok {
+		login = s.ctx
+		if s.device != "" {
+			scheme = h.bridge.core.Scheme
+			sum := sha256.Sum256([]byte(site + ":" + s.cookie))
+			site = relay.Host(h.bridge.core, fmt.Sprintf("a-%x", sum[:12]), h.bridge.node)
+		} else {
+			site = strings.TrimSuffix(site, host) + strings.ToLower(s.lease) + "." + hostedHost
+		}
+	}
 	g := h.grants[site]
 	if g == nil || g.ctx.Err() != nil {
 		ctx, cancel := context.WithCancel(login)
@@ -348,7 +362,7 @@ func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
 	}
 	ticket := rand.Text()
 	g.tickets[ticket] = time.Now().Add(30 * time.Second)
-	link := "http://" + site + "/_moe/launch?ticket=" + ticket
+	link := scheme + "://" + site + "/_moe/launch?ticket=" + ticket
 	if r.URL.Query().Has("appId") || r.URL.Query().Has("embed") {
 		respond(w, map[string]string{"url": link})
 		return
@@ -356,6 +370,10 @@ func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, link, http.StatusSeeOther)
 }
 func (h *hosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Host == hostedHost && h.bridge != nil {
+		h.bridge.ServeHTTP(w, r)
+		return
+	}
 	if r.Host == host {
 		h.console.ServeHTTP(w, r)
 		return
@@ -364,6 +382,13 @@ func (h *hosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.command(w, r)
 		return
 	}
+	if !strings.HasSuffix(r.Host, "."+host) && !strings.HasSuffix(r.Host, "."+hostedHost) {
+		http.NotFound(w, r)
+		return
+	}
+	h.serveApp(w, r, false)
+}
+func (h *hosts) serveApp(w http.ResponseWriter, r *http.Request, tunneled bool) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -390,7 +415,16 @@ func (h *hosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请从 MoEngine Lite 应用页打开", 401)
 		return
 	}
-	w.Header().Set("Content-Security-Policy", "frame-ancestors "+origin)
+	remote := h.bridge != nil && strings.HasSuffix(r.Host, "."+hostedHost)
+	ancestors := origin
+	scheme, cookieName := "http", "moe_local_app"
+	if tunneled {
+		scheme, cookieName = h.bridge.core.Scheme, "__Host-moe-app"
+		ancestors = relay.Origin(h.bridge.core, h.bridge.node) + " " + h.bridge.config.Server
+	} else if remote {
+		ancestors = hostedOrigin + " " + h.bridge.config.Server
+	}
+	w.Header().Set("Content-Security-Policy", "frame-ancestors "+ancestors)
 	ticket := r.URL.Query().Get("ticket")
 	if r.Method == "GET" && r.URL.Path == "/_moe/launch" && time.Now().Before(g.tickets[ticket]) {
 		delete(g.tickets, ticket)
@@ -399,19 +433,23 @@ func (h *hosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		cookie := g.cookie
 		h.mu.Unlock()
-		http.SetCookie(w, &http.Cookie{Name: "moe_local_app", Value: cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		if remote || tunneled {
+			http.SetCookie(w, partitionCookie(cookieName, cookie))
+		} else {
+			http.SetCookie(w, &http.Cookie{Name: "moe_local_app", Value: cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<!doctype html><script>location.replace('/')</script><a href="/">打开应用</a>`)
 		return
 	}
-	cookie, err := r.Cookie("moe_local_app")
+	cookie, err := r.Cookie(cookieName)
 	ok := err == nil && g.cookie != "" && cookie.Value == g.cookie
 	h.mu.Unlock()
 	if !ok {
 		http.Error(w, "请从 MoEngine Lite 应用页打开", 401)
 		return
 	}
-	if origin := r.Header.Get("Origin"); (origin != "" || r.Method != "GET" && r.Method != "HEAD") && origin != "http://"+r.Host {
+	if origin := r.Header.Get("Origin"); (origin != "" || r.Method != "GET" && r.Method != "HEAD") && origin != scheme+"://"+r.Host {
 		http.Error(w, "forbidden", 403)
 		return
 	}
@@ -430,7 +468,11 @@ func (h *hosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case moeapi.IsClientPath(r.URL.Path):
 		moeapi.ServeClient(w, r)
 	case r.URL.Path == "/_moe/auth/me":
-		respond(w, map[string]any{"user": p.call(false).Identity.User, "role": "owner"})
+		user := p.call(false).Identity.User
+		if h.username != "" {
+			user.Username = h.username
+		}
+		respond(w, map[string]any{"user": user, "role": "owner"})
 	case strings.HasPrefix(r.URL.Path, "/_moe/v1/"):
 		call := p.call(false)
 		call.App.ID = g.dataID

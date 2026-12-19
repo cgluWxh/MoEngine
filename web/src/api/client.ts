@@ -33,7 +33,8 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     ...init,
   })
   if (res.status === 401) {
-    loginRedirect()
+    // Embedded Lite renews through the parent handshake, not /login.
+    if (window.parent === window) loginRedirect()
     throw new ApiError(401, 'login_required', '请先登录')
   }
   if (res.status === 204) return null as T

@@ -30,13 +30,41 @@
 
 ## 本机工作台（Lite，试用）
 
-先在终端登录 Claude Code，确认 `claude` 在 PATH 中且支持 Auto。运行 `./run.sh build` 后执行 `./core/bin/moe zerg`，不需要启动 Core 或配置云端账号。浏览器打开后从「应用」进入「对话」；如果 WSL 没有自动打开浏览器，复制终端的一次性登录链接，过期后在终端按回车重新生成。不要分享这个链接。
+先在终端登录 Claude Code，确认 `claude` 在 PATH 中且支持 Auto。运行 `./run.sh build` 后执行 `./core/bin/moe zergit`，不需要启动 Core 或配置云端账号。浏览器打开后从「应用」进入「对话」；如果 WSL 没有自动打开浏览器，复制终端的一次性登录链接，过期后在终端按回车重新生成。不要分享这个链接。
 
-Enter 换行，Ctrl+Enter 或点箭头发送。生成期间再次发送会排队，停止只打断当前轮并暂停队列。关闭网页不会停止任务；退出 `moe zerg` 则不恢复运行中的进程或排队消息。默认在 `~/.moe/scratch/` 新建对话，可以在本机设置中选 `~/Projects/` 等已有目录。**Claude 能在本机执行命令，请只在可信目录中使用，不要将 Lite 暴露到网络。** 详见 [Lite 的数据与安全边界](core/README.md#moengine-lite)。
+Enter 换行，Ctrl+Enter 或点箭头发送。生成期间再次发送会排队，停止只打断当前轮并暂停队列。关闭网页不会停止任务；退出 `moe zergit` 则不恢复运行中的进程或排队消息。默认在 `~/.moe/scratch/` 新建对话，可以在本机设置中选 `~/Projects/` 等已有目录。**Claude 能在本机执行命令，请只在可信目录中使用，不要将 Lite 暴露到网络。** 详见 [Lite 的数据与安全边界](core/README.md#moengine-lite)。
+
+### 通过 Core 打开同机工作台
+
+先构建两个程序，在仓库根目录分别执行（首次创建账号见上文）：
+
+```bash
+# 终端一。显式指定独立域名，避免与 Lite 跨端口共享 Cookie。
+./core/bin/moe-core --root . --public-origin http://app.core.localhost:4532 --channel-polling=false
+# 终端二。浏览器和 CLI 使用同一个账号。
+./core/bin/moe login http://app.core.localhost:4532
+./core/bin/moe zergit
+```
+
+普通 CLI 登录不会自动授权。只在信任该 Core 服务及账号时输入 `yes`：同机浏览器能操作本机对话、应用、文件和 Claude，并启用在线应用目录同步和远程隧道。换账号或重新签发 CLI 凭证需重新确认，**本地数据不会按云端账号分开**。浏览器打开 `/console/workbench`，允许本地网络访问后优先直连同机 Lite。云端应用另开，部署和设置不卸载工作台。
+
+### 从手机或另一台电脑访问
+
+服务器与电脑都需使用支持转发的新版程序，先完成 [远端网关配置](core/README.md#远端网关)。在电脑执行 `moe login app.831.moe`、`moe zergit`，保持终端和电脑在线。手机浏览器打开 `https://app.831.moe/console/workbench`，登录同一账号。测试远程时断开 ADB 反向转发，否则可能走同机直连。
+
+账号可查看云端和本人在线节点已同步的应用目录。首次远程连接某台电脑，**把手机显示的六位码输入这台电脑的 zergit 终端**，两分钟内有效。只确认本人发起的请求。此后同一浏览器可自动验证，清除站点数据、换浏览器或连接另一台电脑需重新配对。多台在线时点额度环选工作台，或直接从「应用」选择目标节点的应用；切机前会确认。「展示记录」只在连接当前节点后读取。
+
+```bash
+moe zergit --local           # 本次只运行独立 Lite
+moe zergit --revoke-devices  # 清除本机所有远程设备授权，不影响同机直连和目录同步
+moe zergit --revoke-core     # 撤销本机 Core 接入，停止同步、直连和隧道，不删除配对记录
+```
+
+两个撤销命令都可在另一个终端执行。要彻底清除两种授权，分别执行两个命令。Core 退出登录或撤销 CLI 设备后，Lite 在下次校验时关闭对应会话和应用授权（约 10 秒），不停止已接受的任务。Core 不可用时启动会回退；在运行终端按回车可获取独立入口。以下需要从地址栏复制 UUID 的例子使用独立入口。
 
 ### 将静态应用托管到 Lite
 
-保持 `moe zerg` 运行。在另一个终端进入带 `moe.yaml` 的项目，先自行构建 `static` 指定的目录，再执行下面的命令。未安装新版 CLI 时，用仓库里 `core/bin/moe` 的绝对路径代替 `moe`。
+保持 `moe zergit` 运行。在另一个终端进入带 `moe.yaml` 的项目，先自行构建 `static` 指定的目录，再执行下面的命令。未安装新版 CLI 时，用仓库里 `core/bin/moe` 的绝对路径代替 `moe`。
 
 ```bash
 moe host                                      # 也可指定项目目录：moe host ./my-app
@@ -46,7 +74,7 @@ moe invalidate analysis --local --current-user      # 提示当前用户的页�
 moe unhost my-app                             # 参数是清单里的 name；不删除项目和数据
 ```
 
-从工作台「应用」的展示记录中打开应用。`moe host` 不执行项目脚本、不上传文件、不启动后端。应用用 `/_moe/client.mjs` 访问本机 KV、Files 和订阅；见 `moe guide data`。**`kv`、`files`、`invalidate` 不加 `--local` 仍然访问云端**，默认作用域是 `app`，本机私有数据加 `--current-user`。
+从工作台「应用」列表打开应用，Core 中选择「全部应用」。`moe host` 不执行项目脚本、不上传文件、不启动后端。应用用 `/_moe/client.mjs` 访问本机 KV、Files 和订阅；见 `moe guide data`。**`kv`、`files`、`invalidate` 不加 `--local` 仍然访问云端**，默认作用域是 `app`，本机私有数据加 `--current-user`。
 
 在全局「应用」列表中，点应用右侧的星标可收藏到首页。取消收藏不关闭运行中的标签，不删除文件、KV 或关联对话，也不撤销授权；要停止托管请使用 `moe unhost`。
 
@@ -78,7 +106,7 @@ moe unhost my-app                             # 参数是清单里的 name；不
 
 ### 试用题库 Ask AI
 
-保持 `moe zerg` 运行，在仓库根目录执行 `./core/bin/moe host ./examples/quiz --show --session UUID`，把 UUID 替换成当前对话地址栏里的会话 ID。选择答案后点 **Ask AI**，会打开带题目资料卡的输入框。桌面可以拖动浮窗，继续从对话或 Markdown 划词「引用」或「回复」，手机使用模态窗。点附件卡片可查看或编辑，点图片放大，单独点 × 移除。底部选择目标对话、模型和思考强度。确认才会调用 Claude，忙时进入原队列；取消不会提交。题库保存本机个人 KV 作答，不读取对话历史或 AI 回复。从 Lite 应用入口打开也能提问，优先推荐关联对话；无关联时，确认新建才创建对话。另开浏览器标签、脱离 Lite 宿主的网页只能做题。SDK 用法见 `moe guide data`。
+保持 `moe zergit` 运行，在仓库根目录执行 `./core/bin/moe host ./examples/quiz --show --session UUID`，把 UUID 替换成当前对话地址栏里的会话 ID。选择答案后点 **Ask AI**，会打开带题目资料卡的输入框。桌面可以拖动浮窗，继续从对话或 Markdown 划词「引用」或「回复」，手机使用模态窗。点附件卡片可查看或编辑，点图片放大，单独点 × 移除。底部选择目标对话、模型和思考强度。确认才会调用 Claude，忙时进入原队列；取消不会提交。题库保存本机个人 KV 作答，不读取对话历史或 AI 回复。从 Lite 应用入口打开也能提问，优先推荐关联对话；无关联时，确认新建才创建对话。另开浏览器标签、脱离 Lite 宿主的网页只能做题。SDK 用法见 `moe guide data`。
 
 ## 发布应用
 

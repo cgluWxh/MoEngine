@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ChevronRight, Copy, Quote, Terminal } from 'lucide-react'
 import DOMPurify from 'dompurify'
 import { protectMath, typeset } from './math'
@@ -153,8 +153,9 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
     [expanded, setExpanded] = useState(false),
     [busy, setBusy] = useState(false)
   const split = items.map((b) => b.kind).lastIndexOf('compact')
-  useLayoutEffect(() => {
-    const el = box.current!
+  const syncScroll = useCallback(() => {
+    const el = box.current
+    if (!el?.clientHeight) return
     if (ready && !restore.current) {
       restore.current = true
       const saved = positions.get(id)
@@ -166,17 +167,16 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
       el.scrollTop = a.y + el.scrollHeight - a.h
       anchor.current = null
     } else if (follow.current) el.scrollTop = el.scrollHeight
-  }, [id, items, live, expanded, ready])
+  }, [id, ready])
+  useLayoutEffect(syncScroll, [syncScroll, items, live, expanded])
   useEffect(() => {
     const el = box.current!,
       body = content.current!
-    const observer = new ResizeObserver(() => {
-      if (follow.current) el.scrollTop = el.scrollHeight
-    })
+    const observer = new ResizeObserver(syncScroll)
     observer.observe(body)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [syncScroll])
   function remember() {
     const el = box.current!
     anchor.current = { h: el.scrollHeight, y: el.scrollTop }
@@ -190,6 +190,7 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
       ref={box}
       onScroll={(e) => {
         const el = e.currentTarget
+        if (!el.clientHeight) return
         const distance = el.scrollHeight - el.clientHeight - el.scrollTop
         follow.current = distance < 48
         setAway(distance > 250)

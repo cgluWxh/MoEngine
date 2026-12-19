@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>连接 Lite</title>
+<style nonce="NONCE">body{margin:0;min-height:100dvh;display:grid;place-items:center;font:15px system-ui;color:#41343b;background:#fffafd;text-align:center}main{padding:20px;max-width:380px}strong{display:block;letter-spacing:.16em;font-size:40px;color:#ac4663}p{line-height:1.8}button{font:inherit;border:0;border-radius:12px;color:white;background:#ac4663;padding:8px 20px}</style>
+<main><h3 id="title">正在验证设备…</h3><strong id="code"></strong><p id="note"></p><button hidden id="back">取消</button></main>
+<script nonce="NONCE">
+const [core,node]=CONFIG;
+const send=(type,extra={})=>parent.postMessage({type:'moe.'+type,node,...extra},core);
+const el=id=>document.getElementById(id);
+const back=el('back');let stopped=false;
+back.onclick=()=>{stopped=true;send('cancel')};
+async function post(step,data){
+ const res=await fetch('/connect/'+step,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ if(!res.ok)throw Error('连接已失效或设备未获授权，请重试。');return res.json();
+}
+const request=r=>new Promise((yes,no)=>{r.onsuccess=()=>yes(r.result);r.onerror=()=>no(r.error)});
+async function identity(){
+ const op=indexedDB.open('moe-device',1);op.onupgradeneeded=()=>op.result.createObjectStore('keys');const db=await request(op);
+ try{
+ const old=await request(db.transaction('keys').objectStore('keys').get(node));if(old)return old;
+ const key=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
+ await request(db.transaction('keys','readwrite').objectStore('keys').put(key,node));return key;
+ }finally{db.close()}
+}
+const b64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)));
+let started=false;
+addEventListener('message',async e=>{
+ if(started||e.source!==parent||e.origin!==core||e.data?.type!=='moe.ticket'||e.data.node!==node)return;started=true;
+ try{
+ const {challenge}=await post('challenge',{ticket:e.data.ticket});const key=await identity();
+ const pub=b64(await crypto.subtle.exportKey('raw',key.publicKey));
+ const signature=b64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key.privateKey,new TextEncoder().encode(challenge)));
+ const result=await post('verify',{challenge,pub,signature});
+ if(result.code){
+ send('pairing');el('title').textContent='首次连接 · '+result.name;el('code').textContent=result.code;back.hidden=false;
+ const end=Date.now()+120000;
+ while(!stopped){const left=Math.ceil((end-Date.now())/1000);if(left<=0)throw Error('配对码已过期，请重试。');
+ el('note').textContent=`请在这台电脑运行 moe zergit 的终端输入以上六位码。剩余 ${left} 秒。`;
+ await new Promise(r=>setTimeout(r,1200));if(!stopped&&(await post('poll',{id:result.id})).ok)break;
+ }
+ }
+ if(!stopped)location.replace('/console/');
+ }catch(err){send('pairing');el('title').textContent='无法连接';el('code').textContent='';el('note').textContent=err.message;back.hidden=false;back.textContent='重试';back.onclick=()=>location.reload()}
+});
+if(parent!==window)send('challenge');
+</script></html>

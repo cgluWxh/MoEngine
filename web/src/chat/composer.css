@@ -17,7 +17,7 @@
   width: 185px;
   max-width: 90%;
 }
-.zerg .attachment .card-preview {
+.zergit .attachment .card-preview {
   display: flex;
   align-items: stretch;
   flex-direction: column;
@@ -45,15 +45,15 @@
   width: 88px;
   height: 80px;
 }
-.zerg .photo button:first-child,
-.zerg .attachment.photo img {
+.zergit .photo button:first-child,
+.zergit .attachment.photo img {
   padding: 0;
   width: 100%;
   height: 100%;
   margin: 0;
   object-fit: cover;
 }
-.zerg .attachment .remove-part {
+.zergit .attachment .remove-part {
   position: absolute;
   top: 3px;
   right: 3px;
@@ -86,7 +86,7 @@
 .attachment-preview > button:first-child {
   float: right;
 }
-.zerg .attachment-preview img {
+.zergit .attachment-preview img {
   display: block;
   clear: both;
   max-height: 78dvh;
@@ -99,7 +99,7 @@
   max-width: min(680px, 80vw);
   font-size: 14px;
 }
-.zerg .attachment-preview textarea,
+.zergit .attachment-preview textarea,
 .quote-popup textarea {
   display: block;
   padding: 10px;
@@ -119,10 +119,19 @@
 .quote-popup > div {
   padding: 8px;
   width: min(320px, 90vw);
+  max-height: calc(50dvh - 16px);
+  overflow: auto;
   overflow-wrap: anywhere;
 }
 .quote-popup textarea {
   width: 100%;
+  resize: none;
+  max-height: min(240px, 30dvh);
+  overflow-y: auto;
+}
+.floating-composer .z-composer > textarea {
+  max-height: min(360px, 40dvh);
+  overflow-y: auto;
 }
 .quote-popup small,
 .composer-target {
@@ -149,7 +158,7 @@
   padding: 6px;
   background: var(--bg);
 }
-.zerg .composer-target button {
+.zergit .composer-target button {
   font-size: 12px;
   padding: 3px;
 }

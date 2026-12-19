@@ -80,11 +80,25 @@ export function Composer({
     if (canSend) submit(value)
   }
   const prefix = usePrefixMenu(client, cwd, input, floating ? '' : text, edit, send)
-  useLayoutEffect(() => {
-    const el = input.current!
+  function fitInput() {
+    const el = input.current
+    if (!el?.clientWidth) return
     el.style.height = 'auto'
     el.style.height = el.scrollHeight + 'px'
-  }, [text])
+  }
+  useLayoutEffect(fitInput, [text])
+  useLayoutEffect(() => {
+    // The floating dialog is still hidden during its child's first layout pass.
+    const el = input.current!
+    let width = el.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (width === el.clientWidth) return
+      width = el.clientWidth
+      fitInput()
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   async function attach(files: File[]) {
     if (upload || sending) return
     setUpload(true)

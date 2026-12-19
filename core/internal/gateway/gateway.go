@@ -29,6 +29,7 @@ import (
 	"moengine/core/internal/identity"
 	"moengine/core/internal/manifest"
 	"moengine/core/internal/moeapi"
+	"moengine/core/internal/relay"
 	"moengine/core/internal/static"
 )
 
@@ -98,6 +99,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := Hostname(r.Host)
 	if host == g.opts.PlatformHost {
 		g.opts.Platform.ServeHTTP(w, r)
+		return
+	}
+	if relay.Reserved(host, g.opts.PlatformHost) {
+		if p, ok := g.opts.Platform.(interface {
+			ServeRemote(http.ResponseWriter, *http.Request)
+		}); ok {
+			p.ServeRemote(w, r)
+		} else {
+			http.NotFound(w, r)
+		}
 		return
 	}
 	app := g.opts.Apps.ForHost(host)

@@ -19,7 +19,7 @@ const keepPlaceholder = (): Plugin => ({
 // 本地开发：yarn dev 起 Vite，/api 等转给本机的 moe-core。core 按 Host 分发、并检查写请求的 Origin，
 // 所以代理要把两者都改成平台地址。MOE_DEV_TARGET / MOE_DEV_HOST 可以改。
 const target = process.env.MOE_DEV_TARGET ?? 'http://127.0.0.1:4532'
-const platformHost = process.env.MOE_DEV_HOST ?? 'app.localhost:4532'
+const platformHost = process.env.MOE_DEV_HOST ?? 'app.core.localhost:4532'
 const proxy = {
   target,
   changeOrigin: false,

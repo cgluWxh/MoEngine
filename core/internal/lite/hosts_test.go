@@ -66,8 +66,8 @@ func TestHostGrantAndStorage(t *testing.T) {
 		return w.Result()
 	}
 	app := "http://" + p.host()
-	launch := request("POST", origin+"/api/lite/apps/demo/open", "moe_zerg=console", origin, 303).Header.Get("Location")
-	request("GET", app+"/", "moe_zerg=console", "", 401)
+	launch := request("POST", origin+"/api/lite/apps/demo/open", "moe_zergit=console", origin, 303).Header.Get("Location")
+	request("GET", app+"/", "moe_zergit=console", "", 401)
 	cookie := request("GET", launch, "", "", 200).Cookies()[0]
 	auth := cookie.Name + "=" + cookie.Value
 	request("GET", launch, "", "", 401)
@@ -86,7 +86,7 @@ func TestHostGrantAndStorage(t *testing.T) {
 	favorite := func(id, value string, status int) {
 		t.Helper()
 		r := httptest.NewRequest("PUT", origin+"/api/lite/apps/demo/favorite", strings.NewReader(`{"projectId":"`+id+`","favorite":`+value+`}`))
-		r.Header.Set("Cookie", "moe_zerg=console")
+		r.Header.Set("Cookie", "moe_zergit=console")
 		r.Header.Set("Origin", origin)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

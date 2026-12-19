@@ -97,7 +97,9 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
           className="quote-popup"
           style={{
             left: editing ? Math.max(6, Math.min(selection.x, innerWidth - 336)) : selection.x,
-            top: editing ? Math.max(6, Math.min(selection.y, innerHeight - 190)) : selection.y,
+            ...(editing && selection.y > innerHeight / 2
+              ? { bottom: Math.max(6, innerHeight - selection.y - 190) }
+              : { top: selection.y }),
           }}
         >
           {editing ? (
@@ -108,7 +110,12 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
                 rows={3}
                 placeholder="写下对这段内容的评论…"
                 value={selection.reply}
-                onChange={(e) => set({ ...selection, reply: e.target.value })}
+                onChange={(e) => {
+                  const el = e.currentTarget
+                  el.style.height = 'auto'
+                  el.style.height = el.scrollHeight + 'px'
+                  set({ ...selection, reply: el.value })
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && e.ctrlKey && !e.nativeEvent.isComposing) {
                     e.preventDefault()

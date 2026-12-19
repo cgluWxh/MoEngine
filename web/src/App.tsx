@@ -28,7 +28,7 @@ const Lite = lazy(() => import('./chat/Lite'))
 export function App() {
   const { data, error } = useQuery({
     queryKey: ['console-mode'],
-    queryFn: () => api<{ mode: 'core' | 'lite' }>('GET', '/api/v1/console'),
+    queryFn: () => api<{ mode: 'core' | 'lite'; core?: string }>('GET', '/api/v1/console'),
     staleTime: Infinity,
   })
   if (error) return <p className="p-6">{error.message}</p>
@@ -37,7 +37,7 @@ export function App() {
     return (
       <BrowserRouter basename="/console">
         <Suspense>
-          <Lite />
+          <Lite core={data.core} />
         </Suspense>
       </BrowserRouter>
     )
@@ -46,6 +46,7 @@ export function App() {
       <Routes>
         <Route element={<Shell />}>
           <Route index element={<Navigate to="/apps" replace />} />
+          <Route path="workbench" element={null} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="apps" element={<AppsLayout />}>
             <Route index element={<NoSelection />} />

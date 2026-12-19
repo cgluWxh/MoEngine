@@ -67,7 +67,7 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 		}
 		return w
 	}
-	const console = "moe_zerg=console"
+	const console = "moe_zergit=console"
 	endpoint := origin + "/api/lite/document/" + doc.ID
 	request("GET", endpoint, "", "", 401)
 	request("GET", endpoint, console, "", 200)

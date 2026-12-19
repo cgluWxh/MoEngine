@@ -1,7 +1,7 @@
 #!/bin/sh
 # 在本机构建并运行（本地测试用）。
 #   ./run.sh                构建前端和 moe-core、moe，然后在本机运行 moe-core（根目录是仓库根）
-#   ./run.sh zerg           构建并运行 moe zerg
+#   ./run.sh zergit           构建并运行 moe zergit
 #   ./run.sh test           运行全部测试：go vet、go test，以及前端的类型检查和测试
 #   ./run.sh build          只构建（bin/moe-core、bin/moe）
 #   ./run.sh build arm64    同时交叉编译 linux/arm64（服务器用）；./run.sh arm64 是同样的意思（旧 build.sh 的写法）
@@ -42,9 +42,10 @@ case "${1:-run}" in
 	build)
 		build "$2"
 		;;
-	zerg)
+	zergit)
 		build >/dev/null
-		exec core/bin/moe zerg
+		shift
+		exec core/bin/moe zergit "$@"
 		;;
 	arm64)
 		build arm64
@@ -60,7 +61,7 @@ case "${1:-run}" in
 		exec core/bin/moe-core --root "$root" $extra "$@"
 		;;
 	*)
-		echo "用法：./run.sh [run|zerg|test|build [arm64]|arm64] [moe-core 的参数]" >&2
+		echo "用法：./run.sh [run|zergit|test|build [arm64]|arm64] [moe-core 的参数]" >&2
 		exit 2
 		;;
 esac

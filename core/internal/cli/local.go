@@ -15,9 +15,9 @@ func LocalConfig() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	token, err := os.ReadFile(filepath.Join(home, ".moe", "zerg.token"))
+	token, err := os.ReadFile(filepath.Join(home, ".moe", "zergit.token"))
 	if err != nil {
-		return Config{}, fmt.Errorf("请先启动 moe zerg: %w", err)
+		return Config{}, fmt.Errorf("请先启动 moe zergit: %w", err)
 	}
 	return Config{Server: "http://127.0.0.1:4533", Token: string(token)}, nil
 }

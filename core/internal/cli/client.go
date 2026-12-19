@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Config 保存在 ~/.config/moe/config.json（权限 600）。
+// Config 保存在 ~/.moe/config.json 的 login 字段中（权限 600）。
 type Config struct {
 	Server   string `json:"server"`
 	Token    string `json:"token"`
@@ -25,16 +25,16 @@ type Config struct {
 
 var ErrNotLoggedIn = errors.New("not logged in; run: moe login <server>")
 
+type configFile struct {
+	Login Config `json:"login"`
+}
+
 func configPath() (string, error) {
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, ".config")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(dir, "moe", "config.json"), nil
+	return filepath.Join(home, ".moe", "config.json"), nil
 }
 
 // LoadConfig 读配置；环境变量 MOE_SERVER、MOE_TOKEN 优先。没有配置时返回空值。
@@ -46,9 +46,11 @@ func LoadConfig() (Config, error) {
 	}
 	data, err := os.ReadFile(path)
 	if err == nil {
-		if err := json.Unmarshal(data, &c); err != nil {
+		var file configFile
+		if err := json.Unmarshal(data, &file); err != nil {
 			return c, fmt.Errorf("%s: %w", path, err)
 		}
+		c = file.Login
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return c, err
 	}
@@ -75,14 +77,20 @@ func saveConfig(c Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(c, "", "  ")
+	data, err := json.MarshalIndent(configFile{Login: c}, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path+".tmp", append(data, '\n'), 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), ".login-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(path+".tmp", path)
+	defer os.Remove(f.Name())
+	_, err = f.Write(append(data, '\n'))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // NormalizeServer 接受 "app.example.com" 或完整地址，返回 origin。只有本机地址允许 http。

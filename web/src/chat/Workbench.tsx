@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { Entries, type Entry } from '@/layout/Launcher'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Star,
-  History,
+  EyeOff,
+  CircleAlert,
+  LoaderCircle,
+  CircleCheck,
+  PencilLine,
   Boxes,
   Columns2,
   FileText,
@@ -14,7 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '@/api/client'
-import { client, type Overview, type Presentation } from './client'
+import { client, displayPath, type Overview, type Presentation, type Session } from './client'
 import { AppPanel } from './AppPanel'
 import { Conversation } from './Conversation'
 import { QuoteLayer } from './AttachmentCards'
@@ -23,7 +28,13 @@ import { RelatedActions } from './NewTask'
 import { FloatingLayer, type ComposerHost } from './FloatingComposer'
 
 export type Mode = 'chat' | 'split' | 'app'
-export type Surface = { mode: Mode; apps: () => void; chat: () => void }
+export type Surface = {
+  visible?: 'apps' | 'chat'
+  menu?: 'apps' | 'chat'
+  attention: boolean
+  apps: () => void
+  chat: () => void
+}
 type Status = Pick<ComposerHost, 'cwd' | 'title' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'>
 type View = {
   chats: string[]
@@ -35,7 +46,19 @@ type View = {
   seen: number
 }
 type Popup = 'apps' | 'chats' | 'relatedApps' | 'relatedChats'
-const key = 'zerg.tabs.v1'
+
+export function toolAction(
+  next: 'chat' | 'apps',
+  popup: Popup | undefined,
+  visible: Surface['visible'],
+  canSwitch: boolean,
+) {
+  const menu = next === 'apps' ? 'apps' : 'chats'
+  if (popup === menu) return 'close'
+  if (canSwitch && next !== visible) return 'switch'
+  return menu
+}
+const key = 'zergit.tabs.v1'
 const mobile = () => matchMedia('(max-width:760px)').matches
 const add = (items: string[], id: string) => (items.includes(id) ? items : [...items, id])
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
@@ -66,9 +89,9 @@ export function reconcile(items: Presentation[], old: View, scope: string): View
     if (t.standalone || t.seq <= old.seen) continue
     seen = Math.max(seen, t.seq)
     if (t.closed || t.unavailable || t.refresh || !scope || t.scope !== scope) continue
-    if (old.seen < 0 && localStorage.getItem('zerg.view:' + scope)) {
+    if (old.seen < 0 && localStorage.getItem('zergit.view:' + scope)) {
       try {
-        const prior = JSON.parse(localStorage.getItem('zerg.view:' + scope)!)
+        const prior = JSON.parse(localStorage.getItem('zergit.view:' + scope)!)
         if (prior.seen >= t.seq && !prior.open.includes(t.resource)) continue
       } catch {
         /* ignore obsolete views */
@@ -91,15 +114,31 @@ export type ListProps = {
   refresh: () => void
   create: () => void
 }
-type Props = { route: string; surface: (s?: Surface) => void; list: (p: ListProps) => ReactNode }
-export function Workbench({ route, surface, list }: Props) {
+type Props = {
+  core?: string
+  route: string
+  surface: (s?: Surface) => void
+  list: (p: ListProps) => ReactNode
+}
+export function Workbench({ core, route, surface, list }: Props) {
   const navigate = useNavigate(),
     cache = useQueryClient()
   const [view, setView] = useState(() => initial(route))
   const { chats, id, mode, width } = view
   // Keep unsent images only in the page, independently of the mounted conversation.
   const [images, storeImages] = useState<Record<string, string[]>>({})
-  const [popup, show] = useState<Popup>()
+  const [popup, setPopup] = useState<Popup>()
+  const [pins, setPins] = useState<Entry[]>([])
+  const [background, setBackground] = useState(false)
+  const show = useCallback(
+    (next?: Popup) => {
+      if (core && next === 'apps') {
+        setPopup(undefined)
+        parent.postMessage({ type: 'moe.launcher' }, core)
+      } else setPopup(next)
+    },
+    [core],
+  )
   const [anchor, setAnchor] = useState<'left' | 'right'>('left')
   const [info, reportInfo] = useState<{ id: string; status: Status; revision?: number }>()
   const report = useCallback(
@@ -109,7 +148,10 @@ export function Workbench({ route, surface, list }: Props) {
   const sessions = useQuery({
     queryKey: [client.base, 'sessions'],
     queryFn: client.list,
-    refetchInterval: popup === 'chats' ? 5000 : false,
+    refetchInterval: (query) =>
+      popup === 'chats' || query.state.data?.items.some((s) => s.running && chats.includes(s.id))
+        ? 5000
+        : false,
   })
   const library = useQuery({
     queryKey: ['lite-library'],
@@ -167,40 +209,123 @@ export function Workbench({ route, surface, list }: Props) {
   }, [library.data, scope, !!overview])
   useLayoutEffect(() => {
     localStorage.setItem(key, JSON.stringify(view))
-    if (id) localStorage.setItem('zerg.last', id)
-    else localStorage.removeItem('zerg.last')
+    if (id) localStorage.setItem('zergit.last', id)
+    else localStorage.removeItem('zergit.last')
   }, [view])
   useEffect(() => {
     if (!popup) return
     sync()
     refresh()
     function esc(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) show(undefined)
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal'))
+        show(undefined)
     }
+    function outside(e: Event) {
+      const el = e.target as Element
+      if (el.closest('.console-nav') && !el.closest('.lite-tool[aria-expanded]')) show(undefined)
+    }
+    document.addEventListener('click', outside, true)
     document.addEventListener('keydown', esc)
-    return () => document.removeEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('click', outside, true)
+      document.removeEventListener('keydown', esc)
+    }
   }, [popup, sync, refresh])
   useEffect(() => {
-    if (current && !current.running && mode !== 'app' && !(mode === 'split' && mobile()))
-      localStorage.setItem('zerg.read:' + id, String(current.at))
-  }, [current?.at, current?.running, id, mode])
+    for (const s of overview?.items ?? []) {
+      if (!chats.includes(s.id)) continue
+      const key = 'zergit.read:' + s.id
+      if (s.running && !localStorage.getItem(key)) localStorage.setItem(key, '0')
+      if (!background && s.id === id && !s.running && mode !== 'app' && !(mode === 'split' && mobile()))
+        localStorage.setItem(key, String(s.at))
+    }
+  }, [overview, chats, id, mode, background])
+  const visible = mode !== 'chat' && active ? 'apps' : id ? 'chat' : undefined
+  const attention = !!overview?.items.some(
+    (s) =>
+      chats.includes(s.id) &&
+      !s.running &&
+      (background || s.id !== id || mode === 'app' || (mode === 'split' && mobile())) &&
+      (s.failed || unread(s)),
+  )
   useLayoutEffect(() => {
-    const side = (next: 'chat' | 'app', menu: Popup) => {
-      if (popup) {
-        show(undefined)
-        if (popup === menu && anchor === 'left') return
-      }
-      if (mobile() && (next === 'chat' ? id && mode !== 'chat' : active && mode === 'chat')) {
-        change({ mode: next })
+    const side = (next: 'chat' | 'apps') => {
+      const action = toolAction(next, popup, visible, mobile() && !!(next === 'chat' ? id : active))
+      setAnchor('left')
+      if (action === 'apps' && core) {
+        setPopup(undefined)
+        parent.postMessage({ type: 'moe.launcher', pinned: true }, core)
+      } else show(action === 'switch' || action === 'close' ? undefined : action)
+      if (action === 'switch') change({ mode: next === 'chat' ? 'chat' : 'app' })
+    }
+    surface({
+      visible,
+      attention,
+      menu: popup === 'apps' ? 'apps' : popup === 'chats' ? 'chat' : undefined,
+      apps: () => side('apps'),
+      chat: () => side('chat'),
+    })
+    return () => surface(undefined)
+  }, [surface, id, active, visible, attention, popup, change, show])
+  useEffect(() => {
+    if (!core || !overview || !library.data) return
+    const apps = items
+      .filter((t) => t.standalone && !t.unavailable)
+      .map((t) => ({ id: t.resource, title: t.title, favorite: t.favorite }))
+    parent.postMessage(
+      {
+        type: 'moe.scene',
+        scene: {
+          visible,
+          attention,
+          menu: popup === 'chats' ? 'chat' : popup,
+          quota: overview.quota,
+          apps,
+          empty: !active && !id,
+        },
+      },
+      core,
+    )
+  }, [core, overview, library.data, visible, attention, popup, active, id])
+  useEffect(() => {
+    if (!core) return
+    function receive(e: MessageEvent) {
+      if (e.source !== parent || e.origin !== core) return
+      const m = e.data
+      if (m?.type === 'moe.visibility') {
+        setBackground(!m.visible)
         return
       }
-      // Desktop global navigation lives on the left, regardless of list type.
-      setAnchor('left')
-      show(menu)
+      if (m?.type === 'moe.sync') {
+        sync()
+        return
+      }
+      if (m?.type === 'moe.pins') {
+        setPins(m.items)
+        return
+      }
+      if (m?.type === 'moe.dismiss') show(undefined)
+      if (m?.type === 'moe.history') {
+        const history = items
+          .filter((t) => !t.unavailable && !t.standalone)
+          .sort((a, b) => b.seq - a.seq)
+          .map((t) => ({ id: t.resource, title: t.title, at: t.lastShown, markdown: t.markdown }))
+        parent.postMessage({ type: 'moe.records', items: history }, e.origin)
+      }
+      const item = items.find((t) => t.resource === m?.id && !t.unavailable)
+      if (!item) return
+      if (m.type === 'moe.open') select(item.resource)
+      if (m.type === 'moe.pin' && item.standalone)
+        void api('PUT', `/api/lite/apps/${encodeURIComponent(item.name)}/favorite`, {
+          projectId: item.projectId,
+          favorite: typeof m.favorite === 'boolean' ? m.favorite : !item.favorite,
+        })
+          .then(sync)
+          .catch(() => parent.postMessage({ type: 'moe.pinFailed' }, e.origin))
     }
-    surface({ mode: !id ? 'app' : mode, apps: () => side('app', 'apps'), chat: () => side('chat', 'chats') })
-    return () => surface(undefined)
-  }, [surface, id, mode, active, popup, change, anchor])
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
+  }, [core, library.data, show, sync])
   useLayoutEffect(() => {
     document
       .querySelectorAll('.panel-tabs .current')
@@ -218,6 +343,7 @@ export function Workbench({ route, surface, list }: Props) {
   }
   function create() {
     pick(crypto.randomUUID())
+    change({ mode: 'chat' })
   }
   function closeChat(value: string) {
     storeImages((old) => {
@@ -269,8 +395,8 @@ export function Workbench({ route, surface, list }: Props) {
     busy: !!member?.running,
     paused: false,
     offline: false,
-    model: localStorage.getItem('zerg.model') || 'opus',
-    effort: localStorage.getItem('zerg.effort') || 'high',
+    model: localStorage.getItem('zergit.model') || 'opus',
+    effort: localStorage.getItem('zergit.effort') || 'high',
     ...(currentID === id ? status : undefined),
     refresh: () => {
       refresh()
@@ -347,26 +473,19 @@ export function Workbench({ route, surface, list }: Props) {
         </FloatingLayer>
       </QuoteLayer>
       {blank && (
-        <div className="z-page">
-          <h1>首页</h1>
-          <button onClick={() => show('apps')}>展示记录</button>
-          <button className="z-primary" onClick={create}>
-            新对话
-          </button>
-          <div className="home-apps">
-            {items
-              .filter((t) => t.standalone && t.favorite)
-              .map((t) => (
-                <WorkspaceMenu app={t} items={items} overview={overview} select={select} key={t.resource}>
-                  <button className="launcher" onClick={() => select(t.resource)}>
-                    <Boxes size={24} />
-                    <strong>{t.title}</strong>
-                    <small>{t.name}</small>
-                  </button>
-                </WorkspaceMenu>
-              ))}
-          </div>
-        </div>
+        <Home
+          pins={core ? pins : undefined}
+          core={core}
+          items={items}
+          overview={overview}
+          pick={pick}
+          select={select}
+          create={create}
+          show={(menu) => {
+            setAnchor('left')
+            show(menu)
+          }}
+        />
       )}
       {popup && (
         <>
@@ -416,6 +535,89 @@ type TabActions = {
   select: (resource: string) => void
   linked: Presentation[]
 }
+function Home({
+  core,
+  pins,
+  items,
+  overview,
+  pick,
+  select,
+  create,
+  show,
+}: Omit<TabActions, 'linked'> & {
+  core?: string
+  pins?: Entry[]
+  items: Presentation[]
+  create: () => void
+}) {
+  const favorites = items.filter((t) => t.standalone && t.favorite && !t.unavailable)
+  const recent = overview.items
+    .filter((s) => !s.archived)
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 10)
+  return (
+    <div className="bench-home">
+      <div>
+        <section>
+          <header>
+            <h2>我的应用</h2>
+            <button onClick={() => show('apps')}>全部应用</button>
+          </header>
+          {pins ? (
+            <Entries
+              items={pins}
+              open={(id, node) =>
+                core && node ? parent.postMessage({ type: 'moe.homeOpen', id, node }, core) : select(id)
+              }
+            />
+          ) : (
+            favorites.map((t) => (
+              <WorkspaceMenu app={t} items={items} overview={overview} select={select} key={t.resource}>
+                <button className="home-row" onClick={() => select(t.resource)}>
+                  <Boxes size={17} />
+                  <span>{t.title}</span>
+                </button>
+              </WorkspaceMenu>
+            ))
+          )}
+          {!(pins ?? favorites).length && <p>在应用列表点星标，收藏常用应用。</p>}
+        </section>
+        <section>
+          <header>
+            <h2>最近对话</h2>
+            <button title="新建空白对话" onClick={create}>
+              <Plus size={15} />
+              新对话
+            </button>
+            <button onClick={() => show('chats')}>全部对话</button>
+          </header>
+          {recent.map((s) => (
+            <button className="home-row" key={s.id} onClick={() => pick(s.id)}>
+              <TabIcon session={s} />
+              <span>
+                {s.title || '新对话'}
+                <small>{displayPath(s.cwd || overview.directory, overview.home)}</small>
+              </span>
+            </button>
+          ))}
+          {!recent.length && <p>还没有对话。</p>}
+        </section>
+      </div>
+    </div>
+  )
+}
+function unread(s: Session) {
+  return Number(localStorage.getItem('zergit.read:' + s.id) ?? s.at) < s.at
+}
+function TabIcon({ session: s, current = false }: { session?: Session; current?: boolean }) {
+  if (s?.running)
+    return <LoaderCircle size={15} aria-label="运行中" className="motion-safe:animate-spin text-brand" />
+  if (s?.failed) return <CircleAlert size={15} aria-label="需要处理" className="text-danger" />
+  if (s && !current && unread(s))
+    return <CircleCheck size={15} aria-label="已完成待查看" className="text-brand-strong" />
+  if (s?.draft) return <PencilLine size={15} aria-label="草稿" />
+  return <MessageSquare size={15} />
+}
 function ChatTabs({
   create,
   view,
@@ -444,19 +646,8 @@ function ChatTabs({
           return (
             <div className={k === id ? 'current' : ''} key={k}>
               <button onClick={() => pick(k)} aria-pressed={k === id} title={title + '\n' + (s?.cwd || '')}>
-                <MessageSquare size={15} />
-                <span>
-                  {s?.running
-                    ? '● '
-                    : s?.failed
-                      ? '! '
-                      : s?.draft
-                        ? '草稿 · '
-                        : s && Number(localStorage.getItem('zerg.read:' + k) || s.at) < s.at
-                          ? '• '
-                          : ''}
-                  {title}
-                </span>
+                <TabIcon session={s} current={k === id} />
+                <span>{title}</span>
               </button>
               <button title={'关闭 ' + title} onClick={() => closeChat(k)}>
                 <X size={13} />
@@ -484,6 +675,21 @@ function ChatTabs({
     </header>
   )
 }
+// A launcher already opens its default site. Other roots and data spaces
+// remain individually selectable, even if all titles are identical.
+export function libraryChoices(items: Presentation[], hideHome: boolean) {
+  const defaults = new Set(items.filter((t) => t.standalone && !t.unavailable).map((t) => t.appId))
+  return items
+    .filter(
+      (t) =>
+        !t.unavailable && !(hideHome && t.favorite) && (t.standalone || t.markdown || !defaults.has(t.appId)),
+    )
+    .sort(
+      (a, b) =>
+        Number(!!(b.standalone && b.favorite)) - Number(!!(a.standalone && a.favorite)) ||
+        (b.lastShown || 0) - (a.lastShown || 0),
+    )
+}
 function Library({
   actions,
   popup,
@@ -496,7 +702,7 @@ function Library({
   pick,
 }: TabActions & { actions: ReactNode; popup: Popup; related: Overview['items']; items: Presentation[] }) {
   const [filter, search] = useState('')
-  const [home, setHome] = useState(false)
+  const [hideHome, setHideHome] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, fail] = useState('')
   const cache = useQueryClient()
@@ -516,12 +722,7 @@ function Library({
     }
   }
   const matches = (s: string) => s.toLowerCase().includes(filter.trim().toLowerCase())
-  const choices =
-    popup === 'relatedApps'
-      ? linked
-      : items
-          .filter((t) => !t.unavailable && (home ? t.standalone && t.favorite : t.standalone || t.markdown))
-          .sort((a, b) => (b.lastShown || 0) - (a.lastShown || 0))
+  const choices = popup === 'relatedApps' ? linked : libraryChoices(items, hideHome)
   const appChoice = (t: Presentation) => {
     const owner = overview.items.find((s) => s.id === t.scope)
     const desc = t.standalone
@@ -557,13 +758,7 @@ function Library({
     <aside className="sessions library">
       <header>
         <strong>
-          {home
-            ? '首页'
-            : popup === 'apps'
-              ? '展示记录'
-              : popup === 'relatedApps'
-                ? '关联应用与文档'
-                : '关联对话'}
+          {popup === 'apps' ? '全部应用' : popup === 'relatedApps' ? '关联应用与文档' : '关联对话'}
         </strong>
         <button title="关闭列表" onClick={() => show(undefined)}>
           <X size={16} />
@@ -599,16 +794,9 @@ function Library({
         </p>
       )}
       {popup === 'apps' && (
-        <button
-          className="favorite-link"
-          onClick={() => {
-            setHome(!home)
-            search('')
-            fail('')
-          }}
-        >
-          {home ? <History size={15} /> : <Star size={15} />}
-          {home ? '展示记录' : '首页'}
+        <button className="favorite-link" aria-pressed={hideHome} onClick={() => setHideHome(!hideHome)}>
+          <EyeOff size={15} />
+          隐藏首页应用
         </button>
       )}
       {popup === 'relatedChats' && <button onClick={() => show('chats')}>全部对话</button>}

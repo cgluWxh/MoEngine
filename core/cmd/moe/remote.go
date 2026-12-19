@@ -35,7 +35,7 @@ func runRemote(command string, args []string) error {
 		share        = flags.Bool("share", false, "use: share source KV and Files")
 		copyData     = flags.Bool("copy", false, "use: snapshot source KV and Files")
 		session      = flags.String("session", os.Getenv("MOE_CHAT_SESSION"), "target Lite conversation UUID")
-		local        = flags.Bool("local", false, "use moe zerg for kv, files or invalidate")
+		local        = flags.Bool("local", false, "use moe zergit for kv, files or invalidate")
 		dir          = flags.String("dir", "", "project directory (default: nearest one with moe.yaml)")
 		appFlag      = flags.String("app", "", "app name (default: name in moe.yaml)")
 		upload       = flags.Bool("upload", false, "upload the files instead of deploying from git")

@@ -25,6 +25,7 @@ import (
 	"moengine/core/internal/applog"
 	"moengine/core/internal/manifest"
 	"moengine/core/internal/ports"
+	"moengine/core/internal/relay"
 	"moengine/core/internal/supervisor"
 )
 
@@ -378,6 +379,9 @@ func (m *Manager) claimHosts(app *App, taken map[string]string) ([]string, strin
 	resolved := make([]string, 0, len(app.Manifest.Hosts))
 	for _, claim := range app.Manifest.Hosts {
 		host := m.ResolveHost(claim)
+		if relay.Reserved(host, m.opts.PlatformHost) {
+			return nil, fmt.Sprintf("host %s is reserved for Lite", host)
+		}
 		if host == m.opts.PlatformHost {
 			return nil, fmt.Sprintf("host %s is the platform hostname", host)
 		}

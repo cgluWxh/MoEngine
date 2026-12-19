@@ -1,8 +1,32 @@
 import { expect, test } from 'vitest'
-import { reconcile } from './Workbench'
+import { libraryChoices, reconcile, toolAction } from './Workbench'
 
 const app = { resource: 'quiz', seq: 1, id: 'invite', appId: 'site', name: 'quiz', title: 'Quiz', scope: 'A' }
 const empty = { chats: ['A'], id: 'A', mode: 'chat' as const, open: [], active: '', width: 54, seen: 0 }
+
+test('toolbar toggles lists, switching only to an existing opposite mobile surface', () => {
+  expect(toolAction('apps', 'chats', 'chat', false)).toBe('apps')
+  expect(toolAction('chat', undefined, undefined, false)).toBe('chats')
+  expect(toolAction('apps', undefined, 'chat', false)).toBe('apps')
+  expect(toolAction('chat', 'apps', 'apps', true)).toBe('switch')
+  expect(toolAction('chat', undefined, 'chat', true)).toBe('chats')
+  expect(toolAction('chat', 'chats', 'chat', true)).toBe('close')
+})
+
+test('home stars sort first without duplicating the default site or losing distinct usages', () => {
+  const favorite = { ...app, standalone: true, favorite: true, resource: 'app:site', lastShown: 1 }
+  const records = [
+    { ...app, resource: 'dir1', appId: 'one', lastShown: 2 },
+    { ...app, resource: 'dir2', appId: 'two', lastShown: 3 },
+    { ...app, resource: 'doc', appId: 'doc', markdown: true, lastShown: 4 },
+    app,
+    favorite,
+  ]
+  const ids = (hide: boolean) => libraryChoices(records, hide).map((t) => t.resource)
+  expect(ids(false)).toEqual(['app:site', 'doc', 'dir2', 'dir1'])
+  expect(ids(true)).toEqual(['doc', 'dir2', 'dir1'])
+  expect(ids(false)[0]).toBe('app:site')
+})
 
 test('dismissal is device-local and refresh is not another invitation', () => {
   const desktop = reconcile([app], empty, 'A')

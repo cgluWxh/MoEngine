@@ -40,7 +40,7 @@ export function Conversation({
     [sending, setSending] = useState(false)
   const parts = draftParts(draft?.quote || '')
   const [choice, setChoice] = useState(''),
-    [effort, setEffort] = useState(() => localStorage.getItem('zerg.effort') || 'high')
+    [effort, setEffort] = useState(() => localStorage.getItem('zergit.effort') || 'high')
   const attempt = useRef<{ key: string; cid: string } | undefined>(undefined)
   const run = snapshot?.run,
     page = history?.page,
@@ -50,7 +50,7 @@ export function Conversation({
   const model =
     choice ||
     preferredModel(history?.session.model || session?.model || '') ||
-    localStorage.getItem('zerg.model') ||
+    localStorage.getItem('zergit.model') ||
     'opus'
   const used = run?.live.used || page?.used || 0,
     win = snapshot?.window || history?.window || 0
@@ -152,11 +152,11 @@ export function Conversation({
             effort={effort}
             setModel={(v) => {
               setChoice(v)
-              localStorage.setItem('zerg.model', v)
+              localStorage.setItem('zergit.model', v)
             }}
             setEffort={(v) => {
               setEffort(v)
-              localStorage.setItem('zerg.effort', v)
+              localStorage.setItem('zergit.effort', v)
             }}
             submit={send}
           >

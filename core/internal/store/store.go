@@ -148,6 +148,8 @@ var migrations = []string{
 		updated_at INTEGER NOT NULL,
 		PRIMARY KEY (app_id, name)
 	)`,
+	// 0011: personal launcher pins are separate from deployment permissions.
+	`CREATE TABLE workbench_pins(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, app_id TEXT NOT NULL, PRIMARY KEY(user_id,app_id))`,
 }
 
 type Store struct {

@@ -1,9 +1,9 @@
-.zerg .workspace-entry {
+.zergit .workspace-entry {
   color: var(--brand-strong);
   background: var(--surface-2);
   white-space: nowrap;
 }
-.zerg .workspace-history[open] {
+.zergit .workspace-history[open] {
   height: auto;
   max-height: 76dvh;
   overflow: auto;
@@ -12,7 +12,7 @@
 .workspace-history > header {
   justify-content: space-between;
 }
-.zerg .workspace-history > button {
+.zergit .workspace-history > button {
   text-align: left;
   padding: 12px;
   color: var(--brand-strong);
@@ -71,7 +71,7 @@
   background: var(--brand-soft);
   color: var(--brand-strong);
 }
-.zerg .panel-tabs button {
+.zergit .panel-tabs button {
   font-size: 13px;
   gap: 6px;
   padding: 6px;
@@ -170,25 +170,7 @@
   font-weight: 600;
   color: var(--brand-strong);
 }
-@media (min-width: 851px) and (max-width: 1250px) {
-  .workspace:has(.app-panel) > .console-nav {
-    width: 68px;
-    padding-inline: 10px;
-  }
-  .workspace:has(.app-panel)
-    .console-nav
-    :is(.nav-caption, .nav-brand span, .nav-brand button, a > span.relative, .quota-ring button span) {
-    display: none;
-  }
-  .workspace:has(.app-panel) .console-nav > a {
-    justify-content: center;
-  }
-  .workspace:has(.app-panel) .console-nav .nav-account {
-    padding: 6px 5px;
-    box-shadow: none;
-  }
-}
-.zerg {
+.zergit {
   position: relative;
 }
 .workbench-host:not([hidden]) {
@@ -196,12 +178,6 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-}
-.home-apps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin-top: 20px;
 }
 .z-chat.lists-right .sessions {
   inset: 0 0 0 auto;
@@ -219,7 +195,7 @@
   gap: 3px;
   min-width: 0;
 }
-.zerg .related-actions > button {
+.zergit .related-actions > button {
   justify-content: flex-start;
   gap: 10px;
   padding: 9px 12px;
@@ -283,12 +259,12 @@
 .app-more [data-highlighted] {
   background: var(--surface-2);
 }
-.zerg .favorite-app {
+.zergit .favorite-app {
   color: var(--muted);
   flex: none;
 }
-.zerg .library-row > button:first-child,
-.zerg .library-items > button {
+.zergit .library-row > button:first-child,
+.zergit .library-items > button {
   display: flex;
   width: 100%;
   justify-content: flex-start;
@@ -314,19 +290,19 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.zerg .sessions {
+.zergit .sessions {
   width: clamp(340px, 29vw, 400px);
   background: var(--surface);
   max-width: 100%;
 }
-.zerg .list-mask {
+.zergit .list-mask {
   position: absolute;
   inset: 0;
   z-index: 10;
   background: transparent;
   border-radius: 0;
 }
-.zerg .list-mask:hover:not(:disabled) {
+.zergit .list-mask:hover:not(:disabled) {
   background: transparent;
 }
 .z-chat .sessions {
@@ -336,7 +312,7 @@
   max-width: 100%;
   box-shadow: var(--shadow-lift);
 }
-.zerg .group-heading {
+.zergit .group-heading {
   width: 100%;
   justify-content: flex-start;
   font-weight: 650;
@@ -348,7 +324,7 @@
   border-left: 2px solid var(--line);
 }
 @media (max-width: 760px) {
-  .zerg .z-chat .sessions {
+  .zergit .z-chat .sessions {
     width: 100%;
     max-width: 100%;
   }
@@ -370,7 +346,7 @@
 @media (max-width: 760px) {
   .z-chat.split > .conversation,
   .panel-divider,
-  .zerg .expand-panel {
+  .zergit .expand-panel {
     display: none;
   }
   .z-chat.split > .app-panel {

@@ -16,7 +16,7 @@ KV 和 Files 不需要后端，前端直接用；后端也能用。选择的依�
 
 两个作用域：
 
-- `user`：当前用户私有，需要登录，别人读不到。
+- `user`：当前用户私有，需要登录，别人读不到。用当前用户作用域区分数据，不把用户名或固定用户 ID 写入键名。Lite 独立与嵌入模式共享本机身份，显示名可随 Core 登录变化；云端部署使用真实云端身份。
 - `app`：整个应用共享。**能访问应用的人都能按 key 读**，所以随机 key 可以当作分享链接；只有 owner 和成员能列举所有 key；谁能写由 `moe.yaml` 的 `kv.app_write` 决定：`members`（默认）、`login`、`anyone`。
 
 ```js
@@ -88,7 +88,7 @@ img.src = moe.files.url(f.id)
 
 ## 本地工作台
 
-先运行 `moe zerg`，再从已构建的静态应用目录执行 `moe host`，在应用页打开。`moe kv`、`moe files` 和 `moe invalidate` 加 `--local` 才会走 Lite；它与 `moe dev`、云端数据分开。CLI 默认是共享 app 作用域，JS SDK 默认是私有 user 作用域。对应 `moe.kv('user')` 要用 `moe kv set draft '"hello"' --local --app ./quiz.html --current-user`。非 KV 数据更新后可以 `moe invalidate analysis --local --app ./quiz.html --current-user` 提示网页重读。`--current-user` 仅限 Lite，不与 `--user` 混用；云端用 `--user` 指定真实用户。大 JSON 先确认输出格式再用管道或重定向交给脚本处理，只把必要样本和摘要带入对话。不要把敏感内容放在主题名里。
+先运行 `moe zergit`，再从已构建的静态应用目录执行 `moe host`，在应用页打开。`moe kv`、`moe files` 和 `moe invalidate` 加 `--local` 才会走 Lite；它与 `moe dev`、云端数据分开。CLI 默认是共享 app 作用域，JS SDK 默认是私有 user 作用域。对应 `moe.kv('user')` 要用 `moe kv set draft '"hello"' --local --app ./quiz.html --current-user`。非 KV 数据更新后可以 `moe invalidate analysis --local --app ./quiz.html --current-user` 提示网页重读。`--current-user` 仅限 Lite，不与 `--user` 混用；云端用 `--user` 指定真实用户。大 JSON 先确认输出格式再用管道或重定向交给脚本处理，只把必要样本和摘要带入对话。不要把敏感内容放在主题名里。
 
 ### 在 Lite 对话旁展示应用
 

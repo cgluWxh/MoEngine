@@ -168,7 +168,7 @@ function useWindowPosition() {
       if (query.matches) el.showModal()
       else {
         el.show()
-        const pos = localStorage.getItem('zerg.composer.position')?.split(',').map(Number)
+        const pos = localStorage.getItem('zergit.composer.position')?.split(',').map(Number)
         if (pos?.length === 2 && pos.every(Number.isFinite)) move(pos[0], pos[1])
         else move(innerWidth - el.offsetWidth - 28, innerHeight - el.offsetHeight - 48)
       }
@@ -203,7 +203,7 @@ function useWindowPosition() {
       onLostPointerCapture: () => {
         const el = dialog.current!
         drag.current = undefined
-        localStorage.setItem('zerg.composer.position', `${el.offsetLeft},${el.offsetTop}`)
+        localStorage.setItem('zergit.composer.position', `${el.offsetLeft},${el.offsetTop}`)
       },
     },
   }

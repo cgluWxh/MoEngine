@@ -1,37 +1,27 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { ConsoleFrame } from '@/layout/ConsoleFrame'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, ArchiveRestore, LogOut, Pin, PinOff, Plus, Search } from 'lucide-react'
-import { client, displayPath, type Overview, type QuotaWindow } from './client'
+import {
+  Archive,
+  ArchiveRestore,
+  Boxes,
+  ChevronUp,
+  MessageSquare,
+  Settings,
+  X,
+  LogOut,
+  Pin,
+  PinOff,
+  Plus,
+  Search,
+} from 'lucide-react'
+import { client, displayPath, type Overview } from './client'
+import { Quota, QuotaRing as SharedQuotaRing } from '@/layout/QuotaRing'
 import { Workbench, type Surface, type ListProps } from './Workbench'
 import { DirectoryPicker } from './DirectoryPicker'
 import './lite.css'
 
-function Quota({ quota: q }: { quota: Overview['quota'] }) {
-  function line(title: string, v: QuotaWindow | null) {
-    const percent = v?.utilization == null ? null : Math.round(v.utilization * 100)
-    const reset = v?.resetsAt ? new Date(v.resetsAt * (v.resetsAt < 1e12 ? 1000 : 1)).toLocaleString() : ''
-    return (
-      <section>
-        <div>
-          <span>{title}</span>
-          <meter min={0} max={100} value={percent ?? 0} aria-label={title} />
-          <span>{percent === null ? '—' : `${percent}%`}</span>
-        </div>
-        <small>{reset ? `重置：${reset}` : '重置时间未上报'}</small>
-      </section>
-    )
-  }
-  return (
-    <div className="z-quota">
-      <strong>订阅用量</strong>
-      {line('5 小时', q.five_hour)}
-      {line('7 天', q.seven_day)}
-      <small>{q.at ? `更新于 ${new Date(q.at).toLocaleString()}` : '等待 Claude 上报'}</small>
-    </div>
-  )
-}
 function QuotaRing() {
   const { data } = useQuery({
     queryKey: [client.base, 'sessions'],
@@ -39,58 +29,7 @@ function QuotaRing() {
     refetchInterval: (query) => (query.state.data?.items.some((s) => s.running) ? 30_000 : false),
   })
   const q = data?.quota
-  const expires = (q?.at ?? 0) + 30 * 60_000
-  const [expired, setExpired] = useState(0)
-  useEffect(() => {
-    const timer = window.setTimeout(() => setExpired(expires), Math.max(0, expires - Date.now()))
-    return () => window.clearTimeout(timer)
-  }, [expires])
-  const available = !!q && expired !== expires && expires > Date.now()
-  function arc(start: number, length: number, quota: QuotaWindow | null) {
-    const used = Math.max(0, Math.min(1, quota?.utilization ?? 0))
-    return (
-      <g transform={`rotate(${start} 16 16)`}>
-        <circle
-          cx="16"
-          cy="16"
-          r="13"
-          pathLength="100"
-          stroke="var(--brand-soft)"
-          strokeDasharray={`${length} 100`}
-        />
-        <circle
-          cx="16"
-          cy="16"
-          r="13"
-          pathLength="100"
-          stroke="currentColor"
-          strokeDasharray={`${length * used} 100`}
-        />
-      </g>
-    )
-  }
-  return (
-    <div className={available ? 'quota-ring' : 'quota-ring quota-empty'}>
-      <button
-        type="button"
-        aria-label="订阅用量"
-        aria-describedby="quota-info"
-        onClick={(e) => e.currentTarget.focus()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') e.currentTarget.blur()
-        }}
-      >
-        <svg width="28" height="28" viewBox="0 0 32 32" fill="none" strokeWidth="3.5" aria-hidden="true">
-          {arc(-131.4, 23, available ? q.five_hour : null)}
-          <g transform="translate(32 0) scale(-1 1)">{arc(-41.4, 73, available ? q.seven_day : null)}</g>
-        </svg>
-        <span>订阅用量</span>
-      </button>
-      <div id="quota-info" role="tooltip">
-        {available ? <Quota quota={q} /> : <div className="z-quota">暂时没有最新用量，等待 Claude 上报</div>}
-      </div>
-    </div>
-  )
+  return <SharedQuotaRing quota={q} />
 }
 function SessionList({ id, data, refresh, pick, create }: ListProps) {
   const [search, setSearch] = useState(''),
@@ -169,7 +108,7 @@ function SessionList({ id, data, refresh, pick, create }: ListProps) {
                 <button onClick={() => pick(s.id)} title={s.title + '\n' + s.cwd}>
                   <strong>
                     {s.running ? <i /> : s.failed ? '! ' : s.pinned ? <Pin size={13} /> : null}
-                    {s.id !== id && Number(localStorage.getItem('zerg.read:' + s.id) || s.at) < s.at
+                    {s.id !== id && Number(localStorage.getItem('zergit.read:' + s.id) || s.at) < s.at
                       ? '● '
                       : ''}
                     {s.title || '新对话'}
@@ -214,12 +153,11 @@ async function logoutLocal() {
   location.replace('/login')
 }
 
-function Preferences() {
+function Preferences({ core }: { core?: string }) {
   const { data, error, refetch } = useQuery({ queryKey: [client.base, 'sessions'], queryFn: client.list })
   const [failure, fail] = useState('')
   return (
-    <div className="z-page">
-      <h1>本机设置</h1>
+    <div className="preferences">
       <h2>新对话的默认工作目录</h2>
       <p>已有对话仍在它原来的目录中继续。请选择可信任的目录，Claude Code 将以 Auto 模式工作。</p>
       {data && (
@@ -238,42 +176,124 @@ function Preferences() {
       )}
       <p className="z-error">{failure || error?.message}</p>
       {data && <Quota quota={data.quota} />}
-      <button className="z-primary" onClick={logoutLocal}>
-        <LogOut size={16} />
-        退出本机登录
-      </button>
+      {!core && (
+        <button className="z-primary" onClick={logoutLocal}>
+          <LogOut size={16} />
+          退出本机登录
+        </button>
+      )}
     </div>
   )
 }
-export default function Lite() {
+export default function Lite({ core }: { core?: string }) {
   const { pathname } = useLocation()
   const [surface, setSurface] = useState<Surface>()
-  const settings = pathname === '/settings'
+  const settings = useRef<HTMLDialogElement>(null)
+  const [open, setOpen] = useState(false)
   const route = pathname.startsWith('/chat/') ? pathname.slice(6) : ''
-  function toggle(side: 'apps' | 'chat') {
-    return (e: React.MouseEvent<HTMLAnchorElement>) => {
-      if (settings || !surface || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.button !== 0) return
-      e.preventDefault()
-      surface[side]()
+  useEffect(() => {
+    if (!core) return
+    function receive(e: MessageEvent) {
+      if (e.source !== parent || e.origin !== core) return
+      if (e.data?.type === 'moe.chat') surface?.chat()
+      if (e.data?.type === 'moe.apps') surface?.apps()
+      if (e.data?.type === 'moe.preferences') {
+        setOpen(true)
+        settings.current?.showModal()
+      }
+      if (e.data?.type === 'moe.ping')
+        void fetch('/api/v1/console')
+          .then((r) => {
+            if (r.ok) parent.postMessage({ type: 'moe.pong' }, e.origin)
+            else if (r.status === 401) parent.postMessage({ type: 'moe.expired' }, e.origin)
+          })
+          .catch(() => {})
     }
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
+  }, [core, surface])
+  function toolbar(mobile: boolean) {
+    return (
+      <>
+        {(['apps', 'chat'] as const).map((side) => {
+          const Icon = side === 'apps' ? Boxes : MessageSquare
+          const label = side === 'apps' ? '应用' : '对话'
+          const expanded = surface?.menu === side
+          const active = mobile ? surface?.visible === side : expanded
+          return (
+            <button
+              type="button"
+              className="lite-tool"
+              key={side}
+              aria-expanded={expanded}
+              aria-pressed={active}
+              title={label}
+              aria-label={label}
+              onClick={() => surface?.[side]()}
+            >
+              <Icon size={19} />
+              <span>{label}</span>
+              {mobile && active && <ChevronUp size={13} />}
+              {side === 'chat' && surface?.attention && <i aria-label="有对话待查看" />}
+            </button>
+          )
+        })}
+        {!mobile && <div className="flex-1" />}
+        <QuotaRing />
+        <button
+          className="lite-tool lite-settings"
+          aria-label="设置"
+          title="设置"
+          onClick={() => {
+            setOpen(true)
+            settings.current?.showModal()
+          }}
+        >
+          <Settings size={19} />
+          <span>设置</span>
+        </button>
+      </>
+    )
   }
-  return (
-    <ConsoleFrame
-      workspace
-      account={{ name: '本机', local: true, logout: logoutLocal }}
-      chat={{
-        quota: <QuotaRing />,
-        mode: settings ? undefined : surface?.mode,
-        apps: toggle('apps'),
-        onClick: toggle('chat'),
-      }}
-    >
-      <main className="zerg">
-        <div className="workbench-host" hidden={settings}>
-          <Workbench route={route} surface={setSurface} list={(props) => <SessionList {...props} />} />
-        </div>
-        {settings && <Preferences />}
-      </main>
+  const body = (
+    <main className="zergit">
+      <div className="workbench-host">
+        <Workbench
+          core={core}
+          route={route}
+          surface={setSurface}
+          list={(props) => <SessionList {...props} />}
+        />
+      </div>
+      <dialog
+        ref={settings}
+        className="z-dialog local-settings"
+        aria-label="本机设置"
+        onClose={(e) => {
+          if (e.target === e.currentTarget) setOpen(false)
+        }}
+        onClick={(e) => {
+          if (e.target !== e.currentTarget) return
+          const b = e.currentTarget.getBoundingClientRect()
+          if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)
+            e.currentTarget.close()
+        }}
+      >
+        <header>
+          本机设置
+          <button aria-label="关闭设置" onClick={() => settings.current?.close()}>
+            <X size={18} />
+          </button>
+        </header>
+        {open && <Preferences core={core} />}
+      </dialog>
+    </main>
+  )
+  return core ? (
+    <div className="console-frame workspace">{body}</div>
+  ) : (
+    <ConsoleFrame workspace account={{ name: '本机', local: true, logout: logoutLocal }} toolbar={toolbar}>
+      {body}
     </ConsoleFrame>
   )
 }

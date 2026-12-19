@@ -32,6 +32,8 @@
 
 `compose` 为用户准备消息，不直接调用模型。`message` 是可编辑正文，`context` 是独立资料卡，至少提供一项。让用户自己写问题时只传 `context` 即可。实际使用时读取点击时的题目、用户选择及必要解释。随机排序时 `topic` 用稳定题目 ID，不用当前序号。普通追问可省略 `target`，提交整份结果用 `target: 'return'`，另起讨论用 `'new'`。宿主负责让用户编辑和确认，每次确认后才发送。应用只收状态，不收模型回复，不自动重试。
 
+用当前用户作用域存个人数据，不要硬编码用户 ID 或用显示名分区。即使是从 Core 打开的 Lite，数据仍在本机，CLI 仍要用 `--local`。
+
 反向更新：在同一个模块里用 `const kv = moe.kv('user')`，`await kv.set('answer', value)` 保存，`await kv.get('answer')` 读取。要实时接收你从 CLI 写入的数据，用 `kv.subscribe(async () => render(await kv.get('hint')), { key: 'hint' })`（`render` 由页面实现，首次连接也会通知）。例如 `"$MOE_CLI" kv set hint '"注意存在的位置"' --local --app ./particles.html --current-user`，把路径换成实际 HTML 或已登记的工程路径。无需刷新页面。
 
 ## 展示文档与网页

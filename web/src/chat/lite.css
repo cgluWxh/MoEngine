@@ -1,4 +1,4 @@
-.zerg {
+.zergit {
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -9,15 +9,15 @@
   line-height: 1.55;
   color: var(--ink);
 }
-.zerg button,
-.zerg select {
+.zergit button,
+.zergit select {
   cursor: pointer;
 }
-.zerg button:disabled {
+.zergit button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-.zerg button {
+.zergit button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -25,172 +25,137 @@
   padding: 7px;
   border-radius: 10px;
 }
-.zerg button:hover:not(:disabled) {
+.zergit button:hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--brand-strong);
 }
-.zerg svg {
+.zergit svg {
   flex-shrink: 0;
 }
 /* 焦点留在控件内部，避免滚动区域裁掉外圈。文本框由外层统一提示。 */
-.zerg :focus-visible {
+.zergit :focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: -2px;
 }
-.zerg :is(input, textarea, dialog):focus {
+.zergit :is(input, textarea, dialog):focus {
   outline: none;
 }
-.zerg :is(.sessions label, .z-dialog form, .z-composer):focus-within {
+.zergit :is(.sessions label, .z-dialog form, .z-composer):focus-within {
   border-color: var(--brand);
   box-shadow: 0 0 0 2px var(--brand-soft);
 }
 @media (forced-colors: none) {
-  .zerg ::-webkit-scrollbar {
+  .zergit ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
-  .zerg ::-webkit-scrollbar-button {
+  .zergit ::-webkit-scrollbar-button {
     display: none;
     width: 0;
     height: 0;
   }
-  .zerg ::-webkit-scrollbar-corner,
-  .zerg ::-webkit-scrollbar-track {
+  .zergit ::-webkit-scrollbar-corner,
+  .zergit ::-webkit-scrollbar-track {
     background: transparent;
   }
-  .zerg ::-webkit-scrollbar-thumb {
+  .zergit ::-webkit-scrollbar-thumb {
     border: 2px solid transparent;
     border-radius: 99px;
     background: var(--line-strong) padding-box;
   }
-  .zerg ::-webkit-scrollbar-thumb:hover {
+  .zergit ::-webkit-scrollbar-thumb:hover {
     background-color: var(--muted);
   }
   @supports not selector(::-webkit-scrollbar) {
-    .zerg * {
+    .zergit * {
       scrollbar-width: thin;
       scrollbar-color: var(--line-strong) transparent;
     }
   }
 }
-.zerg .session-items > .current {
+.zergit .session-items > .current {
   background: var(--brand-soft);
   color: var(--brand-strong);
-}
-.quota-ring {
-  position: relative;
-  z-index: 12;
-  color: var(--brand-strong);
-}
-.quota-ring g + g {
-  color: var(--brand);
-}
-#quota-info {
-  position: absolute;
-  left: 100%;
-  bottom: 0;
-  padding-left: 10px;
-  width: min(290px, calc(100vw - 70px));
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(4px);
-}
-#quota-info .z-quota {
-  box-shadow: 0 8px 30px rgb(var(--shadow-rgb) / 14%);
-}
-.quota-ring:is(:hover, :focus-within) #quota-info {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-  #quota-info {
-    transition: opacity 150ms ease-out, transform 150ms ease-out, visibility 150ms;
-  }
-  .quota-ring circle {
-    transition: stroke-dasharray 240ms ease-out;
-  }
 }
 @keyframes lite-enter {
   from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .zerg :is(.z-page, .z-chat, .sessions, .z-dialog[open]) {
+  .zergit :is(.bench-home, .z-chat, .sessions, .z-dialog[open]) {
     animation: lite-enter 180ms ease-out;
   }
-  .zerg button, .zerg select {
+  .zergit button, .zergit select {
     transition: background-color 140ms, color 140ms, box-shadow 140ms;
   }
 }
-.zerg .z-primary,
-.zerg .z-send,
-.zerg .z-quote-btn {
+.zergit .z-primary,
+.zergit .z-send,
+.zergit .z-quote-btn {
   background: var(--brand-strong);
   color: white;
   padding: 8px 14px;
   font-weight: 600;
 }
-.zerg .z-primary:hover:not(:disabled),
-.zerg .z-send:hover:not(:disabled),
-.zerg .z-quote-btn:hover:not(:disabled) {
+.zergit .z-primary:hover:not(:disabled),
+.zergit .z-send:hover:not(:disabled),
+.zergit .z-quote-btn:hover:not(:disabled) {
   background: var(--brand);
   color: white;
 }
-.z-page {
-  padding: clamp(28px, 6vw, 90px);
+.bench-home {
   flex: 1;
   min-width: 0;
-  background: var(--bg);
   overflow: auto;
+  padding: clamp(18px, 5vw, 68px);
 }
-.z-page h1 {
-  font-weight: 750;
-  font-size: 28px;
-  letter-spacing: -0.04em;
+.bench-home > div {
+  max-width: 960px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: clamp(28px, 5vw, 72px);
+  margin: auto;
 }
-.z-page h2 {
-  font-weight: 650;
-  font-size: 17px;
-  margin-top: 36px;
+@media (min-width: 761px) {
+  .bench-home section:last-child { order: -1; }
 }
-.z-page p {
+.bench-home header {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--brand-strong);
+}
+.bench-home h2 {margin-right:auto; font-size:17px;font-weight:650;color:var(--ink)}
+.bench-home section {min-width:0}
+.zergit .home-row {width:100%;justify-content:flex-start;text-align:left;gap:12px;padding:10px}
+.home-row svg {color:var(--brand-strong)}
+.home-row span,.home-row small {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.home-row small,.bench-home p {color:var(--muted);font-size:12px}
+.bench-home p {padding:12px 6px}
+.zergit .favorite-link[aria-pressed=true]{background:var(--brand-soft);color:var(--brand-strong)}
+@media(max-width:760px){.bench-home > div{grid-template-columns:minmax(0,1fr)}}
+.zergit .local-settings[open] {height:auto;max-height:90dvh;overflow:auto}
+.local-settings > header {justify-content:space-between}
+.preferences h2 {font-weight:600}
+.preferences p {
   margin: 6px 0 20px;
   color: var(--ink-soft);
 }
-.z-page .folder-label {
+.preferences .folder-label {
   background: var(--surface);
   border: 1px solid var(--line);
   padding: 12px 18px;
   max-width: 100%;
   font-size: 15px;
 }
-.z-page .z-quota {
-  max-width: 330px;
-  margin: 32px 0;
+.preferences .z-quota {
+  margin: 20px 0;
 }
-.z-page .launcher {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  box-shadow: var(--shadow-card);
-  padding: 23px;
-  width: 184px;
-  margin-top: 36px;
-  font-size: 16px;
-}
-.launcher svg {
-  margin-bottom: 10px;
-  color: var(--brand-strong);
-}
-.launcher small,
 .z-loading {
   color: var(--muted);
-}
-.z-loading {
   margin: auto;
 }
 .z-chat {
@@ -306,61 +271,10 @@
 .session-items > div > div button {
   padding: 5px;
 }
-.zerg .archive-link {
+.zergit .archive-link {
   font-size: 13px;
   justify-content: flex-start;
   color: var(--ink-soft);
-}
-.z-quota {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 14px;
-  padding: 13px 16px;
-  font-size: 12px;
-  color: var(--ink-soft);
-}
-.z-quota div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 6px 0;
-}
-.z-quota span {
-  min-width: 39px;
-}
-.z-quota span:last-child {
-  text-align: right;
-}
-.z-quota small {
-  font-size: 11px;
-  color: var(--muted);
-}
-.z-quota section {
-  margin: 10px 0;
-  color: var(--brand-strong);
-}
-.z-quota section + section {
-  color: var(--brand);
-}
-.z-quota meter {
-  appearance: none;
-  flex: 1;
-  height: 6px;
-  width: 0;
-  border: none;
-  border-radius: 6px;
-  background: var(--brand-soft);
-  color: inherit;
-}
-.z-quota meter::-webkit-meter-bar {
-  border: none;
-  background: var(--brand-soft);
-}
-.z-quota meter::-webkit-meter-optimum-value {
-  background: currentColor;
-}
-.z-quota meter::-moz-meter-bar {
-  background: currentColor;
 }
 .conversation {
   position: relative;
@@ -388,7 +302,7 @@
 .z-heading small {
   color: var(--warn);
 }
-.zerg .folder-label {
+.zergit .folder-label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -398,7 +312,7 @@
   font-size: 12px;
   color: var(--muted);
 }
-.z-page button.folder-label {
+.preferences button.folder-label {
   font-size: 14px;
   padding: 12px 18px;
 }
@@ -433,7 +347,7 @@
   color: var(--ink);
   margin: 12px;
 }
-.zerg .earlier,
+.zergit .earlier,
 .compact-line {
   display: flex;
   margin: 12px auto;
@@ -454,18 +368,18 @@
   width: 100%;
   min-width: 0;
 }
-.zerg .katex-display {
+.zergit .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
   padding-block: 0.35em;
   margin: 0.6em 0;
 }
-.zerg .katex {
+.zergit .katex {
   font-size: 1.1em;
   white-space: normal;
   overflow-wrap: normal;
 }
-.zerg .katex-display > .katex {
+.zergit .katex-display > .katex {
   width: max-content;
   min-width: 100%;
   white-space: nowrap;
@@ -500,7 +414,7 @@
 .turn footer button {
   padding: 6px;
 }
-.zerg [data-copied]::after {
+.zergit [data-copied]::after {
   content: '已复制';
   font-size: 11px;
 }
@@ -553,7 +467,7 @@
     opacity: 0;
   }
 }
-.zerg .to-bottom {
+.zergit .to-bottom {
   display: flex;
   position: sticky;
   bottom: 10px;
@@ -563,7 +477,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-card);
 }
-.zerg .z-quote-btn {
+.zergit .z-quote-btn {
   position: fixed;
   z-index: 9;
   box-shadow: var(--shadow-lift);
@@ -719,7 +633,7 @@
   color: var(--ink-soft);
   font-size: 13px;
 }
-.zerg .z-controls .moe-select {
+.zergit .z-controls .moe-select {
   max-width: 25%;
   background: var(--bg);
   border-radius: 9px;
@@ -730,15 +644,15 @@
 .z-queue span {
   flex: 1;
 }
-.zerg .z-send,
-.zerg .z-stop {
+.zergit .z-send,
+.zergit .z-stop {
   width: 35px;
   height: 35px;
   padding: 0;
   border-radius: 50%;
   flex-shrink: 0;
 }
-.zerg .z-stop {
+.zergit .z-stop {
   background: var(--surface-2);
   color: var(--danger);
 }
@@ -859,7 +773,7 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.zerg .dir-list > button, .zerg .dir-row button:first-child {
+.zergit .dir-list > button, .zergit .dir-row button:first-child {
   display: flex;
   justify-content: flex-start;
   width: 100%;
@@ -906,13 +820,8 @@
   }
 }
 @media (max-width: 760px) {
-  .zerg {
+  .zergit {
     flex-direction: column;
-  }
-  #quota-info {
-    position: fixed;
-    inset: auto 12px calc(52px + env(safe-area-inset-bottom)) auto;
-    padding: 0;
   }
   .sessions {
     width: 100%;
@@ -928,7 +837,7 @@
     gap: 3px;
     font-size: 12px;
   }
-  .zerg .z-controls .moe-select {
+  .zergit .z-controls .moe-select {
     padding: 6px 2px;
   }
   .compose-area {

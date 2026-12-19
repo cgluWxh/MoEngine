@@ -135,7 +135,7 @@ func loadConfig() (*config, error) {
 		publicOrigin = file.PublicOrigin
 	}
 	if publicOrigin == "" {
-		publicOrigin = "http://app.localhost:4532"
+		publicOrigin = "http://app.core.localhost:4532"
 	}
 	if c.publicOrigin, err = url.Parse(publicOrigin); err != nil || c.publicOrigin.Hostname() == "" {
 		return nil, fmt.Errorf("invalid public origin %q", publicOrigin)

@@ -65,7 +65,9 @@ moe itself
   moe update [--check] [--force]  update moe from the latest GitHub release
 
 Local
-  moe zerg                        open the local MoEngine Lite workbench
+  moe zergit [--local]              open workbench or force local only
+  moe zergit --revoke-core          revoke Core access
+  moe zergit --revoke-devices       forget all remote device pairings
   moe host [dir] [--show]         register a static project and optionally show it in Chat
   moe show <app|file.html|file.md> [--session UUID] present in Lite
   moe use <app|path> --fresh|--share|--copy   bind and show a referenced Lite app
@@ -105,13 +107,13 @@ func run(args []string) error {
 		return nil
 	}
 	switch args[0] {
-	case "zerg":
-		if len(args) != 1 {
-			return errors.New("usage: moe zerg")
+	case "zergit":
+		if len(args) > 2 || len(args) == 2 && args[1] != "--local" && args[1] != "--revoke-core" && args[1] != "--revoke-devices" {
+			return errors.New("usage: moe zergit [--local|--revoke-core|--revoke-devices]")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return lite.Serve(ctx, cli.OpenBrowser)
+		return lite.Serve(ctx, cli.OpenBrowser, args[1:]...)
 	case "dev":
 		return runDev(args[1:])
 	case "host", "show", "use", "migrate", "context", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
