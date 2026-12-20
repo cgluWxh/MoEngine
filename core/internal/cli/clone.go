@@ -173,7 +173,9 @@ func extractSource(r io.Reader, dir string) (int, error) {
 		}
 	}
 	for _, l := range links {
-		if filepath.IsAbs(l.target) || !filepath.IsLocal(filepath.Join(filepath.Dir(l.name), l.target)) {
+		// Windows 上无盘符的根路径（如 /etc/passwd）不满足 filepath.IsAbs。
+		if l.target == "" || os.IsPathSeparator(l.target[0]) || filepath.VolumeName(l.target) != "" ||
+			!filepath.IsLocal(filepath.Join(filepath.Dir(l.name), l.target)) {
 			continue // 指向目录外的链接没有意义，也不安全
 		}
 		to := filepath.Join(dir, l.name)
