@@ -148,12 +148,21 @@ func (h *hosts) serveReadImage(w http.ResponseWriter, r *http.Request, cwd, path
 	}
 	if imagePath(path) && filepath.IsAbs(path) && filepath.Clean(path) == path {
 		for _, root := range []string{cwd, "/tmp"} {
-			if !h.readableRoot(root) {
+			if !filepath.IsAbs(root) {
+				continue
+			}
+			// Only resolve the grant root (e.g. /tmp on macOS). openLocal
+			// must still inspect every component of the relative path.
+			real, err := filepath.EvalSymlinks(root)
+			if err != nil || !h.readableRoot(real) {
 				continue
 			}
 			name, err := filepath.Rel(root, path)
+			if err != nil || !filepath.IsLocal(name) {
+				name, err = filepath.Rel(real, path)
+			}
 			if err == nil && filepath.IsLocal(name) {
-				serveLocal(w, r, root, filepath.ToSlash(name), false)
+				serveLocal(w, r, real, filepath.ToSlash(name), false)
 				return
 			}
 		}

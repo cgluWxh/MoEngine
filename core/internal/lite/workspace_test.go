@@ -13,6 +13,35 @@ import (
 	"moengine/core/internal/moeapi"
 )
 
+func TestReadImageRootAlias(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, alias := filepath.Join(home, "work"), filepath.Join(home, "alias")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skip(err)
+	}
+	image := filepath.Join(root, "a.png")
+	if err := os.WriteFile(image, []byte("picture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(image, filepath.Join(root, "link.png")); err != nil {
+		t.Fatal(err)
+	}
+	h := &hosts{store: metadata{home: home}}
+	for path, want := range map[string]int{"a.png": 200, filepath.Join(alias, "a.png"): 200, image: 200, "link.png": 404} {
+		w := httptest.NewRecorder()
+		h.serveReadImage(w, httptest.NewRequest("GET", "/", nil), alias, path)
+		if w.Code != want {
+			t.Errorf("%s: got %d, want %d", path, w.Code, want)
+		}
+	}
+}
+
 func TestWorkspaceTabsAndStreams(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "work")
