@@ -43,8 +43,38 @@ function deliver(slots: Slots, a: Attachment) {
 }
 export function QuoteLayer({ children }: { children: ReactNode }) {
   const [slots] = useState<Slots>(() => ({ focus: 'chat' }))
-  const [selection, set] = useState<{ text: string; source?: string; x: number; y: number; reply?: string }>()
+  const [selection, set] = useState<{
+    text: string
+    source?: string
+    x: number
+    top: number
+    bottom: number
+    reply?: string
+  }>()
   const editing = selection?.reply !== undefined
+  const popup = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = popup.current
+    if (!el || !selection) return
+    const { x, top, bottom } = selection
+    function place() {
+      if (!el) return
+      const gap = matchMedia('(pointer: coarse)').matches ? 24 : 6
+      const { width, height } = el.getBoundingClientRect()
+      const below = bottom + gap
+      const y = below + height <= innerHeight - 8 ? below : top - gap - height
+      el.style.left = `${Math.max(8, Math.min(x - width / 2, innerWidth - width - 8))}px`
+      el.style.top = `${Math.max(8, Math.min(y, innerHeight - height - 8))}px`
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(el)
+    window.addEventListener('resize', place)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+    }
+  }, [selection?.x, selection?.top, selection?.bottom, editing])
   useEffect(() => {
     function select() {
       if (editing) return
@@ -52,18 +82,34 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
         text = s?.toString().trim(),
         node = s?.anchorNode
       const root = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(
-        '.turn-text,.panel-doc',
+        '.turn-text,.doc-editor[data-source]',
       )
       if (!s || !text || !s.rangeCount || !root?.contains(s.focusNode) || (!slots.chat && !slots.floating)) {
         set(undefined)
         return
       }
-      const rect = s.getRangeAt(0).getBoundingClientRect()
+      // Follow the last line, not the bounding box of the whole selection.
+      // For a backwards mouse drag, follow the pointer's end instead.
+      const range = s.getRangeAt(0)
+      const backwards =
+        matchMedia('(pointer: fine)').matches &&
+        s.focusNode === range.startContainer &&
+        s.focusOffset === range.startOffset
+      const edge = range.cloneRange()
+      edge.collapse(backwards)
+      const caret = edge.getBoundingClientRect()
+      const rect = caret.height
+        ? caret
+        : Array.from(range.getClientRects())
+            .filter((r) => r.height && r.width)
+            .at(backwards ? 0 : -1)
+      if (!rect) return set(undefined)
       set({
         text,
         source: root.dataset.source,
-        x: Math.max(8, Math.min(rect.left, innerWidth - 210)),
-        y: Math.max(6, Math.min(rect.top - 46, innerHeight - 54)),
+        x: backwards ? rect.left : rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
       })
     }
     function dismiss(e: Event) {
@@ -93,15 +139,7 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
     <Quotes.Provider value={slots}>
       {children}
       {selection && (
-        <div
-          className="quote-popup"
-          style={{
-            left: editing ? Math.max(6, Math.min(selection.x, innerWidth - 336)) : selection.x,
-            ...(editing && selection.y > innerHeight / 2
-              ? { bottom: Math.max(6, innerHeight - selection.y - 190) }
-              : { top: selection.y }),
-          }}
-        >
+        <div className="quote-popup" ref={popup}>
           {editing ? (
             <div>
               <small>{selection.text.slice(0, 70)}</small>
@@ -175,7 +213,7 @@ export function Cards({
           <div className="attachment" key={i}>
             <button className="card-preview" onClick={() => open({ index: i, part })}>
               <strong>{part.source || (part.reply ? '回复' : '引用')}</strong>
-              <span>{part.kind === 'file' ? part.text.split('（').at(-1) : part.text.slice(0, 120)}</span>
+              <span>{part.kind === 'file' ? part.text.split(/[\\/]/).at(-1) : part.text.slice(0, 120)}</span>
               {part.reply && <b>→ {part.reply.slice(0, 80)}</b>}
               {part.app && (
                 <small>
@@ -225,7 +263,7 @@ export function Cards({
             a && (
               <>
                 <strong>{a.source || '引用'}</strong>
-                {change ? (
+                {change && a.kind !== 'file' ? (
                   <>
                     <textarea
                       rows={8}

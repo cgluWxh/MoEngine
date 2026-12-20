@@ -2,10 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { File, Folder, Plus, Minimize2 } from 'lucide-react'
 import type { ChatClient } from './client'
 
-const commands = ['/compact', '/new']
+const commands = ['/compact', '/new', '/pwd']
 
-export function usePrefixMenu(api: ChatClient, cwd: string, input: RefObject<HTMLTextAreaElement | null>,
-  text: string, replace: (text: string) => void, command: (name: string) => void) {
+export function usePrefixMenu(
+  api: ChatClient,
+  cwd: string,
+  input: RefObject<HTMLTextAreaElement | null>,
+  text: string,
+  replace: (text: string) => void,
+  command: (name: string) => void,
+) {
   const [cursor, setCursor] = useState(-1)
   const [index, setIndex] = useState(0)
   const [paths, setPaths] = useState<string[]>([])
@@ -30,9 +36,17 @@ export function usePrefixMenu(api: ChatClient, cwd: string, input: RefObject<HTM
     if (query === undefined) return
     let stale = false
     const timer = setTimeout(() => {
-      void api.paths(cwd, query).then((list) => { if (!stale) setPaths(list) }).catch(() => {})
+      void api
+        .paths(cwd, query)
+        .then((list) => {
+          if (!stale) setPaths(list)
+        })
+        .catch(() => {})
     }, 100)
-    return () => { stale = true; clearTimeout(timer) }
+    return () => {
+      stale = true
+      clearTimeout(timer)
+    }
   }, [api, cwd, query, before])
   useEffect(() => {
     selected.current?.scrollIntoView({ block: 'nearest' })
@@ -50,7 +64,8 @@ export function usePrefixMenu(api: ChatClient, cwd: string, input: RefObject<HTM
     replace(prefix + text.slice(cursor))
   }
   function keyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.nativeEvent.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+    if (e.nativeEvent.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)
+      return
     if (e.key === 'Escape') setCursor(-1)
     if (!items.length) return
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -67,12 +82,30 @@ export function usePrefixMenu(api: ChatClient, cwd: string, input: RefObject<HTM
   const menu = items.length > 0 && (
     <div className="z-prefix" role="listbox" aria-label={slash ? '命令' : '文件'}>
       {items.map((value, i) => {
-        const Icon = slash ? (value === '/new' ? Plus : Minimize2) : value.endsWith('/') ? Folder : File
+        const Icon = slash
+          ? value === '/new'
+            ? Plus
+            : value === '/pwd'
+              ? Folder
+              : Minimize2
+          : value.endsWith('/')
+            ? Folder
+            : File
         return (
-          <button key={value} ref={active === i ? selected : null} role="option" aria-selected={active === i}
-            tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(value)}>
-            <Icon size={16} /><span>{value}</span>
-            {slash && <small>{value === '/new' ? '新对话' : '压缩上下文'}</small>}
+          <button
+            key={value}
+            ref={active === i ? selected : null}
+            role="option"
+            aria-selected={active === i}
+            tabIndex={-1}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => pick(value)}
+          >
+            <Icon size={16} />
+            <span>{value}</span>
+            {slash && (
+              <small>{value === '/new' ? '新对话' : value === '/pwd' ? '显示工作目录' : '压缩上下文'}</small>
+            )}
           </button>
         )
       })}

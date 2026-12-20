@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAppNotices, useDiagnostics, type AppNotices } from './useAppNotices'
 import { ComposerBridge, type ComposerHost } from './FloatingComposer'
 import {
   Boxes,
+  TriangleAlert,
+  Wrench,
   FileText,
   ExternalLink,
   Maximize2,
@@ -16,7 +19,7 @@ import {
 import { DropdownMenu } from 'radix-ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from '@/ui/toast'
-import { DocumentView } from './DocumentView'
+import { DocumentView, canCloseDocument } from './DocumentView'
 import { api } from '@/api/client'
 import { message, type Presentation } from './client'
 import './panel.css'
@@ -37,7 +40,7 @@ interface Props {
 
 // Keep the same iframe across text deltas, KV writes and repeated presentations.
 // A new one-use grant is only needed when the frame itself is mounted or refreshed.
-function AppFrame({ panel, ask }: Pick<Props, 'panel' | 'ask'>) {
+function AppFrame({ panel, ask, notices }: Pick<Props, 'panel' | 'ask'> & { notices: AppNotices }) {
   const { name, title, appId } = panel
   const frame = useRef<HTMLIFrameElement>(null)
   const [launchID] = useState(panel.id)
@@ -55,6 +58,7 @@ function AppFrame({ panel, ask }: Pick<Props, 'panel' | 'ask'>) {
       })
     return () => controller.abort()
   }, [appId, name, launchID, panel.standalone])
+  useDiagnostics(frame, src, panel, notices)
   if (!src) return <p className="z-loading">{error || '正在打开应用…'}</p>
   return (
     <>
@@ -75,7 +79,8 @@ function TabContent({
   ask,
   active,
   refreshID,
-}: Pick<Props, 'panel' | 'ask'> & { active: boolean; refreshID: number }) {
+  notices,
+}: Pick<Props, 'panel' | 'ask'> & { active: boolean; refreshID: number; notices: AppNotices }) {
   // Restoring a session should not launch all background apps and grant
   // workspace access before they are viewed.
   const [loaded, setLoaded] = useState(active ? panel.id : '')
@@ -97,23 +102,7 @@ function TabContent({
       {panel.markdown ? (
         <DocumentView key={reload} panel={panel} active={active} />
       ) : (
-        <>
-          {loaded !== panel.id && (
-            <div className="panel-update">
-              收到新的展示请求，是否刷新页面？
-              <button
-                onClick={() => {
-                  setLoaded(panel.id)
-                  setReload((n) => n + 1)
-                }}
-              >
-                刷新
-              </button>
-              <button onClick={() => setLoaded(panel.id)}>忽略</button>
-            </div>
-          )}
-          <AppFrame key={reload} panel={panel} ask={ask} />
-        </>
+        <AppFrame key={reload} panel={panel} ask={ask} notices={notices} />
       )}
     </div>
   )
@@ -145,9 +134,28 @@ export function AppPanel({
     }
   }
   const [refreshes, setRefreshes] = useState<Record<string, number>>({})
-  function refresh() {
-    setRefreshes((old) => ({ ...old, [active.resource]: (old[active.resource] ?? 0) + 1 }))
+  function refresh(t: Presentation) {
+    if (!canCloseDocument(t.resource)) return
+    select(t.resource)
+    setRefreshes((old) => ({ ...old, [t.resource]: (old[t.resource] ?? 0) + 1 }))
   }
+  // A background error must never inherit the foreground app's identity.
+  function askFor(t: Presentation): ComposerHost {
+    if (t.resource === active.resource) return ask
+    const session = t.origin || ''
+    const member = ask.overview.items.find((s) => s.id === session)
+    return {
+      ...ask,
+      session,
+      intent: t.id,
+      scope: t.scope || '',
+      cwd: member?.cwd || ask.overview.directory,
+      title: member?.title || t.title,
+      busy: !!member?.running,
+      paused: false,
+    }
+  }
+  const notices = useAppNotices(tabs, askFor, refresh)
   return (
     <aside className="app-panel" style={{ flexBasis: `${width}%` }}>
       <div
@@ -185,7 +193,20 @@ export function AppPanel({
                     : t.title}
                 </span>
               </button>
-              <button title={`关闭 ${t.title}`} onClick={() => close(t.resource)}>
+              {notices.failed(t) && (
+                <button title="查看应用异常" onClick={() => notices.show(t)}>
+                  <TriangleAlert size={15} className="text-danger" />
+                </button>
+              )}
+              {notices.updated(t) && (
+                <button title="刷新已更新的应用" onClick={() => refresh(t)}>
+                  <RefreshCw size={15} className="text-brand-strong" />
+                </button>
+              )}
+              <button
+                title={`关闭 ${t.title}`}
+                onClick={() => canCloseDocument(t.resource) && close(t.resource)}
+              >
                 <X size={13} />
               </button>
             </div>
@@ -203,19 +224,22 @@ export function AppPanel({
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content className="app-more" align="end" sideOffset={6} collisionPadding={8}>
-              <DropdownMenu.Item onSelect={refresh}>
+              <DropdownMenu.Item onSelect={() => refresh(active)}>
                 <RefreshCw size={16} />
                 刷新
               </DropdownMenu.Item>
               {!active.markdown && (
                 <>
+                  <DropdownMenu.Item onSelect={() => notices.fix(active.resource)}>
+                    <Wrench size={16} />让 AI 修复
+                  </DropdownMenu.Item>
                   <DropdownMenu.Item onSelect={() => document.getElementById('app-external')?.click()}>
                     <ExternalLink size={16} />
                     外部打开
                   </DropdownMenu.Item>
                   <DropdownMenu.Item onSelect={() => void favorite()}>
                     <Star size={16} />
-                    {active.favorite ? '取消收藏' : '收藏到首页'}
+                    {active.favorite ? '取消收藏' : '收藏'}
                   </DropdownMenu.Item>
                 </>
               )}
@@ -243,7 +267,8 @@ export function AppPanel({
           <TabContent
             key={t.resource}
             panel={t}
-            ask={ask}
+            ask={askFor(t)}
+            notices={notices}
             active={visible && active.id === t.id}
             refreshID={refreshes[t.resource] ?? 0}
           />

@@ -176,7 +176,7 @@
 .sessions header,
 .z-dialog > header,
 .z-queue header,
-.z-hint,
+.z-pwd,
 .z-md section header {
   display: flex;
   align-items: center;
@@ -360,6 +360,8 @@
   align-items: flex-start;
   flex-direction: column;
   margin: 14px 0 4px;
+}
+.turn, .doc-editor .milkdown .ProseMirror {
   overflow-wrap: anywhere;
   font-size: 15.5px;
   line-height: 1.8;
@@ -500,21 +502,25 @@
   z-index: 9;
   box-shadow: var(--shadow-lift);
 }
-.z-md p,
+:is(.z-md, .doc-editor .milkdown .ProseMirror) :is(p, blockquote),
 .z-md section,
-.z-md blockquote,
 .z-md .tw {
   margin: 0.75em 0;
 }
-.z-md h4 {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) :is(h1,h2,h3,h4,h5,h6) {
+  line-height: 1.4;
+  padding: 0;
   font-size: 1.1em;
   font-weight: 700;
   margin: 1.4em 0 0.45em;
 }
-.z-md > :first-child {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) h1 { font-size: 1.5em }
+:is(.z-md, .doc-editor .milkdown .ProseMirror) h2 { font-size: 1.3em }
+:is(.z-md, .doc-editor .milkdown .ProseMirror) h3 { font-size: 1.15em }
+:is(.z-md, .doc-editor .milkdown .ProseMirror) > :first-child {
   margin-top: 0;
 }
-.z-md > :last-child {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) > :last-child {
   margin-bottom: 0;
 }
 .z-md .li {
@@ -522,32 +528,26 @@
   gap: 0.6em;
   margin: 0.23em 0;
 }
-.z-md :is(b, strong) {
-  font-weight: 800;
-  color: var(--ink);
-  background: color-mix(in srgb, var(--brand-strong) 16%, transparent);
-  border-radius: 0.18em;
-}
-.z-md .li > b {
+.z-md .li b {
   background: none;
   font-weight: 500;
   color: var(--brand-strong);
 }
-.z-md a {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) a {
   color: var(--brand-strong);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.z-md blockquote {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) blockquote {
   border-left: 3px solid var(--line-strong);
   padding-left: 1em;
   color: var(--ink-soft);
 }
-.z-md hr {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) hr {
   margin: 1.3em 0;
   border-color: var(--line);
 }
-.z-md code {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) code {
   font-size: 0.9em;
   font-family: var(--font-mono);
   background: var(--surface-2);
@@ -571,22 +571,21 @@
   line-height: 1.65;
   tab-size: 4;
 }
-.z-md pre code {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) pre code {
   padding: 0;
   background: none;
 }
 .z-md .tw {
   overflow: auto;
 }
-.z-md table {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) table {
   font-size: 14px;
   text-align: left;
 }
-.z-md th {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) th {
   background: var(--bg);
 }
-.z-md td,
-.z-md th {
+:is(.z-md, .doc-editor .milkdown .ProseMirror) :is(td,th) {
   border: 1px solid var(--line);
   padding: 6px 11px;
   min-width: 5em;
@@ -681,11 +680,14 @@
   background: var(--surface-2);
   color: var(--danger);
 }
-.z-hint {
-  padding: 7px 9px 0;
+.z-pwd {
+  padding: 4px 8px;
   color: var(--muted);
-  font-size: 11px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
 }
+.z-controls .folder-label span {display:none}
+.z-controls small {white-space:nowrap;font-variant-numeric:tabular-nums}
 .z-quoted,
 .z-queue {
   background: var(--bg);
@@ -867,12 +869,6 @@
   }
   .compose-area {
     padding-bottom: 4px;
-  }
-  .z-hint > span:last-child {
-    display: none;
-  }
-  .z-hint {
-    padding-top: 3px;
   }
   .z-dialog input {
     font-size: 16px;

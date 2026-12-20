@@ -204,7 +204,7 @@ const Moe = (() => {
     // confirmation and execution; never put conversation IDs in the app.
     let asking = false;
     const chat = {
-      async compose({ message = '', context = '', target = 'current', topic = '', title = '' } = {}) {
+      async compose({ message = '', context = '', target = 'new', topic = '', title = '' } = {}) {
         const remote = typeof location !== 'undefined' && /^a-[a-f0-9]{24}-([a-f0-9]{26}-lite\..+)$/.exec(location.host);
         if (tokenMode || typeof window === 'undefined' || window.parent === window ||
             !remote && !/^m-[a-f0-9]{24}\.(?:app|[a-z2-7]{26}\.hosted)\.localhost:4533$/.test(location.host)) {

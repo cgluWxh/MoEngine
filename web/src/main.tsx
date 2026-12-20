@@ -5,6 +5,7 @@ import { MotionConfig } from 'motion/react'
 import { App } from './App'
 import { ApiError } from './api/client'
 import { ErrorBoundary } from './ui/ErrorBoundary'
+import { Notices } from './ui/Notices'
 import { Toaster } from './ui/toast'
 import './index.css'
 
@@ -26,6 +27,7 @@ createRoot(document.getElementById('root')!).render(
         <MotionConfig reducedMotion="user">
           <App />
           <Toaster />
+          <Notices />
         </MotionConfig>
       </QueryClientProvider>
     </ErrorBoundary>

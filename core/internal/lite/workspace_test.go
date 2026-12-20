@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"moengine/core/internal/moeapi"
@@ -70,7 +71,21 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 	const console = "moe_zergit=console"
 	endpoint := origin + "/api/lite/document/" + doc.ID
 	request("GET", endpoint, "", "", 401)
-	request("GET", endpoint, console, "", 200)
+	tag := request("GET", endpoint, console, "", 200).Header().Get("ETag")
+	for _, code := range []int{204, 412} {
+		req := httptest.NewRequest("PUT", endpoint, strings.NewReader("updated"))
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Cookie", console)
+		req.Header.Set("If-Match", tag)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != code {
+			t.Fatalf("write %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	if got := request("GET", endpoint, console, "", 200).Body.String(); got != "updated" {
+		t.Fatal(got)
+	}
 	if w := request("GET", endpoint+"?image="+url.QueryEscape("../a%20b.png?v=1"), console, "", 200); w.Body.String() != "picture" {
 		t.Fatal(w.Body.String())
 	}

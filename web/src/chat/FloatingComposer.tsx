@@ -48,7 +48,7 @@ function parse(data: unknown): Request | undefined {
     id,
     message = '',
     context = '',
-    target = 'current',
+    target = 'new',
     topic = '',
     title = '',
   } = data as Record<string, unknown>
@@ -106,6 +106,31 @@ export function FloatingLayer({ children, host }: { children: ReactNode; host: C
       )}
     </Open.Provider>
   )
+}
+// Only the console can request a repair. The SDK parser deliberately does not
+// accept this target or a project directory from application frames.
+export function useRepair() {
+  const open = useContext(Open)
+  return (panel: Presentation, host: ComposerHost, report: string) => {
+    let busy = false
+    open({
+      panel,
+      host,
+      request: {
+        id: crypto.randomUUID(),
+        target: 'repair',
+        topic: '',
+        title: `修复 · ${panel.title}`.slice(0, 240),
+        message: '请帮我修复这个应用。',
+        context: report,
+        json: false,
+      },
+      reply: (status) => {
+        busy = status === 'busy'
+      },
+    })
+    return !busy
+  }
 }
 export function ComposerBridge({
   frame,
@@ -215,6 +240,7 @@ function FloatingComposer({
   host,
   finish,
 }: Omit<Pending, 'reply'> & { finish: (s: Receipt) => void }) {
+  const repair = request.target === 'repair'
   const { dialog, handle } = useWindowPosition()
   const [route] = useState(() => ({
     current: host.session,
@@ -234,7 +260,7 @@ function FloatingComposer({
       ? [
           {
             text: request.context,
-            source: [panel.title, request.title].filter(Boolean).join(' · '),
+            source: repair ? '异常报告 · 仅供诊断' : [panel.title, request.title].filter(Boolean).join(' · '),
             app: true,
             kind: request.json ? 'json' : 'text',
           },
@@ -268,7 +294,7 @@ function FloatingComposer({
   const target = choice || rec?.session || ids.next,
     fresh = target === ids.next,
     here = target === route.current
-  const visibleParts = fresh ? parts : parts.filter((a) => !a.handoff)
+  const visibleParts = fresh || repair ? parts : parts.filter((a) => !a.handoff)
   const other = host.overview.items.find((s) => s.id === target)
   const cwd = fresh ? rec?.cwd : here ? host.cwd : other?.cwd
   const context = parts.find((p) => p.app)?.text ?? '',
@@ -330,18 +356,19 @@ function FloatingComposer({
     >
       <header {...handle}>
         <GripHorizontal size={17} />
-        <strong>{panel.title}</strong>
+        <strong>{repair ? request.title : panel.title}</strong>
         <button title="取消" disabled={sending} onClick={close}>
           <X size={17} />
         </button>
       </header>
       <Composer
+        session={rec ? target : undefined}
         floating
         text={text}
         edit={edit}
         title={panel.title}
         parts={visibleParts}
-        change={(next) => change(fresh ? next : [...parts.filter((a) => a.handoff), ...next])}
+        change={(next) => change(fresh || repair ? next : [...parts.filter((a) => a.handoff), ...next])}
         images={images}
         setImages={setImages}
         model={model}
@@ -360,16 +387,22 @@ function FloatingComposer({
             scope={host.scope || 'standalone'}
             value={target}
             choose={choose}
-            extra={{ value: ids.next, label: `新建讨论 ${request.title}` }}
+            extra={{ value: ids.next, label: repair ? '新建修复对话' : `新建讨论 ${request.title}` }}
           />
         }
       />
-      <small>
-        {cwd || '正在确认目标…'}
-        {bind ? ' · 绑定此主题' : ''}
-        {size > 16384 ? ' · 资料将存为本地附件' : ''}
-        {here && host.paused ? ' · 队列已暂停' : ''}
-      </small>
+      {(!cwd || bind || size > 16384 || (here && host.paused)) && (
+        <small>
+          {[
+            !cwd && '正在确认目标…',
+            bind && '绑定此主题',
+            size > 16384 && '资料将存为本地附件',
+            here && host.paused && '队列已暂停',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </small>
+      )}
       {(error || invalid) && (
         <p role="alert">
           {error || invalid}

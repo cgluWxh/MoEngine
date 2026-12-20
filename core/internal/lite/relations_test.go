@@ -165,6 +165,63 @@ func TestRelatedActions(t *testing.T) {
 	}
 }
 
+func TestRepairRequiresConfirmation(t *testing.T) {
+	home := t.TempDir()
+	db, err := openDB(filepath.Join(home, "lite.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := project{Name: "quiz", Title: "Quiz", Dir: home}
+	h := &hosts{store: metadata{db, home}, projects: map[string]project{p.Name: p}}
+	q := askRequest{Intent: "app:" + p.id(), Target: "repair", Destination: testID, New: true, CID: "df9c05e6-f873-451d-9129-610ed789c3e5", Title: "修复 · Quiz"}
+	tab, rec, err := h.resolveAsk(q)
+	if err != nil || rec.Session != "" || rec.Cwd != home || !strings.Contains(rec.Handoff, "异常报告") || h.panel(testID).ID != "" {
+		t.Fatal(rec, err)
+	}
+	if err = h.acceptAsk(q, tab, rec.Cwd, &claude.Prompt{}); err != nil {
+		t.Fatal(err)
+	}
+	var kind string
+	if err = db.QueryRow(`SELECT kind FROM workspace_sessions WHERE session=?`, testID).Scan(&kind); err != nil || kind != "development" {
+		t.Fatal(kind, err)
+	}
+	q.Intent = h.panel(testID).ID
+	q.Current = testID
+	q.Target = ""
+	if _, rec, err = h.resolveAsk(q); err != nil || rec.Session != "" {
+		t.Fatal(rec, err)
+	}
+	q.Target = "current"
+	if _, rec, err = h.resolveAsk(q); err != nil || rec.Session != testID {
+		t.Fatal(rec, err)
+	}
+}
+
+func TestFrameDiagnostics(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "demo.html")
+	const prefix = "<!doctype html>\n<html><head>"
+	const doc = prefix + "<script>throw Error()</script>"
+	if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dest := range []string{"iframe", "document", "empty"} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Sec-Fetch-Dest", dest)
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Security-Policy", "frame-ancestors "+origin)
+		serveSingle(w, r, project{File: file})
+		body := w.Body.String()
+		if dest == "iframe" {
+			if !strings.HasPrefix(body, prefix+`<script src="/_moe/diagnostics.js"`) || !strings.HasSuffix(body, "<script>throw Error()</script>") {
+				t.Fatal(body)
+			}
+		} else if body != doc {
+			t.Fatal(body)
+		}
+	}
+}
+
 func TestStandaloneAppConfirmation(t *testing.T) {
 	home := t.TempDir()
 	db, err := openDB(filepath.Join(home, "lite.db"))

@@ -77,6 +77,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	mux.HandleFunc("GET /api/chat/sessions", c.list)
 	mux.HandleFunc("GET /api/chat/history/{id}", c.history)
 	mux.HandleFunc("GET /api/chat/events/{id}", c.events)
+	mux.HandleFunc("POST /api/chat/upload/{id}", m.upload)
 	mux.HandleFunc("POST /api/chat/send/{id}", c.send)
 	mux.HandleFunc("POST /api/chat/control/{id}", c.control)
 	return c.wg.Wait

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { useChatNotices } from '@/layout/chatNotices'
-import { Entries, type Entry } from '@/layout/Launcher'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -129,7 +128,6 @@ export function Workbench({ core, route, surface, list }: Props) {
   // Keep unsent images only in the page, independently of the mounted conversation.
   const [images, storeImages] = useState<Record<string, string[]>>({})
   const [popup, setPopup] = useState<Popup>()
-  const [pins, setPins] = useState<Entry[]>([])
   const [background, setBackground] = useState(false)
   const show = useCallback(
     (next?: Popup) => {
@@ -157,6 +155,8 @@ export function Workbench({ core, route, surface, list }: Props) {
   const library = useQuery({
     queryKey: ['lite-library'],
     queryFn: () => api<Presentation[]>('GET', '/api/lite/library'),
+    // Without a selected conversation there is no workspace revision stream.
+    refetchInterval: !id && view.open.length ? 5000 : false,
     staleTime: 0,
   })
   const refresh = useCallback(() => {
@@ -301,16 +301,14 @@ export function Workbench({ core, route, surface, list }: Props) {
         sync()
         return
       }
-      if (m?.type === 'moe.pins') {
-        setPins(m.items)
-        return
-      }
       if (m?.type === 'moe.dismiss') show(undefined)
       if (m?.type === 'moe.history') {
-        const history = items
-          .filter((t) => !t.unavailable && !t.standalone)
-          .sort((a, b) => b.seq - a.seq)
-          .map((t) => ({ id: t.resource, title: t.title, at: t.lastShown, markdown: t.markdown }))
+        const history = displayRecords(items).map((t) => ({
+          id: t.resource,
+          title: t.title,
+          at: t.lastShown,
+          markdown: t.markdown,
+        }))
         parent.postMessage({ type: 'moe.records', items: history }, e.origin)
       }
       const item = items.find((t) => t.resource === m?.id && !t.unavailable)
@@ -443,6 +441,7 @@ export function Workbench({ core, route, surface, list }: Props) {
               overview={overview}
               refresh={refresh}
               report={report}
+              reveal={() => pick(id)}
               images={images[id] ?? []}
               setImages={(update) =>
                 storeImages((old) => ({
@@ -486,8 +485,6 @@ export function Workbench({ core, route, surface, list }: Props) {
       </QuoteLayer>
       {blank && (
         <Home
-          pins={core ? pins : undefined}
-          core={core}
           items={items}
           overview={overview}
           pick={pick}
@@ -547,9 +544,10 @@ type TabActions = {
   select: (resource: string) => void
   linked: Presentation[]
 }
+export function displayRecords(items: Presentation[]) {
+  return items.filter((t) => !t.unavailable && !t.standalone).sort((a, b) => b.seq - a.seq)
+}
 function Home({
-  core,
-  pins,
   items,
   overview,
   pick,
@@ -557,12 +555,10 @@ function Home({
   create,
   show,
 }: Omit<TabActions, 'linked'> & {
-  core?: string
-  pins?: Entry[]
   items: Presentation[]
   create: () => void
 }) {
-  const favorites = items.filter((t) => t.standalone && t.favorite && !t.unavailable)
+  const records = displayRecords(items).slice(0, 5)
   const recent = overview.items
     .filter((s) => !s.archived)
     .sort((a, b) => b.at - a.at)
@@ -572,27 +568,16 @@ function Home({
       <div>
         <section>
           <header>
-            <h2>我的应用</h2>
+            <h2>最近展示</h2>
             <button onClick={() => show('apps')}>全部应用</button>
           </header>
-          {pins ? (
-            <Entries
-              items={pins}
-              open={(id, node) =>
-                core && node ? parent.postMessage({ type: 'moe.homeOpen', id, node }, core) : select(id)
-              }
-            />
-          ) : (
-            favorites.map((t) => (
-              <WorkspaceMenu app={t} items={items} overview={overview} select={select} key={t.resource}>
-                <button className="home-row" onClick={() => select(t.resource)}>
-                  <Boxes size={17} />
-                  <span>{t.title}</span>
-                </button>
-              </WorkspaceMenu>
-            ))
-          )}
-          {!(pins ?? favorites).length && <p>在应用列表点星标，收藏常用应用。</p>}
+          {records.map((t) => (
+            <button key={t.resource} className="home-row" onClick={() => select(t.resource)}>
+              {t.markdown ? <FileText size={17} /> : <Boxes size={17} />}
+              <span>{t.title}</span>
+            </button>
+          ))}
+          {!records.length && <p>还没有展示记录。</p>}
         </section>
         <section>
           <header>
@@ -756,7 +741,7 @@ function Library({
         {t.standalone && (
           <button
             className="favorite-app"
-            title={`${t.favorite ? '取消收藏' : '收藏到首页'} ${t.title}`}
+            title={`${t.favorite ? '取消收藏' : '收藏'} ${t.title}`}
             disabled={saving}
             onClick={() => void favorite(t)}
           >
@@ -808,7 +793,7 @@ function Library({
       {popup === 'apps' && (
         <button className="favorite-link" aria-pressed={hideHome} onClick={() => setHideHome(!hideHome)}>
           <EyeOff size={15} />
-          隐藏首页应用
+          隐藏已收藏应用
         </button>
       )}
       {popup === 'relatedChats' && <button onClick={() => show('chats')}>全部对话</button>}

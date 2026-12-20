@@ -63,9 +63,8 @@ export function Shell() {
   useEffect(() => {
     if (scene) {
       send('visibility', { visible: work && !next })
-      if (scene.empty) send('pins', { items: pinned })
     }
-  }, [work, scene, cloud.data, send, next, JSON.stringify(pinned)])
+  }, [work, scene, send, next])
   useEffect(() => {
     if (view === undefined) return
     search('')

@@ -10,6 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@milkdown/crepe": "^7.26.0",
+    "@milkdown/kit": "^7.26.0",
     "@tanstack/react-query": "^5.108.7",
     "clsx": "^2.1.1",
     "dompurify": "^3.5.1",

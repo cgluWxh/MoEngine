@@ -107,7 +107,6 @@ func Serve(ctx context.Context, open func(string), options ...string) error {
 		if b := gateway.bridge; b != nil {
 			link := b.config.Server + "/console/workbench"
 			fmt.Printf("Core 工作台 · %s\n按回车打开独立 Lite，Ctrl+C 退出。\n", link)
-			open(link)
 		} else {
 			launch()
 		}

@@ -46,6 +46,9 @@ func (h *hosts) resolveAsk(q askRequest) (presentation, recommendation, error) {
 			t.Standalone = true
 			rec.Cwd = p.Dir
 			rec.Handoff = h.handoff(p, "discussion", rec.Cwd)
+			if q.Target == "repair" {
+				rec.Handoff = h.handoff(p, "repair", p.Dir)
+			}
 			rec.Bind = q.Target == "topic" && strings.TrimSpace(q.Topic) != ""
 			return t, rec, nil
 		}
@@ -65,11 +68,15 @@ func (h *hosts) resolveAsk(q askRequest) (presentation, recommendation, error) {
 	}
 	rec.Handoff = h.handoff(h.projects[t.Name], "discussion", rec.Cwd)
 	switch q.Target {
-	case "current", "":
+	case "current":
 		rec.Session = q.Current
 	case "return":
 		rec.Session = origin
-	case "new":
+	case "repair":
+		p := h.projects[t.Name]
+		rec.Cwd = p.Dir
+		rec.Handoff = h.handoff(p, "repair", p.Dir)
+	case "new", "":
 	case "topic":
 		if strings.TrimSpace(q.Topic) == "" {
 			return t, rec, errors.New("主题不能为空")
@@ -154,6 +161,10 @@ func (h *hosts) acceptAsk(q askRequest, t presentation, cwd string, p *claude.Pr
 		return err
 	}
 	if q.New {
+		kind := "discussion"
+		if q.Target == "repair" {
+			kind = "development"
+		}
 		if t.Standalone {
 			var count int
 			if err = tx.QueryRow(`SELECT count(*) FROM workspace_sessions WHERE session=?`, q.Destination).Scan(&count); err != nil {
@@ -168,7 +179,12 @@ func (h *hosts) acceptAsk(q askRequest, t presentation, cwd string, p *claude.Pr
 			if err = tx.QueryRow(`SELECT resource FROM presentation_intents WHERE id=?`, t.ID).Scan(&t.Resource); err != nil {
 				return err
 			}
-		} else if err = addMember(tx, scopeFor(tx, q.Current), q.Destination, "discussion", cwd, q.Title); err != nil {
+			if kind == "development" {
+				if _, err = tx.Exec(`UPDATE workspace_sessions SET kind=?,title=? WHERE session=?`, kind, q.Title, q.Destination); err != nil {
+					return err
+				}
+			}
+		} else if err = addMember(tx, scopeFor(tx, q.Current), q.Destination, kind, cwd, q.Title); err != nil {
 			return err
 		}
 		if q.Bind {

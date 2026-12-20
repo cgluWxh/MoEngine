@@ -118,7 +118,7 @@ const receipt = await moe.chat.compose({
 // receipt.status: accepted / cancelled / busy / unknown
 ```
 
-`message` 和 `context` 至少提供一项。正文 `message` 上限 8000 个 UTF-16 代码单元，资料附件 `context` 支持文本、JSON 对象或数组，UTF-8 上限 4 MiB。超过 16 KiB 时，确认后宿主自动生成本机附件，不必自行落盘。`target` 只是推荐：默认 `current` 优先推荐已关联的当前对话，无关的并排对话不会自动接收资料，`return` 交回发起展示的对话，`new` 建相关讨论，`topic` 按稳定的 `topic` 键（最多 128 个 UTF-16 单元）续聊，`title` 可给建议标题。首次确认新建主题讨论才绑定；改选已有对话只转发本次。accepted 只代表已提交，不代表执行完成。unknown 或连接失败时先检查对话，不自动重发。从 Lite 的应用列表独立打开也能提问；无关联时建议新建对话。脱离工作台的独立浏览器页面不能提问，捕获 `panel_required` 并提示用户从 Lite 打开。示例见 `examples/quiz`。
+`message` 和 `context` 至少提供一项。正文 `message` 上限 8000 个 UTF-16 代码单元，资料附件 `context` 支持文本、JSON 对象或数组，UTF-8 上限 4 MiB。超过 16 KiB 时，确认后宿主自动生成本机附件，不必自行落盘。`target` 只是推荐：默认 `new`，确认发送后才创建讨论。`current` 优先推荐已关联的当前对话，无关的并排对话不会自动接收资料，`return` 交回发起展示的对话，`new` 建相关讨论，`topic` 按稳定的 `topic` 键（最多 128 个 UTF-16 单元）续聊，`title` 可给建议标题。首次确认新建主题讨论才绑定；改选已有对话只转发本次。accepted 只代表已提交，不代表执行完成。unknown 或连接失败时先检查对话，不自动重发。从 Lite 的应用列表独立打开也能提问；无关联时建议新建对话。脱离工作台的独立浏览器页面不能提问，捕获 `panel_required` 并提示用户从 Lite 打开。示例见 `examples/quiz`。
 
 ## 查看和修改线上数据（调试用）
 

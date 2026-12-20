@@ -27,6 +27,7 @@ const lines = (text: string, prefix: string) =>
 export function serialize(parts: Attachment[], body: string) {
   const blocks = parts.map((a) => {
     const title = a.source ? `[${a.source.replace(/[\r\n]+/g, ' ')}]\n` : ''
+    if (a.kind === 'file' && title && /^本地附件：[^\r\n]+$/.test(a.text)) return title + a.text
     return title + lines(a.text, '> ') + (a.reply ? '\n' + lines(a.reply, '→ ') : '')
   })
   return (blocks.length ? blocks.join('\n\n') + '\n\n---' + (body.trim() ? '\n\n' : '') : '') + body.trim()

@@ -1,7 +1,9 @@
 package lite
 
 import (
+	"bytes"
 	"crypto/rand"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,6 +71,39 @@ func single(path string) (project, error) {
 	key := fmt.Sprintf("m-%x", id)
 	return project{Name: key, Stable: key, Title: title, Dir: filepath.Dir(real), File: real}, nil
 }
+
+//go:embed diagnostics.js
+var frameDiagnosticsJS []byte
+
+// Keep the doctype and line numbers intact. Direct visits, downloads and
+// fetches must still return the original file, not the instrumented page.
+var htmlPreamble = regexp.MustCompile(`(?is)^(?:\x{FEFF})?\s*(?:(?:<!--.*?-->|<!doctype[^>]*>|<html(?:\s[^>]*)?>|<head(?:\s[^>]*)?>)\s*)*`)
+
+func serveInstrumentedHTML(w http.ResponseWriter, r *http.Request, path, ancestors string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	if r.Method != "GET" || r.Header.Get("Sec-Fetch-Dest") != "iframe" || (ext != ".html" && ext != ".htm") {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return true
+	}
+	defer f.Close()
+	prefix, err := io.ReadAll(io.LimitReader(f, 32<<10))
+	if err != nil {
+		http.NotFound(w, r)
+		return true
+	}
+	i := len(htmlPreamble.Find(prefix))
+	parent, _, _ := strings.Cut(ancestors, " ")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	script := `<script src="/_moe/diagnostics.js" data-host="` + html.EscapeString(parent) + `"></script>`
+	_, _ = io.Copy(w, io.MultiReader(bytes.NewReader(prefix[:i]), strings.NewReader(script), bytes.NewReader(prefix[i:]), f))
+	return true
+}
+
 func serveSingle(w http.ResponseWriter, r *http.Request, p project) {
 	if (r.Method != "GET" && r.Method != "HEAD") || (r.URL.Path != "/" && r.URL.Path != "/index.html") {
 		http.NotFound(w, r)
@@ -77,6 +112,9 @@ func serveSingle(w http.ResponseWriter, r *http.Request, p project) {
 	real, e := filepath.EvalSymlinks(p.File)
 	if e != nil || real != p.File {
 		http.NotFound(w, r)
+		return
+	}
+	if serveInstrumentedHTML(w, r, p.File, strings.TrimPrefix(w.Header().Get("Content-Security-Policy"), "frame-ancestors ")) {
 		return
 	}
 	f, e := os.Open(p.File)

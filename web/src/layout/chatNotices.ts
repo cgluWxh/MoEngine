@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent } from 'react'
 
+import { notify } from '@/ui/Notices'
 const base = '/api/chat/notices'
 type Notice = { id: string; title: string; status: string; node: string }
 let requested = false
@@ -18,16 +19,16 @@ export function requestChatPermission() {
 }
 const foreground = () => document.visibilityState === 'visible' && document.hasFocus()
 function banner(event: Notice, open: () => void) {
-  const button = document.createElement('button')
-  button.className =
-    'fixed top-4 left-1/2 z-[120] -translate-x-1/2 max-w-[90vw] truncate rounded-xl border border-line bg-surface px-4 py-3 text-sm shadow-lg cursor-pointer'
-  button.textContent = `${event.title} · ${event.status}`
-  button.onclick = () => {
-    button.remove()
-    open()
-  }
-  document.body.append(button)
-  setTimeout(() => button.remove(), 6500)
+  const done = event.status === '任务已完成'
+  notify({
+    key: 'chat:' + event.id,
+    title: event.title,
+    body: event.status,
+    kind: done ? 'done' : 'error',
+    duration: done ? 6500 : 10000,
+    label: '查看对话',
+    action: open,
+  })
 }
 async function display(event: Notice, watching: boolean, url: string, open: () => void) {
   if (foreground()) {
@@ -76,6 +77,7 @@ export function useChatNotices(
   useEffect(() => {
     const events = new EventSource(base)
     const claims = new Map<string, string>()
+    const banners = new Map<string, () => void>()
     function action(id: string, step: string, claim = '') {
       return fetch(`${base}/${id}/${step}`, {
         method: 'POST',
@@ -95,7 +97,11 @@ export function useChatNotices(
     function receive(e: MessageEvent) {
       if (!core || e.source !== parent || e.origin !== core) return
       const m = e.data
-      if (m?.type === 'moe.receipt') finish(m.id, m.ok === true)
+      if (m?.type === 'moe.receipt') {
+        if (m.banner) banners.get(m.id)?.()
+        banners.delete(m.id)
+        finish(m.id, m.ok === true)
+      }
       if (m?.type === 'moe.noticeOpen' && /^[A-Z2-7]{26}$/.test(m.id))
         void fetch(`${base}/${m.id}`)
           .then(async (r) => {
@@ -115,8 +121,12 @@ export function useChatNotices(
         return
       }
       if (core) {
+        banners.set(event.id, () => banner(event, () => jump(session)))
         parent.postMessage({ type: 'moe.notice', event, watching: visible(session) }, core)
-        setTimeout(() => claims.delete(event.id), 5500)
+        setTimeout(() => {
+          claims.delete(event.id)
+          banners.delete(event.id)
+        }, 5500)
         return
       }
       finish(

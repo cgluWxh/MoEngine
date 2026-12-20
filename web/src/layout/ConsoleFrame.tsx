@@ -25,13 +25,49 @@ export function ConsoleFrame({ children, notifications, admin, toolbar, account,
     query.addEventListener('change', resize)
     return () => query.removeEventListener('change', resize)
   }, [])
+  const [height, setHeight] = useState(0)
+  useEffect(() => {
+    if (!mobile || !navigator.maxTouchPoints || window !== parent) return
+    const viewport = window.visualViewport
+    const keyboard = (
+      navigator as Navigator & { virtualKeyboard?: EventTarget & { boundingRect: DOMRectReadOnly } }
+    ).virtualKeyboard
+    let width = innerWidth,
+      baseline = innerHeight
+    function resize() {
+      if (Math.abs(innerWidth - width) > 40) {
+        width = innerWidth
+        baseline = innerHeight
+      }
+      baseline = Math.max(baseline, innerHeight)
+      const h = viewport?.height ?? innerHeight
+      const inset = keyboard?.boundingRect.height ?? 0
+      const shrunk =
+        baseline - h > Math.max(120, baseline * 0.18) && Math.abs((viewport?.scale ?? 1) - 1) < 0.05
+      setHeight(inset || shrunk ? Math.round(Math.min(h, inset ? baseline - inset : h)) : 0)
+    }
+    resize()
+    window.addEventListener('resize', resize)
+    viewport?.addEventListener('resize', resize)
+    keyboard?.addEventListener('geometrychange', resize)
+    return () => {
+      window.removeEventListener('resize', resize)
+      viewport?.removeEventListener('resize', resize)
+      keyboard?.removeEventListener('geometrychange', resize)
+      setHeight(0)
+    }
+  }, [mobile])
   function toggle() {
     localStorage.setItem('console.nav', wide ? 'compact' : 'wide')
     setWide(!wide)
   }
   return (
-    <div className={workspace ? 'console-frame workspace' : 'console-frame'}>
+    <div
+      className={workspace ? 'console-frame workspace' : 'console-frame'}
+      style={workspace && mobile && height ? { height, minHeight: 0 } : undefined}
+    >
       <nav
+        style={mobile && height ? { display: 'none' } : undefined}
         className={wide ? 'console-nav wide' : 'console-nav'}
         aria-label={toolbar ? '工作台工具栏' : '主导航'}
       >

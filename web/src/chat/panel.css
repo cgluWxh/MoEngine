@@ -97,32 +97,89 @@
   flex: 1;
   min-height: 0;
   background: var(--surface);
-  padding: clamp(16px, 4vw, 44px);
+  padding: 8px 16px 36px;
+  container-type: inline-size;
   overscroll-behavior: contain;
 }
-.panel-doc .z-md {
+.doc-actions {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+.doc-actions :is(button, p) {
+  pointer-events: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.doc-actions p {
+  color: var(--danger);
+}
+.doc-editor .milkdown {
+  --crepe-color-background: var(--surface);
+  --crepe-color-on-background: var(--ink);
+  --crepe-color-surface: var(--surface-2);
+  --crepe-color-on-surface: var(--ink);
+  --crepe-color-primary: var(--brand-strong);
+  --crepe-color-outline: var(--line-strong);
+  --crepe-color-inline-code: var(--ink);
+  --crepe-font-title: var(--font-sans, system-ui, sans-serif);
+  --crepe-font-default: var(--crepe-font-title);
+  --crepe-font-code: var(--font-mono);
   max-width: 800px;
   margin: auto;
-  overflow-wrap: anywhere;
-  line-height: 1.8;
-  font-size: 16px;
+  font-family: inherit;
 }
-.panel-doc .z-md :is(h1, h2, h3, h4, h5, h6) {
-  line-height: 1.35;
-  font-weight: 700;
-  margin: 1.4em 0 0.6em;
+.doc-editor .milkdown .ProseMirror.editor {
+  padding: 8px 0;
+  min-height: 55dvh;
+  outline: none;
 }
-.panel-doc .z-md h1 {
-  font-size: 1.85em;
+.doc-editor .milkdown .ProseMirror p {
+  padding: 0;
+  line-height: inherit;
 }
-.panel-doc .z-md h2 {
-  font-size: 1.5em;
+.doc-editor .milkdown .ProseMirror :is(li, td, th) p {
+  margin: 0;
 }
-.panel-doc .z-md h3 {
-  font-size: 1.22em;
+.doc-editor .milkdown .ProseMirror li {
+  margin: 0.23em 0;
 }
-.panel-doc .z-md > :first-child {
-  margin-top: 0;
+.doc-editor .milkdown .ProseMirror blockquote:before {
+  display: none;
+}
+.doc-editor[data-source] :is(.milkdown-block-handle, .milkdown-toolbar, .milkdown-slash-menu) {
+  display: none;
+}
+.doc-editor .milkdown .milkdown-code-block {
+  margin: 0.75em 0;
+  border-radius: 14px;
+  font-size: 14px;
+}
+.doc-editor[data-source] .milkdown .milkdown-code-block:has(.preview .katex) {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.doc-editor[data-source] .milkdown-code-block:has(.preview .katex) .tools {
+  display: none;
+}
+.doc-editor .milkdown .cm-content {
+  font-family: var(--font-mono);
+  line-height: 1.65;
+}
+@container (min-width: 500px) {
+  .doc-editor {
+    padding: 0 20px;
+  }
 }
 .panel-doc img {
   max-width: 100%;
@@ -160,15 +217,6 @@
 .panel-divider:hover svg,
 .panel-divider:focus-visible svg {
   background: var(--brand-soft);
-}
-.panel-update {
-  padding: 6px 14px;
-  color: var(--ink-soft);
-  font-size: 13px;
-}
-.panel-update button {
-  font-weight: 600;
-  color: var(--brand-strong);
 }
 .zergit {
   position: relative;

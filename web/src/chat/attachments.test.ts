@@ -11,6 +11,17 @@ test('quotes and multiline replies survive text history without consuming the bo
     expect(parseMessage(serialize(parts, body))).toEqual({ parts, body })
   expect(serialize([], 'hello')).toBe('hello')
 })
+test('uploaded paths survive mixed quotes and drafts', () => {
+  const parts = [
+    {
+      source: '文件 · 笔记 1.pdf',
+      kind: 'file' as const,
+      text: '本地附件：/home/user/.moe/attachments/1/2/笔记 1.pdf',
+    },
+    { text: '引用' },
+  ]
+  expect(parseMessage(serialize(draftParts(pack(parts)), '请阅读'))).toEqual({ parts, body: '请阅读' })
+})
 test('only complete attachment groups are folded', () => {
   for (const text of ['> hi\n\nbody', '[x]\n```json\n{bad}\n```\n\n---', 'a\n\n---\n\n> b'])
     expect(parseMessage(text).body).toBe(text)

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { requestChatPermission } from '@/layout/chatNotices'
-import { ArrowUp, ImagePlus } from 'lucide-react'
+import { ArrowUp, Paperclip, X } from 'lucide-react'
 import { client, message, type Overview } from './client'
 import { Select, type Option } from '@/ui/Select'
 import { Cards, useQuoteTarget } from './AttachmentCards'
@@ -18,7 +18,19 @@ function readImage(f: File) {
     r.readAsDataURL(f)
   })
 }
+async function uploadFile(file: File, session: string, signal: AbortSignal): Promise<Attachment> {
+  if (file.size > 100 * 1024 * 1024) throw new Error(`${file.name} 超过 100 MiB`)
+  const response = await fetch(`/api/chat/upload/${session}?name=${encodeURIComponent(file.name)}`, {
+    method: 'POST',
+    body: file,
+    signal,
+  })
+  if (!response.ok) throw new Error(`上传失败：${file.name} (${response.status})`)
+  const { path } = await response.json()
+  return { kind: 'file', source: `文件 · ${file.name}`, text: `本地附件：${path}` }
+}
 type Props = {
+  session?: string
   text: string
   edit: (s: string) => void
   parts: Attachment[]
@@ -30,6 +42,7 @@ type Props = {
   setModel: (s: string) => void
   setEffort: (s: string) => void
   submit: (s: string) => void
+  reveal?: () => void
   cwd: string
   title: string
   disabled: boolean
@@ -41,6 +54,7 @@ type Props = {
   footer?: ReactNode
 }
 export function Composer({
+  session,
   text,
   edit,
   parts,
@@ -52,6 +66,7 @@ export function Composer({
   setModel,
   setEffort,
   submit,
+  reveal,
   cwd,
   title,
   disabled,
@@ -68,18 +83,26 @@ export function Composer({
     [error, fail] = useState('')
   const focus = useQuoteTarget(
     floating,
-    sending || loading
+    sending || loading || upload
       ? undefined
       : (a) => {
           change([...parts, a])
-          input.current?.focus({ preventScroll: true })
+          reveal?.()
+          if (!matchMedia('(max-width: 760px), (pointer: coarse)').matches)
+            requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
         },
     title,
   )
+  const [pwd, showPwd] = useState(false)
   const canSend = !sending && !disabled && !upload && !!(text.trim() || parts.length || images.length)
   const send = (value: string) => {
+    if (value.trim() === '/pwd' && !sending && !loading) {
+      showPwd(true)
+      edit('')
+      return
+    }
     if (canSend) {
-      requestChatPermission()
+      if (value.trim() !== '/new') requestChatPermission()
       submit(value)
     }
   }
@@ -103,21 +126,45 @@ export function Composer({
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
+  const pending = useRef<AbortController | null>(null)
+  const latest = useRef({ parts, change })
+  useLayoutEffect(() => {
+    latest.current = { parts, change }
+  })
+  useLayoutEffect(() => () => pending.current?.abort(), [])
   async function attach(files: File[]) {
-    if (upload || sending) return
+    if (upload || sending || loading || !session || !files.length) return
+    const controller = new AbortController()
+    pending.current = controller
+    const added: Attachment[] = []
     setUpload(true)
     fail('')
     try {
-      const added = await Promise.all(files.map(readImage))
-      setImages((old) => old.concat(added))
+      for (const f of files) {
+        if (imageTypes.includes(f.type) && f.size <= 12 * 1024 * 1024) {
+          const data = await readImage(f)
+          if (!controller.signal.aborted) setImages((old) => old.concat(data))
+        } else added.push(await uploadFile(f, session, controller.signal))
+      }
     } catch (e) {
       fail(message(e))
     } finally {
+      if (!controller.signal.aborted && added.length)
+        latest.current.change([...latest.current.parts, ...added])
+      pending.current = null
       setUpload(false)
     }
   }
   return (
     <div className="z-composer" onFocusCapture={focus} onPointerDownCapture={focus}>
+      {pwd && (
+        <div className="z-pwd">
+          <code>{cwd}</code>
+          <button title="关闭工作目录" onClick={() => showPwd(false)}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
       <Cards
         parts={parts}
         images={images}
@@ -169,14 +216,17 @@ export function Composer({
           ref={file}
           type="file"
           multiple
-          accept={imageTypes.join(',')}
           onChange={(e) => {
             void attach(Array.from(e.target.files ?? []))
             e.target.value = ''
           }}
         />
-        <button title="添加图片" disabled={sending || upload} onClick={() => file.current?.click()}>
-          <ImagePlus size={18} />
+        <button
+          title="添加文件或图片（单个最多 100 MiB）"
+          disabled={!session || loading || sending || upload}
+          onClick={() => file.current?.click()}
+        >
+          <Paperclip size={18} />
         </button>
         <Select
           label="模型"
@@ -204,7 +254,7 @@ export function Composer({
       {(footer || upload || sending) && (
         <div className="composer-target">
           {footer}
-          {upload ? '读取图片中…' : sending ? '正在发送…' : ''}
+          {upload ? '添加附件中…' : sending ? '正在发送…' : ''}
         </div>
       )}
     </div>

@@ -43,7 +43,6 @@ function NodeFrame({
   onRecover,
   onPair,
   onCancel,
-  onHome,
   onPinError,
   onNotice,
 }: {
@@ -56,7 +55,6 @@ function NodeFrame({
   onRecover: () => void
   onPair: () => void
   onCancel: () => void
-  onHome: (id: string, node: string) => void
   onPinError: () => void
   onNotice: (id: string) => void
 }) {
@@ -68,6 +66,10 @@ function NodeFrame({
       case 'moe.notice': {
         const event = m.event as Parameters<typeof showHostedNotice>[0]
         if (event?.node !== link.node.id || !/^[A-Z2-7]{26}$/.test(event.id)) return
+        if (visible && document.visibilityState === 'visible' && document.hasFocus()) {
+          post(link, 'receipt', { id: event.id, ok: true, banner: !m.watching })
+          break
+        }
         void showHostedNotice(event, visible && m.watching === true, () => onNotice(event.id)).then((ok) =>
           post(link, 'receipt', { id: event.id, ok }),
         )
@@ -99,9 +101,6 @@ function NodeFrame({
         break
       case 'moe.pinFailed':
         onPinError()
-        break
-      case 'moe.homeOpen':
-        if (typeof m.id === 'string' && typeof m.node === 'string') onHome(m.id, m.node)
         break
     }
   })
@@ -376,7 +375,6 @@ export function useNodes(
               onHistory={setRecords}
               onPair={() => pair(true)}
               onCancel={cancel}
-              onHome={(id, node) => act({ type: 'open', id }, node)}
               onNotice={(id) => act({ type: 'noticeOpen', id }, link.node.id)}
               onPinError={() => report('固定失败，请重试')}
               onRecover={() => {

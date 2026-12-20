@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { FolderOpen, Square, X } from 'lucide-react'
+import { Square, X } from 'lucide-react'
 import type { ComposerHost } from './FloatingComposer'
-import { type ChatClient, type Overview, displayPath, message, preferredModel } from './client'
+import { type ChatClient, type Overview, message, preferredModel } from './client'
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer } from './Composer'
@@ -22,6 +22,7 @@ interface Props {
   setImages: React.Dispatch<React.SetStateAction<string[]>>
   children: React.ReactNode
   create: () => void
+  reveal: () => void
 }
 export function Conversation({
   api,
@@ -31,6 +32,7 @@ export function Conversation({
   report,
   children,
   create,
+  reveal,
   images,
   setImages,
 }: Props) {
@@ -71,6 +73,7 @@ export function Conversation({
     fail('')
     try {
       await api.send(id, { text, images: attachments, model, effort, cid: attempt.current.cid }, cwd)
+      reveal()
       attempt.current = undefined
       if (!compact) setImages([])
       change({ text: '', quote: compact ? draft.quote : '', cwd }, true)
@@ -136,6 +139,7 @@ export function Conversation({
             </div>
           )}
           <Composer
+            session={id}
             title={title}
             cwd={cwd}
             disabled={!ready}
@@ -159,10 +163,21 @@ export function Conversation({
               localStorage.setItem('zergit.effort', v)
             }}
             submit={send}
+            reveal={reveal}
           >
+            {!fixed && (
+              <DirectoryPicker
+                api={api}
+                value={cwd}
+                overview={overview}
+                onChange={(cwd) => change({ cwd }, true)}
+              />
+            )}
             {used > 0 && (
               <small title={`上下文 ${used.toLocaleString()}${win ? ' / ' + win.toLocaleString() : ''}`}>
-                {win ? `${Math.round((100 * used) / win)}%` : `${(used / 1000).toFixed(1)}k`}
+                {win
+                  ? `${((100 * used) / win).toFixed(1)}%/${Math.round(win / 1000)}k`
+                  : `${(used / 1000).toFixed(1)}k`}
               </small>
             )}
             {run?.id && (
@@ -176,24 +191,7 @@ export function Conversation({
               </button>
             )}
           </Composer>
-          <div className="z-hint">
-            {offline ? (
-              <span>正在重新连接…</span>
-            ) : fixed ? (
-              <span className="folder-label" title={cwd}>
-                <FolderOpen size={14} />
-                <span>{displayPath(cwd, overview.home)}</span>
-              </span>
-            ) : (
-              <DirectoryPicker
-                api={api}
-                value={cwd}
-                overview={overview}
-                onChange={(cwd) => change({ cwd }, true)}
-              />
-            )}
-            <span>{images.length ? '图片仅保留在此页面' : 'Enter 换行 · Ctrl + Enter 发送'}</span>
-          </div>
+          {offline && <small role="status">正在重新连接…</small>}
         </div>
       </section>
     </>

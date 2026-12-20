@@ -134,6 +134,7 @@ func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.St
 	mux.HandleFunc("POST /api/lite/apps/{name}/members", h.member)
 	mux.HandleFunc("PATCH /api/lite/workspaces/{session}", h.member)
 	mux.HandleFunc("GET /api/lite/document/{id}", h.document)
+	mux.HandleFunc("PUT /api/lite/document/{id}", h.document)
 	mux.HandleFunc("DELETE /api/lite/tabs/{id}", h.legacyTab)
 	mux.HandleFunc("POST /api/lite/sessions/{session}/reopen/{asset}", h.legacyTab)
 	mux.HandleFunc("GET /api/lite/apps", h.list)
@@ -465,6 +466,9 @@ func (h *hosts) serveApp(w http.ResponseWriter, r *http.Request, tunneled bool) 
 			return
 		}
 		serveLocal(w, r, g.root, strings.TrimPrefix(r.URL.Path, "/_moe/localfiles/"), false)
+	case r.URL.Path == "/_moe/diagnostics.js":
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write(frameDiagnosticsJS)
 	case moeapi.IsClientPath(r.URL.Path):
 		moeapi.ServeClient(w, r)
 	case r.URL.Path == "/_moe/auth/me":
@@ -490,7 +494,9 @@ func (h *hosts) serveApp(w http.ResponseWriter, r *http.Request, tunneled bool) 
 			return
 		}
 		if file, ok := static.Lookup(root, r.URL.Path, p.SPA); ok {
-			static.ServeFile(w, r, file)
+			if !serveInstrumentedHTML(w, r, file, ancestors) {
+				static.ServeFile(w, r, file)
+			}
 		} else {
 			http.NotFound(w, r)
 		}
