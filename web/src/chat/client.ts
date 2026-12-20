@@ -1,3 +1,4 @@
+import { page } from './shared'
 export interface Session {
   id: string
   title: string
@@ -40,6 +41,8 @@ export interface History {
   window: number
 }
 export interface Presentation {
+  handler?: string
+  directed?: boolean
   markdown?: boolean
   resource: string
   scope?: string
@@ -114,7 +117,7 @@ export class ChatClient {
   list = () => this.request<Overview>('/sessions')
   history = (id: string, before?: number) =>
     this.request<History>(`/history/${id}${before === undefined ? '' : `?before=${before}`}`)
-  send = (id: string, p: Prompt, cwd: string) => this.request<void>(`/send/${id}`, 'POST', { ...p, cwd })
+  send = (id: string, p: Prompt, cwd: string) => this.request<void>(`/send/${id}`, 'POST', { ...p, cwd, page: page() })
   control = (id: string, action: string, cid?: string) =>
     this.request<void>(`/control/${id}`, 'POST', { action, cid })
   events = (id: string) => new EventSource(`${this.base}/events/${id}`)

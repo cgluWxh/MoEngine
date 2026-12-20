@@ -1,0 +1,78 @@
+.pdf-reader {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-2);
+}
+.pdf-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px;
+  background: var(--surface);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+}
+.zergit .pdf-controls button {
+  padding: 6px;
+  gap: 4px;
+}
+.pdf-controls input {
+  width: 4.5em;
+  border: 1px solid var(--line);
+  padding: 3px;
+  text-align: center;
+  border-radius: 6px;
+}
+.pdf-scroll {
+  position: relative;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  overscroll-behavior: contain;
+  padding: 8px;
+}
+.pdf-sheet {
+  position: relative;
+  margin: 0 auto 10px;
+  background: white;
+  color: black;
+  aspect-ratio: 1/1.414;
+  box-shadow: 0 1px 5px #0002;
+}
+.pdf-sheet canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  position: absolute;
+  inset: 0;
+}
+.pdf-sheet .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+}
+.pdf-sheet .textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.pdf-sheet .textLayer .markedContent {
+  display: contents;
+}
+.pdf-sheet .textLayer ::selection {
+  background: #3686e655;
+}

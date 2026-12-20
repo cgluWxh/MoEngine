@@ -360,6 +360,34 @@
   max-width: 100%;
   box-shadow: var(--shadow-lift);
 }
+.workspace-group,
+.workspace-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.workspace-name {
+  padding: 4px 10px;
+  overflow-wrap: anywhere;
+}
+.workspace-name strong,
+.workspace-name input,
+.workspace-group .group-heading {
+  flex: 1;
+  min-width: 0;
+}
+.workspace-group button[aria-pressed='true'] {
+  background: var(--surface-2);
+  color: var(--brand-strong);
+}
+.workspace-window h3 {
+  margin: 12px 12px 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.workspace-window svg {
+  flex: none;
+}
 .zergit .group-heading {
   width: 100%;
   justify-content: flex-start;

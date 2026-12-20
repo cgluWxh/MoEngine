@@ -251,9 +251,9 @@ const Moe = (() => {
     const client = {
       baseUrl,
       chat,
-      sharedState(initial, onRemoteChange) {
+      sharedState(initial, onRemoteChange, options) {
         const bridge = !tokenMode && globalThis[Symbol.for('moe.shared.v1')];
-        return bridge ? bridge.init(initial, onRemoteChange) : initial;
+        return bridge ? bridge.init(initial, onRemoteChange, options) : initial;
       },
       request,
       kv,

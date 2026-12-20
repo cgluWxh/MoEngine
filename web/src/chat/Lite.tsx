@@ -31,7 +31,7 @@ function QuotaRing() {
   const q = data?.quota
   return <SharedQuotaRing quota={q} />
 }
-function SessionList({ id, data, refresh, pick, create }: ListProps) {
+function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) {
   const [search, setSearch] = useState(''),
     [archive, setArchive] = useState(false),
     [failure, fail] = useState('')
@@ -76,7 +76,7 @@ function SessionList({ id, data, refresh, pick, create }: ListProps) {
       <label>
         <Search size={15} />
         <input
-          placeholder="搜索工作区、对话、应用或目录"
+          placeholder="搜索工作区、对话、资源或目录"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -89,15 +89,19 @@ function SessionList({ id, data, refresh, pick, create }: ListProps) {
           const show = !!search || expanded[key]
           const header = first.group
             ? [
-                <button
-                  className="group-heading"
-                  key={'group:' + key}
-                  aria-expanded={!!show}
-                  onClick={() => expand({ ...expanded, [key]: !show })}
-                >
-                  {show ? '▾' : '▸'} {first.group} · {group.length}
-                  {group.some((s) => s.running) ? ' · 运行中' : ''}
-                </button>,
+                <section className="workspace-group" key={'group:' + key}>
+                  <button
+                    className="group-heading"
+                    aria-expanded={!!show}
+                    onClick={() => expand({ ...expanded, [key]: !show })}
+                  >
+                    {show ? '▾' : '▸'} {first.group} · {group.length}
+                    {group.some((s) => s.running) ? ' · 运行中' : ''}
+                  </button>
+                  <button title={`查看工作区：${first.group}`} onClick={() => workspace(key)}>
+                    <Boxes size={16} />
+                  </button>
+                </section>,
               ]
             : []
           if (first.group && !show) return header
@@ -217,7 +221,7 @@ export default function Lite({ core }: { core?: string }) {
       <>
         {(['apps', 'chat'] as const).map((side) => {
           const Icon = side === 'apps' ? Boxes : MessageSquare
-          const label = side === 'apps' ? '应用' : '对话'
+          const label = side === 'apps' ? '资源库' : '对话'
           const expanded = surface?.menu === side
           const active = mobile ? surface?.visible === side : expanded
           return (

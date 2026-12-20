@@ -57,13 +57,17 @@ func TestTopics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	publish, err := Read("publish")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, topic := range Topics {
 		text, err := Read(topic)
 		if err != nil || len(text) < 500 || strings.Contains(text, "待写") {
 			t.Errorf("topic %s: %d bytes, %v", topic, len(text), err)
 		}
-		if !strings.Contains(index, "`"+topic+"`") {
-			t.Errorf("the entry does not list topic %s", topic)
+		if !strings.Contains(index+publish, "`"+topic+"`") {
+			t.Errorf("neither the entry nor the publishing guide lists topic %s", topic)
 		}
 		if !strings.HasPrefix(text, "# ") {
 			t.Errorf("topic %s has no title", topic)
@@ -139,7 +143,7 @@ func TestCommands(t *testing.T) {
 	if len(known) < 15 {
 		t.Fatalf("found only %d commands in usage", len(known))
 	}
-	all := corpus()
+	all := strings.ReplaceAll(corpus(), `"$MOE_CLI" `, "moe ")
 	for command := range known {
 		if command != "help" && !strings.Contains(all, "moe "+command) {
 			t.Errorf("the guide never mentions `moe %s`", command)

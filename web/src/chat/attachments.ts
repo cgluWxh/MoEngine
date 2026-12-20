@@ -24,10 +24,26 @@ const lines = (text: string, prefix: string) =>
     .split('\n')
     .map((s) => prefix + s)
     .join('\n')
+// Translate host labels at the message boundary, not the quoted material.
+function promptSource(source: string) {
+  return source.replace(/[\r\n]+/g, ' ')
+    .replace(/^应用上下文 · /, 'App context: ')
+    .replace(/^文件 · /, 'File: ')
+    .replace(/^来自《(.*)》第 (\d+) 页$/, 'PDF selection (page $2): $1')
+    .replace(/^来自《(.*)》$/, 'Selection: $1')
+}
+function displaySource(source: string) {
+  return source.replace(/^File: /, '文件 · ')
+    .replace(/^App context: /, '应用上下文 · ')
+    .replace(/^PDF selection \(page (\d+)\): (.*)$/, '来自《$2》第 $1 页')
+    .replace(/^Selection: (.*)$/, '来自《$1》')
+}
 export function serialize(parts: Attachment[], body: string) {
   const blocks = parts.map((a) => {
-    const title = a.source ? `[${a.source.replace(/[\r\n]+/g, ' ')}]\n` : ''
-    if (a.kind === 'file' && title && /^本地附件：[^\r\n]+$/.test(a.text)) return title + a.text
+    const source = a.source && promptSource(a.source)
+    const title = source ? `[${source}]\n` : ''
+    if (a.kind === 'file' && title && /^本地附件：[^\r\n]+$/.test(a.text))
+      return title + a.text.replace(/^本地附件：/, 'Local attachment: ')
     return title + lines(a.text, '> ') + (a.reply ? '\n' + lines(a.reply, '→ ') : '')
   })
   return (blocks.length ? blocks.join('\n\n') + '\n\n---' + (body.trim() ? '\n\n' : '') : '') + body.trim()
@@ -59,13 +75,14 @@ export function parseMessage(text: string): { parts: Attachment[]; body: string 
       } catch {
         return fallback
       }
-    } else if (source && rows[i]?.startsWith('本地附件：')) {
-      a.text = rows[i++]
+    } else if (source && /^(Local attachment: |本地附件：)/.test(rows[i] ?? '')) {
+      a.text = rows[i++].replace(/^Local attachment: /, '本地附件：')
       a.kind = 'file'
     } else if (rows[i]?.startsWith('> ')) {
       a.text = take('> ')
       if (rows[i]?.startsWith('→ ')) a.reply = take('→ ')
     } else return fallback
+    if (a.source) a.source = displaySource(a.source)
     if (!a.text || rows[i++] !== '') return fallback
     parts.push(a)
     if (rows[i] === '---') {

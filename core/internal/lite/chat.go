@@ -247,16 +247,17 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	var q struct {
 		claude.Prompt
-		States []stateSnapshot
-		Cwd    string
+		States    []stateSnapshot
+		Page, Cwd string
 	}
 	if !decode(w, req, &q) {
 		return
 	}
+	q.Prompt.Page = q.Page
 	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(c.home, id, q.States, p, nil) })
 }
 func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, commit func(*claude.Prompt) error) {
-	if !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !slices.Contains([]string{"opus", "sonnet", "haiku"}, p.Model) || !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, p.Effort) {
+	if p.Page != "" && !validID.MatchString(p.Page) || !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !slices.Contains([]string{"opus", "sonnet", "haiku"}, p.Model) || !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, p.Effort) {
 		http.Error(w, "请检查消息、模型和强度", 400)
 		return
 	}

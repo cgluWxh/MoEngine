@@ -55,7 +55,7 @@ func addMember(tx *sql.Tx, scope, id, kind, cwd, title string) error {
 
 func recordShow(tx *sql.Tx, session, projectID string, t presentation, refresh bool) error {
 	scope := scopeFor(tx, session)
-	if !t.Markdown {
+	if !t.Markdown && t.Handler == "" {
 		var err error
 		scope, err = ensureScope(tx, session, t.Title, t.Root)
 		if err != nil {
@@ -72,7 +72,7 @@ func recordShow(tx *sql.Tx, session, projectID string, t presentation, refresh b
 		if t.dataID == "" {
 			t.dataID = projectID
 		}
-		_, err = tx.Exec(`INSERT INTO workspace_resources VALUES(?,?,?,?,?,?,?,?,?,?,?)`, resource, scope, t.AppID, projectID, t.dataID, t.Root, t.Name, t.Title, t.Markdown, session, t.Closed)
+		_, err = tx.Exec(`INSERT INTO workspace_resources VALUES(?,?,?,?,?,?,?,?,?,?,?)`, resource, scope, t.AppID, projectID, t.dataID, t.Root, t.Name, t.Title, t.Markdown || t.Handler != "", session, t.Closed)
 	} else if err == nil {
 		_, err = tx.Exec(`UPDATE workspace_resources SET legacy_closed=?,title=? WHERE id=?`, t.Closed, t.Title, resource)
 	}
@@ -158,6 +158,11 @@ type scanner interface{ Scan(...any) error }
 func scanResource(row scanner) (presentation, error) {
 	var t presentation
 	err := row.Scan(&t.ID, &t.AppID, &t.Name, &t.Title, &t.Markdown, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.Closed, &t.project, &t.Scope, &t.Origin, &t.LastShown, &t.dataID)
+	// Resolve the default on reopen; the resource identity belongs to the file.
+	if t.Markdown {
+		t.Handler = fileHandler(t.Name)
+		t.Markdown = t.Handler == markdownEditor
+	}
 	return t, err
 }
 func (h *hosts) matches(t presentation) bool {
@@ -167,7 +172,7 @@ func (h *hosts) matches(t presentation) bool {
 			return false
 		}
 	}
-	if t.Markdown {
+	if t.Handler != "" {
 		return true
 	}
 	p, ok := h.projects[t.Name]
@@ -197,6 +202,7 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	for i, t := range items {
+		items[i].Directed = h.directed[t.Resource] == t.ID
 		if t.Closed {
 			items[i].ID = t.Resource
 		}
@@ -239,7 +245,7 @@ func (h *hosts) resources(session string) ([]presentation, error) {
 		}
 		t.Unavailable = !h.matches(t)
 		t.Root = ""
-		if !t.Markdown && !t.Unavailable {
+		if t.Handler == "" && !t.Unavailable {
 			t.ProjectID = h.projects[t.Name].id()
 			t.DefaultData = t.dataID == "" || t.dataID == t.ProjectID
 		}
@@ -349,7 +355,7 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if q.Resource != "" || q.Kind != "discussion" {
 		t, err := scanResource(db.QueryRow(resourceSQL+`WHERE r.scope=? AND r.id=? ORDER BY seq DESC LIMIT 1`, scope, q.Resource))
-		if err != nil || !h.matches(t) || t.Markdown {
+		if err != nil || !h.matches(t) || t.Handler != "" {
 			commandError(w, "应用不可用", 409)
 			return
 		}
@@ -438,7 +444,7 @@ func (h *hosts) legacyTab(w http.ResponseWriter, r *http.Request) {
 			commandError(w, "原应用不可用", 409)
 			return
 		}
-		if t.Markdown {
+		if t.Handler != "" {
 			f, e := openLocal(t.Root, t.Name)
 			if e != nil {
 				commandError(w, "文档不可用", 409)

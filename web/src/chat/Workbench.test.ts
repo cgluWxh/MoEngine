@@ -1,22 +1,37 @@
 import { expect, test } from 'vitest'
 import { related } from './shared'
+import { workspaceContents } from './WorkspaceWindow'
 import { libraryChoices, reconcile, toolAction } from './Workbench'
 
 const app = { resource: 'quiz', seq: 1, id: 'invite', appId: 'site', name: 'quiz', title: 'Quiz', scope: 'A' }
 const empty = { chats: ['A'], id: 'A', mode: 'chat' as const, open: [], active: '', width: 54, seen: 0 }
+
+test('workspace groups by task, not shared app, path, open tabs or title', () => {
+  const origin = { id: 'A', cwd: '/work', title: 'Task', model: '', at: 1 }
+  const dev = { ...origin, id: 'dev', scope: 'A', kind: 'development' }
+  const doc = { ...app, resource: 'notes', markdown: true, closed: true, seq: 3 }
+  const result = workspaceContents('A', { items: [origin, dev, { ...origin, id: 'B' }] }, [
+    app,
+    { ...app, scope: 'B' },
+    { ...app, standalone: true },
+    doc,
+  ])
+  expect(result.members).toEqual([origin, dev])
+  expect(result.resources).toEqual([doc, app])
+})
 
 test('automatic state follows the selected usage or standalone default-data associations', () => {
   const a = { ...app, projectId: 'quiz', defaultData: true }
   const b = { ...a, scope: 'B' }
   const c = { ...a, scope: 'C', defaultData: false }
   const independent = { ...a, scope: undefined, standalone: true }
-  const items = [a,b,c,independent]
-  expect(related(a,'B',items)).toBe(false)
-  expect(related(c,'C',items)).toBe(true)
-  expect(related(independent,'A',items)).toBe(true)
-  expect(related(independent,'B',items)).toBe(true)
-  expect(related(independent,'C',items)).toBe(false)
-  expect(related(independent,'D',items)).toBe(false)
+  const items = [a, b, c, independent]
+  expect(related(a, 'B', items)).toBe(false)
+  expect(related(c, 'C', items)).toBe(true)
+  expect(related(independent, 'A', items)).toBe(true)
+  expect(related(independent, 'B', items)).toBe(true)
+  expect(related(independent, 'C', items)).toBe(false)
+  expect(related(independent, 'D', items)).toBe(false)
 })
 
 test('toolbar toggles lists, switching only to an existing opposite mobile surface', () => {
@@ -41,6 +56,14 @@ test('home stars sort first without duplicating the default site or losing disti
   expect(ids(false)).toEqual(['app:site', 'doc', 'dir2', 'dir1'])
   expect(ids(true)).toEqual(['doc', 'dir2', 'dir1'])
   expect(ids(false)[0]).toBe('app:site')
+})
+
+test('directed show remains in history but polling never opens it on other pages', () => {
+  const directed = { ...app, directed: true }
+  const next = reconcile([directed], empty, 'A')
+  expect(next.open).toEqual([])
+  expect(next.seen).toBe(1)
+  expect(reconcile([app], next, 'A').open).toEqual([])
 })
 
 test('dismissal is device-local and refresh is not another invitation', () => {

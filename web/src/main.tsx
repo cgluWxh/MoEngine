@@ -9,6 +9,14 @@ import { Notices } from './ui/Notices'
 import { Toaster } from './ui/toast'
 import './index.css'
 
+// Suppress Safari's input focus zoom. Don't cap pinch zoom on other platforms.
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+if (ios) {
+  const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
+  if (viewport) viewport.content += ', maximum-scale=1'
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

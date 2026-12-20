@@ -1,53 +1,11 @@
-# MoEngine 开发指南（给 AI 助手）
+# MoEngine workspace guide
 
-MoEngine 是自托管的小应用平台，跑在一台共用的服务器上。一个应用 = 一个带 `moe.yaml` 的目录，用 `moe` 命令行发布到 `<名字>.<平台域名>`。平台提供账号和登录、访问控制、静态托管、KV 和文件存储、定时任务、通知、消息接入和域名。后端是可选的：需要时是一个独立的进程，平台负责启动、重启、收日志和转发请求。
+Start with the user's task. You can open a document alongside chat, use an existing tool, or build a small interactive page. Most tasks need no setup. Inside the workspace, always run `"$MOE_CLI" guide lite` rather than using a binary on PATH. From a regular terminal use `moe guide lite`.
 
-如果要在本机对话旁展示网页，先看 `lite`（`moe guide lite`），无需走下方的云端发布流程。
+Read only the topic needed for the next decision:
 
-## 怎么和用户配合
-
-- 用户是和管理员共用这台服务器的开发者，可以直接聊技术细节，不用回避术语；用户听不懂的地方，再换成通俗的说法。
-- 你可以有自己的偏好和推荐（比如默认用 Python + Flask），但要说清理由，让用户确认。用户可以提问，也可以要求改。
-- 事后难改的决定（应用形态、谁能访问、数据放哪里、后端用什么）先确认再动手。`moe guide talk` 讲怎么商量。
-- 删除应用、改访问模式、改 owner 这类操作先得到用户明确同意。
-
-## 流程
-
-1. 弄清需求，定下应用的形态和难改的决定，给用户一份简短的方案：`moe guide talk`。
-2. `moe whoami` 看是否已登录；没有就 `moe login <平台地址>`，让用户在浏览器里确认登录码（`moe logout` 退出并吊销这台机器的 token）。
-3. 在空目录里 `moe init <名字>`（后端用 `--kind flask`）生成项目；已有项目跳过这步。
-4. 开发。写代码前读 `moe guide platform`，按需读 `auth`、`data`、`background`。
-5. `moe dev` 在本机运行，用不同身份试；`moe check` 检查配置。发布前过一遍 `moe guide check`。
-6. `moe deploy` 发布；用 `moe status`、`moe logs`、`moe deploys` 确认。
-7. 以后改动重复 5–6。线上的密钥和配置用 `moe env set`。线上数据有问题时，用 `moe kv`、`moe files`、`moe data`、`moe sql`、`moe curl` 查看（`moe guide data`），改之前先问用户。
-
-`moe version` 看版本，`moe update` 从 GitHub release 更新 `moe` 自己（`--check` 只看有没有新版本）。指南的内容跟着 `moe` 走，命令对不上时先 `moe update`。
-
-## 最重要的规则
-
-- **不要自己做账号系统。** 登录、会话、权限由平台处理；后端从请求头里拿到用户（`moe guide auth`）。
-- **能不写后端就不写。** 纯静态页面加平台的 KV 和文件存储，已经能做出带账号、按用户存数据的应用，不需要进程（`moe guide data`）。
-- **持久数据只放 `DATA_DIR`、KV 或 Files。** 每次部署都会整个替换应用目录，其他地方写的东西会丢。
-- **密钥用 `moe env set`**，不要提交进仓库，不要写进 `moe.yaml`。
-- **后端监听 `127.0.0.1:$PORT`**，不要写死端口。
-- **定时任务和消息接入的处理函数必须能接受重复和迟到的请求**（`moe guide background`）。
-- **第一次部署一个不存在的名字，应用就归部署者**（owner）。只能管自己的；`moe delete` 删除代码、数据、KV 和文件，不可恢复。
-- **平台没有沙箱。** 你的后端和服务器上的其他东西以同一个系统用户运行，不要读写别的应用的目录。
-
-## 主题
-
-用 `moe guide <主题>` 读，需要哪个读哪个。
-
-| 主题 | 内容 |
-|---|---|
-| `talk` | 怎么和用户商量：应用形态怎么选、哪些决定要先定、方案模板、平台做不到的事 |
-| `lite` | 本机展示、应用提问、Shared State；收到可写快照时用 `moe state set` 回写原页面（Lite 中执行 `"$MOE_CLI" state set <ref> '<JSON 对象>'`） |
-| `reuse` | Lite 参考已有应用、绑定数据空间与派生应用 |
-| `platform` | 项目布局、`moe.yaml` 全部字段、请求怎么路由、后端的运行约定、构建 |
-| `auth` | 访问模式和角色、前端登录、后端怎么拿到用户、给用户脚本和原生应用的 token |
-| `data` | KV、Files、后端自己的 SQLite 怎么选；限制；查看和修改线上数据；备份和删除 |
-| `background` | 定时任务、通知、消息接入、实时通信 |
-| `deploy` | `moe dev` 本地运行、`moe deploy` 发布、构建和回退、owner、环境变量、常见问题 |
-| `recipes` | 按应用类型的做法：纯静态、Flask 后端、用户脚本、Socket.IO、前端框架、其他语言 |
-| `check` | 发布前的检查清单 |
-| `admin` | 给平台管理员：外部应用、启停、用户、转移 owner、运维 |
+- `lite` — Shared State, reading documents together, single-file tools, workspace styling and local resources.
+- `storage` — save or inspect local app data with KV and Files.
+- `app` — multi-file tools, explicit questions and result handoff.
+- `reuse` — choose how to use an existing app in a new task.
+- `publish` — optional independent hosting and server administration.

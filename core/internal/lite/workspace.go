@@ -38,6 +38,19 @@ func (h *hosts) readableRoot(root string) bool {
 	return true
 }
 
+const markdownEditor = "builtin:markdown"
+const pdfReader = "builtin:pdf"
+
+func fileHandler(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".pdf":
+		return pdfReader
+	case ".md", ".markdown":
+		return markdownEditor
+	}
+	return ""
+}
+
 func (h *hosts) presentation(root, name string) (presentation, error) {
 	var t presentation
 	if root != "" {
@@ -54,9 +67,9 @@ func (h *hosts) presentation(root, name string) (presentation, error) {
 		t.project = p.id()
 		return t, nil
 	}
-	ext := strings.ToLower(filepath.Ext(name))
-	if root == "" || (ext != ".md" && ext != ".markdown") {
-		return t, errors.New("请指定已登记的应用或工作目录中的 Markdown 文件")
+	t.Handler = fileHandler(name)
+	if root == "" || t.Handler == "" {
+		return t, errors.New("请指定已登记的应用或工作目录中的 Markdown、PDF 文件")
 	}
 	if filepath.IsAbs(name) {
 		rel, err := filepath.Rel(root, name)
@@ -68,11 +81,11 @@ func (h *hosts) presentation(root, name string) (presentation, error) {
 	name = filepath.ToSlash(filepath.Clean(name))
 	f, err := openLocal(root, name)
 	if err != nil {
-		return t, errors.New("无法读取工作目录中的 Markdown 文件")
+		return t, errors.New("无法读取工作目录中的文件")
 	}
 	f.Close()
 	sum := sha256.Sum256([]byte(root + "\x00" + name))
-	t.Markdown = true
+	t.Markdown = t.Handler == markdownEditor
 	t.Name = name
 	t.Title = filepath.Base(name)
 	t.AppID = fmt.Sprintf("doc-%x", sum[:12])
@@ -90,6 +103,11 @@ func (h *hosts) document(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	t, ok := h.findTab(r.PathValue("id"))
 	h.mu.Unlock()
+	if ok && t.Handler == pdfReader && r.URL.RawQuery == "" {
+		w.Header().Set("Content-Type", "application/pdf")
+		serveLocal(w, r, t.Root, t.Name, false)
+		return
+	}
 	if !ok || !t.Markdown {
 		http.NotFound(w, r)
 		return

@@ -69,7 +69,7 @@ Local
   moe zergit --revoke-core          revoke Core access
   moe zergit --revoke-devices       forget all remote device pairings
   moe host [dir] [--show]         register a static project and optionally show it in Chat
-  moe show <app|file.html|file.md> [--session UUID] present in Lite
+  moe show <app|file.html|file.md|file.pdf> [--with handler] [--state '<json>'] [--session UUID] present in Lite
   moe use <app|path> --fresh|--share|--copy   bind and show a referenced Lite app
   moe migrate <source> <destination> move a Lite registration, not source files
   moe state set <ref> '<json>'    patch a shared state from this conversation
@@ -81,7 +81,7 @@ Local
   moe init [name] [--kind static|flask]
                                   create a new project here (moe.yaml, example, AGENTS.md)
   moe check                       check moe.yaml and common deploy problems locally
-  moe guide [topic]               development guide for AI assistants: run this first
+  moe guide [topic]               workspace guide; start with moe guide lite for shared work
   moe dev [--port 3000] [--user owner|alice|bob|guest] [--no-build] [--reset] [--notify]
                                   run the app in the current directory locally
   moe dev cron list               list the app's cron jobs

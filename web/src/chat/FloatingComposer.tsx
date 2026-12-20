@@ -9,7 +9,7 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react'
-import { useSharedFrame, frozen, consume, type Snapshot } from './shared'
+import { useSharedFrame, frozen, consume, page, type Snapshot } from './shared'
 import { StateCards } from './StateCards'
 import { GripHorizontal, X } from 'lucide-react'
 import { api } from '@/api/client'
@@ -334,6 +334,7 @@ function FloatingComposer({
       await api('POST', '/api/lite/ask/submit', {
         ...route,
         cid: ids.cid,
+        page: page(),
         states: shared ? [shared] : [],
         destination: target,
         new: fresh,

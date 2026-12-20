@@ -13,7 +13,7 @@ import (
 var files embed.FS
 
 // Topics 按展示顺序列出主题名（不含入口）。
-var Topics = []string{"talk", "lite", "reuse", "platform", "auth", "data", "background", "deploy", "recipes", "check", "admin"}
+var Topics = []string{"lite", "storage", "app", "reuse", "publish", "talk", "platform", "auth", "data", "background", "deploy", "recipes", "check", "admin"}
 
 // Read 返回入口（topic 为空）或某个主题的文字。
 func Read(topic string) (string, error) {

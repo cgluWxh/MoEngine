@@ -1,0 +1,39 @@
+import { lazy, Suspense } from 'react'
+import { FileText } from 'lucide-react'
+import type { Presentation } from './client'
+import { DocumentView } from './DocumentView'
+
+// These handlers have no standalone resource, launch URL, project or data space.
+const handlers = [
+  { id: 'builtin:pdf', title: 'PDF 阅读器', formats: '.pdf', View: lazy(() => import('./PdfReader')) },
+  { id: 'builtin:markdown', title: 'Markdown 编辑器', formats: '.md、.markdown', View: DocumentView },
+]
+
+export function builtinApps(search: string) {
+  const term = search.trim().toLowerCase()
+  return handlers.filter((app) =>
+    `${app.title} ${app.formats} Built-in Apps 内置应用`.toLowerCase().includes(term),
+  )
+}
+
+export function BuiltinRows({ apps }: { apps: typeof handlers }) {
+  return apps.map((app) => (
+    <div key={app.id} className="flex items-center gap-3 p-3 text-sm">
+      <FileText size={16} className="shrink-0" />
+      <div>
+        {app.title} <span className="rounded border border-line px-1 text-xs text-muted">Built-in Apps</span>
+        <div className="text-xs text-muted">仅通过 {app.formats} 文件打开</div>
+      </div>
+    </div>
+  ))
+}
+
+export function BuiltinView({ panel, active }: { panel: Presentation; active: boolean }) {
+  const View = handlers.find((app) => app.id === panel.handler)?.View
+  if (!View || !panel.id) return <p role="alert">文件打开方式不可用</p>
+  return (
+    <Suspense fallback={<p className="z-loading">正在打开文件…</p>}>
+      <View panel={panel} active={active} />
+    </Suspense>
+  )
+}

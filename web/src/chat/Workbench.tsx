@@ -23,6 +23,9 @@ import { client, displayPath, type Overview, type Presentation, type Session } f
 import { AppPanel } from './AppPanel'
 import { Conversation } from './Conversation'
 import { QuoteLayer } from './AttachmentCards'
+import { builtinApps, BuiltinRows } from './BuiltinApps'
+import { showResource, type ShowRequest } from './shared'
+import { WorkspaceWindow } from './WorkspaceWindow'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { RelatedActions } from './NewTask'
 import { FloatingLayer, type ComposerHost } from './FloatingComposer'
@@ -45,7 +48,7 @@ type View = {
   width: number
   seen: number
 }
-type Popup = 'apps' | 'chats' | 'relatedApps' | 'relatedChats'
+type Popup = 'apps' | 'chats' | 'workspace' | 'relatedChats'
 
 export function toolAction(
   next: 'chat' | 'apps',
@@ -88,7 +91,7 @@ export function reconcile(items: Presentation[], old: View, scope: string): View
   for (const t of items) {
     if (t.standalone || t.seq <= old.seen) continue
     seen = Math.max(seen, t.seq)
-    if (t.closed || t.unavailable || t.refresh || !scope || t.scope !== scope) continue
+    if (t.directed || t.closed || t.unavailable || t.refresh || !scope || t.scope !== scope) continue
     if (old.seen < 0 && localStorage.getItem('zergit.view:' + scope)) {
       try {
         const prior = JSON.parse(localStorage.getItem('zergit.view:' + scope)!)
@@ -108,6 +111,7 @@ export function reconcile(items: Presentation[], old: View, scope: string): View
   return { ...old, open, active, seen: Math.max(0, seen), mode: !active ? 'chat' : !old.id ? 'app' : mode }
 }
 export type ListProps = {
+  workspace: (scope: string) => void
   id: string
   data: Overview
   pick: (id: string) => void
@@ -171,7 +175,15 @@ export function Workbench({ core, route, surface, list }: Props) {
   const scope = current?.scope || id
   const active = items.find((t) => t.resource === view.active && !t.unavailable)
   const tabs = view.open.flatMap((k) => items.filter((t) => t.resource === k && !t.unavailable))
-  const linked = items.filter((t) => t.scope === scope && !t.unavailable)
+  const [windowScope, inspect] = useState('')
+  function workspace(key: string) {
+    inspect(key)
+    sync()
+    show('workspace')
+  }
+  const hasWorkspace =
+    Boolean(current?.scope) || items.some((t) => t.scope === scope && !t.handler && !t.standalone)
+  const hasResources = hasWorkspace || items.some((t) => t.scope === scope && !t.standalone)
   // A standalone frame may recommend a discussion from an earlier use of the
   // same project. It keeps its original grant; switching chats is not a launch.
   const uses = active?.projectId
@@ -208,6 +220,28 @@ export function Workbench({ core, route, surface, list }: Props) {
   useEffect(() => {
     if (library.data && overview) setView((old) => reconcile(library.data, old, scope))
   }, [library.data, scope, !!overview])
+  useEffect(() => {
+    function receive(event: Event) {
+      const m = (event as CustomEvent<ShowRequest>).detail
+      void showResource(m, async () => {
+        await cache.invalidateQueries({ queryKey: ['lite-library'] })
+        const panel = cache
+          .getQueryData<Presentation[]>(['lite-library'])
+          ?.find((t) => t.resource === m.resource)
+        if (!panel || panel.id !== m.intent || panel.unavailable || Date.now() > m.deadline)
+          throw Error('资源不可用或展示请求已替换')
+        setView((v) => ({
+          ...v,
+          active: m.resource,
+          open: add(v.open, m.resource),
+          mode: v.id ? 'split' : 'app',
+        }))
+        return panel
+      }).catch(() => {})
+    }
+    window.addEventListener('moe.show', receive)
+    return () => window.removeEventListener('moe.show', receive)
+  }, [cache])
   useLayoutEffect(() => {
     localStorage.setItem(key, JSON.stringify(view))
     if (id) localStorage.setItem('zergit.last', id)
@@ -307,7 +341,7 @@ export function Workbench({ core, route, surface, list }: Props) {
           id: t.resource,
           title: t.title,
           at: t.lastShown,
-          markdown: t.markdown,
+          markdown: !!t.handler,
         }))
         parent.postMessage({ type: 'moe.records', items: history }, e.origin)
       }
@@ -459,10 +493,9 @@ export function Workbench({ core, route, surface, list }: Props) {
                 status={status}
                 pick={pick}
                 closeChat={closeChat}
-                show={show}
                 expand={expand}
-                select={select}
-                linked={linked}
+                open={() => (hasResources ? workspace(scope) : show('apps'))}
+                label={hasWorkspace ? '查看工作区' : hasResources ? '相关资源' : '资源库'}
               />
             </Conversation>
           )}
@@ -501,19 +534,30 @@ export function Workbench({ core, route, surface, list }: Props) {
         <>
           <button className="list-mask" aria-label="关闭列表" onClick={() => show(undefined)} />
           {popup === 'chats' ? (
-            list({ id, data: overview, pick, refresh, create })
+            list({ id, data: overview, pick, refresh, create, workspace })
+          ) : popup === 'workspace' ? (
+            <WorkspaceWindow
+              key={windowScope}
+              scope={windowScope}
+              overview={overview}
+              items={items}
+              pick={pick}
+              select={select}
+              refresh={refresh}
+              close={() => show(undefined)}
+              back={() => show('chats')}
+            />
           ) : (
             <Library
               key={popup}
               popup={popup}
               show={show}
               overview={overview}
-              linked={linked}
               related={related}
               actions={
                 popup === 'relatedChats' &&
                 source &&
-                !source.markdown && (
+                !source.handler && (
                   <RelatedActions
                     key={source.resource}
                     app={source}
@@ -543,7 +587,6 @@ type TabActions = {
   show: (popup?: Popup) => void
   pick: (id: string) => void
   select: (resource: string) => void
-  linked: Presentation[]
 }
 export function displayRecords(items: Presentation[]) {
   return items.filter((t) => !t.unavailable && !t.standalone).sort((a, b) => b.seq - a.seq)
@@ -555,7 +598,7 @@ function Home({
   select,
   create,
   show,
-}: Omit<TabActions, 'linked'> & {
+}: TabActions & {
   items: Presentation[]
   create: () => void
 }) {
@@ -570,11 +613,11 @@ function Home({
         <section>
           <header>
             <h2>最近展示</h2>
-            <button onClick={() => show('apps')}>全部应用</button>
+            <button onClick={() => show('apps')}>资源库</button>
           </header>
           {records.map((t) => (
             <button key={t.resource} className="home-row" onClick={() => select(t.resource)}>
-              {t.markdown ? <FileText size={17} /> : <Boxes size={17} />}
+              {t.handler ? <FileText size={17} /> : <Boxes size={17} />}
               <span>{t.title}</span>
             </button>
           ))}
@@ -623,11 +666,12 @@ function ChatTabs({
   status,
   pick,
   closeChat,
-  show,
+  open,
   expand,
-  select,
-  linked,
-}: TabActions & {
+  label,
+}: Pick<TabActions, 'overview' | 'pick'> & {
+  open: () => void
+  label: string
   create: () => void
   view: View
   status?: Status
@@ -657,10 +701,7 @@ function ChatTabs({
       <button title="新建空白对话" onClick={create}>
         <Plus size={18} />
       </button>
-      <button
-        title="关联应用和文档"
-        onClick={() => (linked.length === 1 ? select(linked[0].resource) : show('relatedApps'))}
-      >
+      <button title={label} onClick={open}>
         <Boxes size={17} />
       </button>
       <button
@@ -680,7 +721,9 @@ export function libraryChoices(items: Presentation[], hideHome: boolean) {
   return items
     .filter(
       (t) =>
-        !t.unavailable && !(hideHome && t.favorite) && (t.standalone || t.markdown || !defaults.has(t.appId)),
+        !t.unavailable &&
+        !(hideHome && t.favorite) &&
+        (t.standalone || t.handler || t.markdown || !defaults.has(t.appId)),
     )
     .sort(
       (a, b) =>
@@ -693,7 +736,6 @@ function Library({
   popup,
   show,
   overview,
-  linked,
   related,
   items,
   select,
@@ -720,7 +762,10 @@ function Library({
     }
   }
   const matches = (s: string) => s.toLowerCase().includes(filter.trim().toLowerCase())
-  const choices = popup === 'relatedApps' ? linked : libraryChoices(items, hideHome)
+  const [category, setCategory] = useState('全部')
+  const choices = libraryChoices(items, hideHome).filter(
+    (t) => category === '全部' || (category === '文件' ? t.handler : !t.handler),
+  )
   const appChoice = (t: Presentation) => {
     const owner = overview.items.find((s) => s.id === t.scope)
     const desc = t.standalone
@@ -732,7 +777,7 @@ function Library({
       <div className="library-row" key={t.resource}>
         <WorkspaceMenu app={t} items={items} overview={overview} select={select}>
           <button onClick={() => select(t.resource)}>
-            {t.markdown ? <FileText size={16} /> : <Boxes size={16} />}
+            {t.handler ? <FileText size={16} /> : <Boxes size={16} />}
             <span>
               {t.title}
               <small>{desc}</small>
@@ -755,9 +800,7 @@ function Library({
   return (
     <aside className="sessions library">
       <header>
-        <strong>
-          {popup === 'apps' ? '全部应用' : popup === 'relatedApps' ? '关联应用与文档' : '关联对话'}
-        </strong>
+        <strong>{popup === 'apps' ? '资源库' : '关联对话'}</strong>
         <button title="关闭列表" onClick={() => show(undefined)}>
           <X size={16} />
         </button>
@@ -769,6 +812,15 @@ function Library({
             <Search size={15} />
             <input placeholder="搜索" value={filter} onChange={(e) => search(e.target.value)} />
           </label>
+          {popup === 'apps' && (
+            <div className="workspace-group">
+              {['全部', '全部应用', '文件'].map((c) => (
+                <button key={c} aria-pressed={category === c} onClick={() => setCategory(c)}>
+                  {c}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="library-items">
             {popup === 'relatedChats'
               ? related
@@ -783,6 +835,7 @@ function Library({
                     </button>
                   ))
               : choices.map(appChoice)}
+            {popup === 'apps' && category !== '文件' && <BuiltinRows apps={builtinApps(filter)} />}
           </div>
         </>
       )}
@@ -798,7 +851,6 @@ function Library({
         </button>
       )}
       {popup === 'relatedChats' && <button onClick={() => show('chats')}>全部对话</button>}
-      {popup === 'relatedApps' && <button onClick={() => show('apps')}>全部应用</button>}
     </aside>
   )
 }

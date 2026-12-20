@@ -53,10 +53,10 @@ func TestSingleSourceAndHandoff(t *testing.T) {
 		}
 	}
 	prompt := h.handoff(p, "discussion", home)
-	if !strings.Contains(prompt, "--current-user") || strings.Contains(prompt, "Scratch") || !strings.Contains(prompt, file) {
+	if strings.Contains(prompt, "--current-user") || strings.Contains(prompt, "grep ") || strings.Contains(prompt, "scratch directory") || !strings.Contains(prompt, file) || !strings.Contains(prompt, "source unless explicitly requested") {
 		t.Fatal(prompt)
 	}
-	if !strings.Contains(h.handoff(p, "development", filepath.Join(home, ".moe", "scratch")), "Scratch") {
+	if !strings.Contains(h.handoff(p, "development", filepath.Join(home, ".moe", "scratch")), "scratch directory") {
 		t.Fatal("missing scratch hint")
 	}
 	resource := h.panel(testID).Resource

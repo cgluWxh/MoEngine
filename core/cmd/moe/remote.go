@@ -29,6 +29,8 @@ func runRemote(command string, args []string) error {
 	defer stop()
 	flags := flag.NewFlagSet("moe "+command, flag.ContinueOnError)
 	var (
+		initial      = flags.String("state", "", "moe show: initial Shared State JSON object")
+		handler      = flags.String("with", "", "moe show: select file handler (builtin:markdown or builtin:pdf)")
 		refresh      = flags.Bool("refresh", false, "moe show: offer a refresh without changing the return conversation")
 		show         = flags.Bool("show", false, "moe host: present beside this conversation")
 		fresh        = flags.Bool("fresh", false, "use: bind empty KV and Files")
@@ -74,6 +76,12 @@ func runRemote(command string, args []string) error {
 		return err
 	}
 	var config cli.Config
+	if *handler != "" && command != "show" {
+		return errors.New("--with requires moe show")
+	}
+	if *initial != "" && command != "show" {
+		return errors.New("--state requires moe show")
+	}
 	if *show && command != "host" {
 		return errors.New("--show requires moe host")
 	}
@@ -183,9 +191,9 @@ func runRemote(command string, args []string) error {
 		return client.LocalContext(ctx, *session)
 	case "show":
 		if len(rest) != 1 {
-			return errors.New("usage: moe show <app|file.md> [--session UUID]")
+			return errors.New("usage: moe show <app|file.html|file.md|file.pdf> [--with handler] [--state '<json>'] [--session UUID]")
 		}
-		return client.Show(ctx, rest[0], *session, *refresh)
+		return client.Show(ctx, rest[0], *session, *refresh, *handler, *initial)
 	case "host", "unhost":
 		if len(rest) > 1 || command == "unhost" && len(rest) != 1 {
 			return errors.New("usage: moe host [dir] | moe unhost <app>")

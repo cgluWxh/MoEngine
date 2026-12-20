@@ -3,6 +3,26 @@
   const host = document.currentScript?.dataset.host
   if (!host || parent === window) return
   const instance = crypto.randomUUID()
+  let launch
+  if (window.name.startsWith('moe:')) {
+    const value = window.name.slice(4)
+    window.name = ''
+    try {
+      launch = JSON.parse(value)
+    } catch {}
+  }
+  let writable, description
+  function allowed(patch) {
+    return (
+      callback &&
+      patch &&
+      typeof patch === 'object' &&
+      !Array.isArray(patch) &&
+      Object.keys(patch).every(
+        (k) => !['__proto__', 'prototype', 'constructor'].includes(k) && (!writable || writable.includes(k)),
+      )
+    )
+  }
   const post = (op, data = {}) => parent.postMessage({ type: 'moe.state.v1', instance, op, ...data }, host)
   let raw,
     state,
@@ -50,14 +70,20 @@
     try {
       const json = JSON.stringify(raw)
       if (typeof json !== 'string' || new TextEncoder().encode(json).length > 4194304) throw Error()
-      return { instance, version, json, writable: !!callback }
+      return {
+        instance,
+        version,
+        json,
+        description,
+        writable: !!callback && (!writable || writable.length > 0),
+      }
     } catch {
       return { instance, version, error: '状态无法序列化或超过 4 MiB' }
     }
   }
   window[Symbol.for('moe.shared.v1')] = {
     snapshot,
-    init(initial, onRemoteChange) {
+    init(initial, onRemoteChange, options) {
       if (state) throw new Error('每个页面只能初始化一次 Shared State')
       if (
         !initial ||
@@ -68,7 +94,15 @@
         throw new TypeError('Shared State 需要 JSON 对象及可选回调')
       raw = initial
       callback = onRemoteChange
+      writable = options?.writable
+      if (writable && !Array.isArray(writable)) throw new TypeError('writable 需要字段名数组')
+      if (typeof options?.description === 'string') description = options.description.slice(0, 300)
+      if (launch && allowed(launch.patch) && Date.now() < launch.deadline) {
+        Object.assign(raw, launch.patch)
+        launch.applied = true
+      }
       state = wrap(raw)
+      post('registered', { applied: launch?.applied })
       return state
     },
   }
@@ -92,13 +126,7 @@
     if (!callback || Date.now() > m.deadline || m.version !== version)
       return reply({ error: '状态已改变或只读，未应用补丁' })
     const patch = m.patch
-    if (
-      !patch ||
-      typeof patch !== 'object' ||
-      Array.isArray(patch) ||
-      Object.keys(patch).some((k) => ['__proto__', 'prototype', 'constructor'].includes(k))
-    )
-      return reply({ error: '无效补丁' })
+    if (!allowed(patch)) return reply({ error: '无效补丁' })
     try {
       Object.assign(raw, patch)
       version++
@@ -113,6 +141,7 @@
     }
   })
   post('ready')
+  addEventListener('load', () => post('loaded'))
   addEventListener('pagehide', () => post('closed'))
   // Explicit selection is local until the person clicks the action. No DOM or
   // application state is sent while the selection handles are moving.

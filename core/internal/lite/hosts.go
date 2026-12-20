@@ -72,6 +72,8 @@ type presentation struct {
 	Title       string `json:"title"`
 	AppID       string `json:"appId"`
 	Markdown    bool   `json:"markdown,omitempty"`
+	Handler     string `json:"handler,omitempty"`
+	Directed    bool   `json:"directed,omitempty"`
 	Closed      bool   `json:"closed,omitempty"`
 	Root        string `json:"root,omitempty"`
 	Resource    string `json:"resource"`
@@ -98,6 +100,7 @@ type grant struct {
 }
 type hosts struct {
 	states    *stateRouter
+	directed  map[string]string // resource -> latest directed invitation, no browser identity
 	bridge    *hosted
 	username  string
 	store     metadata
@@ -148,6 +151,21 @@ func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.St
 // Only the CLI can introduce a new association. The console can reopen existing ones.
 func (h *hosts) show(session, name string) error { return h.present(session, name, false) }
 func (h *hosts) present(session, name string, refresh bool) error {
+	return h.presentWith(session, name, refresh, "")
+}
+func (h *hosts) presentWith(session, name string, refresh bool, handler string) error {
+	return h.presentRequest(session, name, refresh, handler, nil)
+}
+func (h *hosts) presentRequest(session, name string, refresh bool, handler string, target *showTarget) error {
+	if name == pdfReader {
+		return errors.New("内置 PDF 阅读器不能单独启动，请打开 .pdf 文件")
+	}
+	if name == markdownEditor {
+		return errors.New("内置 Markdown 编辑器不能单独启动，请打开 .md 或 .markdown 文件")
+	}
+	if handler != "" && handler != fileHandler(name) {
+		return errors.New("所选打开方式不可用或不支持此文件")
+	}
 	if !validID.MatchString(session) {
 		return errors.New("请指定有效的 --session UUID，或在 Lite 对话中执行")
 	}
@@ -158,7 +176,7 @@ func (h *hosts) present(session, name string, refresh bool) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	db := h.store.db
-	if filepath.IsAbs(name) && !strings.EqualFold(filepath.Ext(name), ".md") && !strings.EqualFold(filepath.Ext(name), ".markdown") {
+	if filepath.IsAbs(name) && fileHandler(name) == "" {
 		var err error
 		name, err = h.showSource(name)
 		if err != nil {
@@ -195,7 +213,19 @@ func (h *hosts) present(session, name string, refresh bool) error {
 	if err = recordShow(tx, session, tab.project, tab, refresh); err != nil {
 		return err
 	}
+	if target != nil {
+		if err = tx.QueryRow(`SELECT resource FROM presentation_intents WHERE id=?`, tab.ID).Scan(&tab.Resource); err != nil {
+			return err
+		}
+		target.tab = tab
+	}
 	if err = tx.Commit(); err == nil {
+		if target != nil {
+			if h.directed == nil {
+				h.directed = make(map[string]string)
+			}
+			h.directed[tab.Resource] = tab.ID
+		}
 		h.revision++
 	}
 	return err
@@ -324,7 +354,7 @@ func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
 	root, site, dataID := p.Dir, p.host(), p.id()
 	if id := r.URL.Query().Get("tab"); id != "" {
 		t, found := h.findTab(id)
-		if !found || t.Markdown || t.Name != p.Name {
+		if !found || t.Handler != "" || t.Name != p.Name {
 			http.NotFound(w, r)
 			return
 		}
@@ -441,7 +471,13 @@ func (h *hosts) serveApp(w http.ResponseWriter, r *http.Request, tunneled bool) 
 			http.SetCookie(w, &http.Cookie{Name: "moe_local_app", Value: cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><script>location.replace('/')</script><a href="/">打开应用</a>`)
+		// Only a workbench frame with pending initial state uses the handshake.
+		// window.name crosses this same-origin redirect, then shared.js clears it.
+		if r.URL.Query().Get("init") == "1" && r.Header.Get("Sec-Fetch-Dest") == "iframe" {
+			fmt.Fprintf(w, `<!doctype html><script>const host=%q;addEventListener('message',e=>{if(e.origin===host&&e.source===parent&&e.data?.type==='moe.init'){window.name='moe:'+JSON.stringify(e.data.initial);location.replace('/')}});parent.postMessage({type:'moe.init'},host)</script>`, strings.Fields(ancestors)[0])
+		} else {
+			fmt.Fprint(w, `<!doctype html><script>location.replace('/')</script><a href="/">打开应用</a>`)
+		}
 		return
 	}
 	cookie, err := r.Cookie(cookieName)
@@ -535,18 +571,7 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/api/lite/show" && r.Method == "POST" {
-		var q struct {
-			Session, Name string
-			Refresh       bool
-		}
-		if !decode(w, r, &q) {
-			return
-		}
-		if err := h.present(q.Session, q.Name, q.Refresh); err != nil {
-			commandError(w, err.Error(), 400)
-			return
-		}
-		w.WriteHeader(204)
+		h.showCommand(w, r)
 		return
 	}
 	if r.URL.Path == "/api/lite/hosts" && (r.Method == "POST" || r.Method == "DELETE") {

@@ -8,18 +8,23 @@ export type Snapshot = {
   version: number
   title: string
   json: string
+  description?: string
   writable: boolean
 }
 type Frame = {
   instance: string
   resource: string
   title: string
+  registered?: boolean
+  loaded?: number
+  initialized?: boolean
+  native?: (op: string, payload: Payload) => Reply
   win: Window
   origin: string
   version: number
   seen: Map<string, number>
 }
-type Reply = { version: number; json?: string; writable?: boolean; error?: string }
+type Reply = { description?: string; version: number; json?: string; writable?: boolean; error?: string }
 const frames = new Map<string, Frame>(),
   listeners = new Set<() => void>()
 const pending = new Map<string, { frame: Frame; resolve: (reply: Reply) => void }>()
@@ -41,12 +46,10 @@ let pageID = ''
 export function page() {
   return (pageID ||= crypto.randomUUID())
 }
-function call(
-  frame: Frame,
-  op: string,
-  payload: { version?: number; patch?: unknown; deadline?: number } = {},
-): Promise<Reply> {
+type Payload = { version?: number; patch?: unknown; deadline?: number }
+function call(frame: Frame, op: string, payload: Payload = {}): Promise<Reply> {
   if (frames.get(frame.instance) !== frame) return Promise.reject(new Error(`${frame.title} 已关闭或刷新`))
+  if (frame.native) return Promise.resolve().then(() => frame.native!(op, payload))
   const id = crypto.randomUUID()
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -89,7 +92,13 @@ export function useSharedFrame(
     function receive(e: MessageEvent) {
       const m = e.data,
         win = ref.current?.contentWindow
-      if (!win || e.source !== win || e.origin !== origin || m?.type !== 'moe.state.v1') return
+      if (!win || e.source !== win || e.origin !== origin) return
+      if (m?.type === 'moe.init') {
+        const initial = initialFor(panel.id)
+        win.postMessage({ type: 'moe.init', initial }, origin)
+        return
+      }
+      if (m?.type !== 'moe.state.v1') return
       if (
         m.op === 'ready' &&
         typeof m.instance === 'string' &&
@@ -102,6 +111,11 @@ export function useSharedFrame(
         return
       }
       if (!frame || frame.instance !== m.instance) return
+      if (m.op === 'registered') {
+        frame.registered = true
+        frame.initialized = m.applied === true
+      }
+      if (m.op === 'loaded') frame.loaded = Date.now()
       if (m.op === 'closed') {
         close()
         return
@@ -169,6 +183,7 @@ export function frozen(resource: string, data: unknown): Snapshot | undefined {
     title: f.title,
     version: m.version,
     writable: m.writable === true,
+    description: typeof m.description === 'string' ? m.description.slice(0, 300) : undefined,
     json: m.json,
   }
 }
@@ -177,6 +192,107 @@ export async function readState(f: Frame) {
   if (!result) throw new Error(`${f.title} 状态不可用`)
   return result
 }
+// Built-in readers share the same page/instance/version checks as iframe apps.
+export function registerReader(panel: Presentation, read: () => object, patch: (value: unknown) => void) {
+  const f: Frame = {
+    resource: panel.resource,
+    title: panel.title,
+    instance: crypto.randomUUID(),
+    version: 0,
+    seen: new Map(),
+    win: window,
+    origin: location.origin,
+    registered: true,
+    native(op, m) {
+      if (frames.get(f.instance) !== f) throw Error('原页面已关闭')
+      if (op === 'patch') {
+        if (m.version !== f.version || !m.deadline || Date.now() > m.deadline) throw Error('原页面状态已变化')
+        patch(m.patch)
+        f.version++
+      }
+      return {
+        instance: f.instance,
+        version: f.version,
+        json: JSON.stringify(read()),
+        writable: true,
+        description: 'PDF reader: only page is writable (1-based file order); totalPages is read-only. Read the source PDF for page contents.',
+      }
+    },
+  }
+  const init = initialFor(panel.id)
+  if (init && Date.now() < init.deadline) {
+    try {
+      patch(init.patch)
+      f.initialized = true
+    } catch {
+      /* show reports the validation error through patch */
+    }
+  }
+  frames.set(f.instance, f)
+  return {
+    changed() {
+      f.version++
+      emit()
+    },
+    close() {
+      frames.delete(f.instance)
+      emit()
+    },
+  }
+}
+
+export type ShowRequest = {
+  id: string
+  session: string
+  resource: string
+  intent: string
+  initial: unknown
+  deadline: number
+}
+const launches = new Map<string, ShowRequest>()
+export function hasInitial(intent: string) {
+  return !!launches.get(intent)?.initial
+}
+function initialFor(intent: string) {
+  const m = launches.get(intent)
+  if (m?.initial) return { patch: m.initial, deadline: m.deadline }
+}
+export async function showResource(m: ShowRequest, open: () => Promise<Presentation>) {
+  let snapshot: Snapshot | undefined,
+    error = ''
+  launches.set(m.intent, m)
+  try {
+    const panel = await open()
+    if (!panel.handler || panel.handler === 'builtin:pdf') {
+      while (true) {
+        if (Date.now() > m.deadline) throw Error('未及时连接应用')
+        const f = Array.from(frames.values()).find((f) => f.resource === m.resource)
+        if (f?.registered) {
+          if (m.initial && !f.initialized) {
+            const before = await readState(f)
+            await call(f, 'patch', { patch: m.initial, version: before.version, deadline: m.deadline })
+          }
+          f.initialized = false
+          snapshot = await readState(f)
+          break
+        }
+        if (f?.loaded && Date.now() - f.loaded > 300) break
+        await new Promise((resolve) => setTimeout(resolve, 35))
+      }
+    }
+  } catch (e) {
+    error = String(e)
+  } finally {
+    launches.delete(m.intent)
+  }
+  const res = await fetch('/api/chat/state/' + m.id, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ page: page(), snapshot, error }),
+  })
+  if (res.ok && snapshot) consume(m.session, [snapshot])
+}
+
 export async function applyPatch(m: {
   instance: string
   session: string

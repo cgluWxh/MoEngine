@@ -82,7 +82,7 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
         text = s?.toString().trim(),
         node = s?.anchorNode
       const root = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(
-        '.turn-text,.doc-editor[data-source]',
+        '.turn-text,.doc-editor[data-source],.pdf-sheet[data-source]',
       )
       if (!s || !text || !s.rangeCount || !root?.contains(s.focusNode) || (!slots.chat && !slots.floating)) {
         set(undefined)

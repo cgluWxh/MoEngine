@@ -19,7 +19,9 @@ import {
 import { DropdownMenu } from 'radix-ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from '@/ui/toast'
-import { DocumentView, canCloseDocument } from './DocumentView'
+import { hasInitial } from './shared'
+import { BuiltinView } from './BuiltinApps'
+import { canCloseDocument } from './DocumentView'
 import { api } from '@/api/client'
 import { message, type Presentation } from './client'
 import './panel.css'
@@ -51,7 +53,7 @@ function AppFrame({ panel, ask, notices }: Pick<Props, 'panel' | 'ask'> & { noti
     const path = `/api/lite/apps/${encodeURIComponent(name)}/open?appId=${encodeURIComponent(appId)}${panel.standalone ? '' : '&tab=' + launchID}`
     void api<{ url: string }>('POST', path, undefined, { signal: controller.signal })
       .then(({ url }) => {
-        if (!controller.signal.aborted) setSrc(url)
+        if (!controller.signal.aborted) setSrc(hasInitial(launchID) ? url + '&init=1' : url)
       })
       .catch((e) => {
         if (!controller.signal.aborted) setError(message(e))
@@ -99,8 +101,8 @@ function TabContent({
   }
   return (
     <div className="tab-content" hidden={!active}>
-      {panel.markdown ? (
-        <DocumentView key={reload} panel={panel} active={active} />
+      {panel.handler || panel.markdown ? (
+        <BuiltinView key={reload} panel={panel} active={active} />
       ) : (
         <AppFrame key={reload} panel={panel} ask={ask} notices={notices} />
       )}
@@ -186,7 +188,7 @@ export function AppPanel({
           {tabs.map((t) => (
             <div key={t.resource} className={t === active || t.id === active.id ? 'current' : ''}>
               <button title={t.name} aria-pressed={t.id === active.id} onClick={() => select(t.resource)}>
-                {t.markdown ? <FileText size={15} /> : <Boxes size={15} />}
+                {t.handler ? <FileText size={15} /> : <Boxes size={15} />}
                 <span>
                   {t.projectId && tabs.some((other) => other !== t && other.projectId === t.projectId)
                     ? `${t.standalone ? '默认' : t.scope?.slice(0, 8)} · ${t.title}`
@@ -228,7 +230,7 @@ export function AppPanel({
                 <RefreshCw size={16} />
                 刷新
               </DropdownMenu.Item>
-              {!active.markdown && (
+              {!active.handler && (
                 <>
                   <DropdownMenu.Item onSelect={() => notices.fix(active.resource)}>
                     <Wrench size={16} />让 AI 修复
@@ -247,7 +249,7 @@ export function AppPanel({
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
       </header>
-      {!active.markdown && (
+      {!active.handler && (
         <form
           hidden
           method="post"

@@ -47,7 +47,19 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, invalid := range [][2]string{{markdownEditor, ""}, {"player", markdownEditor}, {"notes/a.md", "missing"}, {"clips/a.mp4", markdownEditor}} {
+		if err := h.presentWith(testID, invalid[0], false, invalid[1]); err == nil {
+			t.Fatalf("unexpected launch: %v", invalid)
+		}
+	}
+	before := h.panel(testID)
+	if err := h.presentWith(testID, "notes/a.md", false, markdownEditor); err != nil {
+		t.Fatal(err)
+	}
 	doc, tabs, _ := h.snapshot(testID)
+	if before.Handler != markdownEditor || before.Resource != doc.Resource || doc.Handler != markdownEditor || tabs[0].Handler != "" {
+		t.Fatal("handler changed file identity or attached to an application", tabs)
+	}
 	if len(tabs) != 2 || !doc.Markdown || doc.Root != "" || tabs[0].AppID == p.id() {
 		t.Fatal(tabs)
 	}
@@ -131,7 +143,7 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 	request("POST", origin+"/api/lite/sessions/other/reopen/"+app.AppID, console, "", 404)
 	request("POST", reopen+doc.AppID, console, "", 204)
 	restored := h.panel(testID)
-	if restored.ID == doc.ID || restored.AppID != doc.AppID {
+	if restored.ID == doc.ID || restored.AppID != doc.AppID || restored.Handler != markdownEditor {
 		t.Fatal(restored)
 	}
 	request("GET", origin+"/api/lite/document/"+restored.ID, console, "", 200)
@@ -149,4 +161,28 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	request("POST", reopen+app.AppID, console, "", 409)
+	h.workspace = func(string) string { return root }
+	for _, dir := range []string{"notes", "clips"} {
+		name := dir + "/paper.PDF"
+		if err := os.WriteFile(filepath.Join(root, name), []byte("%PDF-"+dir), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.show(testID, name); err != nil {
+			t.Fatal(err)
+		}
+		pdf := h.panel(testID)
+		if pdf.Handler != pdfReader || pdf.Markdown {
+			t.Fatal(pdf)
+		}
+		url := origin + "/api/lite/document/" + pdf.ID
+		res := request("GET", url, console, "bytes=5-9", 206)
+		if res.Body.String() != dir || res.Header().Get("Content-Type") != "application/pdf" {
+			t.Fatal(res)
+		}
+		request("PUT", url, console, "", 405)
+		request("GET", url+"?image=../outside.png", console, "", 404)
+	}
+	if h.show(testID, pdfReader) == nil {
+		t.Fatal("direct PDF launch")
+	}
 }

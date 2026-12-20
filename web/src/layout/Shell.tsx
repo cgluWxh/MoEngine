@@ -17,6 +17,7 @@ import {
 import { useMe } from '@/api/hooks'
 import { api, loginRedirect } from '@/api/client'
 import { ConsoleFrame } from './ConsoleFrame'
+import { builtinApps, BuiltinRows } from '@/chat/BuiltinApps'
 import { Entries, type Entry } from './Launcher'
 import { QuotaRing } from './QuotaRing'
 import { useNodes } from './useNodes'
@@ -125,7 +126,7 @@ export function Shell() {
     }
     const notification = page('通知', Bell, '/notifications')
     const apps = tool(
-      '应用',
+      '资源库',
       Boxes,
       () => {
         if (view !== undefined) {
@@ -221,6 +222,7 @@ export function Shell() {
       </>
     )
   }
+  const builtins = view === 1 ? builtinApps(term) : []
   const entries = (view === 2 ? records : view === 1 ? catalog : pinned).filter((t) =>
     t.title.toLowerCase().includes(term.trim().toLowerCase()),
   )
@@ -277,7 +279,7 @@ export function Shell() {
                   </>
                 )}
                 {(failed || !nodes.length) && <button onClick={remote.retry}>重新连接</button>}
-                <h2>应用</h2>
+                <h2>资源库</h2>
                 <button onClick={() => setView(1)}>全部应用</button>
                 <Entries items={pinned} open={open} />
               </>
@@ -300,7 +302,7 @@ export function Shell() {
       )}
       {view !== undefined && (
         <>
-          <button className="remote-mask" aria-label="关闭应用列表" onClick={() => setView(undefined)} />
+          <button className="remote-mask" aria-label="关闭资源库" onClick={() => setView(undefined)} />
           <aside className="remote-list">
             <header>
               {views.map((v, i) =>
@@ -314,11 +316,12 @@ export function Shell() {
                 <X size={17} />
               </button>
             </header>
-            <input placeholder="搜索应用" value={term} onChange={(e) => search(e.target.value)} />
+            <input placeholder={view === 2 ? '搜索展示记录' : '搜索应用'} value={term} onChange={(e) => search(e.target.value)} />
             <div className="overflow-auto">
               <Entries items={entries} open={open} pin={view === 2 ? undefined : pin} />
+              <BuiltinRows apps={builtins} />
               {error || cloud.error?.message}
-              {!entries.length && (
+              {!entries.length && !builtins.length && (
                 <p>
                   {view === 0 ? (
                     <button onClick={() => setView(1)}>还没有固定应用，查看全部应用</button>

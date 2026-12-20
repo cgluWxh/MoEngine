@@ -20,7 +20,9 @@ test('uploaded paths survive mixed quotes and drafts', () => {
     },
     { text: '引用' },
   ]
-  expect(parseMessage(serialize(draftParts(pack(parts)), '请阅读'))).toEqual({ parts, body: '请阅读' })
+  const text = serialize(draftParts(pack(parts)), '请阅读')
+  expect(text).toContain('[File: 笔记 1.pdf]\nLocal attachment: /home/user/')
+  expect(parseMessage(text)).toEqual({ parts, body: '请阅读' })
 })
 test('only complete attachment groups are folded', () => {
   for (const text of ['> hi\n\nbody', '[x]\n```json\n{bad}\n```\n\n---', 'a\n\n---\n\n> b'])

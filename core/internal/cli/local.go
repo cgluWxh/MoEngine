@@ -30,7 +30,7 @@ func localSource(name string) (string, error) {
 }
 func (c *Client) SetState(ctx context.Context, session, ref, patch string) error {
 	if session == "" || !json.Valid([]byte(patch)) {
-		return fmt.Errorf("需要 Lite 对话和有效 JSON 补丁")
+		return fmt.Errorf("A Lite conversation and a valid JSON patch are required.")
 	}
 	return c.call(ctx, "POST", "/api/lite/state", map[string]any{"session": session, "ref": ref, "patch": json.RawMessage(patch)}, nil)
 }
@@ -85,8 +85,8 @@ func (c *Client) LocalContext(ctx context.Context, session string) error {
 	fmt.Fprintln(c.Out, out.Text)
 	return nil
 }
-func (c *Client) Show(ctx context.Context, name, session string, refresh bool) error {
-	if ext := strings.ToLower(filepath.Ext(name)); ext != ".md" && ext != ".markdown" {
+func (c *Client) Show(ctx context.Context, name, session string, refresh bool, handler, state string) error {
+	if ext := strings.ToLower(filepath.Ext(name)); ext != ".md" && ext != ".markdown" && ext != ".pdf" {
 		var err error
 		name, err = localSource(name)
 		if err != nil {
@@ -96,10 +96,28 @@ func (c *Client) Show(ctx context.Context, name, session string, refresh bool) e
 	if session == "" {
 		return fmt.Errorf("请在 Lite 会话中执行，或用 --session UUID 指定目标会话")
 	}
-	if err := c.call(ctx, http.MethodPost, "/api/lite/show", map[string]any{"name": name, "session": session, "refresh": refresh}, nil); err != nil {
+	body := map[string]any{"name": name, "session": session, "refresh": refresh, "with": handler}
+	var result struct{ Message string }
+	var out any
+	if page := os.Getenv("MOE_CHAT_PAGE"); page != "" && session == os.Getenv("MOE_CHAT_SESSION") {
+		body["page"] = page
+		out = &result
+	}
+	if state != "" {
+		if !json.Valid([]byte(state)) {
+			return fmt.Errorf("--state requires a JSON object")
+		}
+		body["state"] = json.RawMessage(state)
+		out = &result
+	}
+	if err := c.call(ctx, http.MethodPost, "/api/lite/show", body, out); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.Out, "已向对话发送 %s 的展示请求。\n", name)
+	if result.Message != "" {
+		fmt.Fprintln(c.Out, result.Message)
+		return nil
+	}
+	fmt.Fprintf(c.Out, "Requested presentation of %s in the conversation.\n", name)
 	return nil
 }
 
@@ -125,7 +143,7 @@ func (c *Client) Host(ctx context.Context, arg string, remove bool, showIn strin
 		return err
 	}
 	if showIn != "" {
-		return c.Show(ctx, out.Name, showIn, false)
+		return c.Show(ctx, out.Name, showIn, false, "", "")
 	}
 	if remove {
 		fmt.Fprintf(c.Out, "已取消托管 %s，保留本地数据。\n", out.Name)
