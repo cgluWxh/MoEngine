@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -46,7 +47,12 @@ func TestUpload(t *testing.T) {
 	if data, err := os.ReadFile(a); err != nil || string(data) != "file" {
 		t.Fatal(err, string(data))
 	}
-	if st, err := os.Stat(a); err != nil || st.Mode().Perm() != 0600 {
+	// Windows reports writable files as 0666 regardless of Unix permission bits.
+	wantPerm := os.FileMode(0600)
+	if runtime.GOOS == "windows" {
+		wantPerm = 0666
+	}
+	if st, err := os.Stat(a); err != nil || st.Mode().Perm() != wantPerm {
 		t.Fatal(st, err)
 	}
 }

@@ -113,7 +113,7 @@ func TestMigrationAndConfirmedTopic(t *testing.T) {
 }
 
 func TestRelatedActions(t *testing.T) {
-	home, task := t.TempDir(), t.TempDir()
+	home, task := canonicalTempDir(t), canonicalTempDir(t)
 	db, err := openDB(filepath.Join(home, "lite.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestRepairRequiresConfirmation(t *testing.T) {
 }
 
 func TestFrameDiagnostics(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "demo.html")
+	file := filepath.Join(canonicalTempDir(t), "demo.html")
 	const prefix = "<!doctype html>\n<html><head>"
 	const doc = prefix + "<script>throw Error()</script>"
 	if err := os.WriteFile(file, []byte(doc), 0600); err != nil {

@@ -10,8 +10,18 @@ import (
 	"testing"
 )
 
+// Match stored paths even when Windows TEMP uses an 8.3 alias.
+func canonicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestSingleSourceAndHandoff(t *testing.T) {
-	home := t.TempDir()
+	home := canonicalTempDir(t)
 	db, e := openDB(filepath.Join(home, "lite.db"))
 	if e != nil {
 		t.Fatal(e)
