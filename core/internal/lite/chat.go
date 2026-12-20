@@ -42,6 +42,22 @@ type run struct {
 	seq      uint64
 }
 
+func (c *chat) sessionDir(id string) string {
+	c.mu.Lock()
+	var cwd string
+	if r := c.sessions[id]; r != nil {
+		cwd = r.Session.Cwd
+	}
+	c.mu.Unlock()
+	if cwd == "" {
+		cwd = c.index.Find(id).Cwd
+	}
+	if cwd == "" {
+		_ = c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&cwd)
+	}
+	return cwd
+}
+
 func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, gateway *hosts) func() {
 	m := metadata{db, home}
 	m.routes(mux)
@@ -54,19 +70,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 		gateway.states = c.states
 		c.notices.bridge = gateway.bridge
 		gateway.workspace = func(id string) string {
-			c.mu.Lock()
-			var cwd string
-			if r := c.sessions[id]; r != nil {
-				cwd = r.Session.Cwd
-			}
-			c.mu.Unlock()
-			if cwd != "" {
-				return cwd
-			}
-			if s := c.index.Find(id); s.Cwd != "" {
-				return s.Cwd
-			}
-			if c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&cwd) == nil && cwd != "" {
+			if cwd := c.sessionDir(id); cwd != "" {
 				return cwd
 			}
 			var raw string
@@ -79,7 +83,10 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 		mux.HandleFunc("POST /api/lite/ask/{action}", c.ask)
 	}
 	mux.HandleFunc("GET /api/chat/sessions", c.list)
+	mux.HandleFunc("PUT /api/chat/defaults", c.saveDefaults)
 	mux.HandleFunc("GET /api/chat/history/{id}", c.history)
+	mux.HandleFunc("GET /api/chat/tool/{id}/{call}", c.tool)
+	mux.HandleFunc("GET /api/chat/download/{id}", c.download)
 	mux.HandleFunc("GET /api/chat/events/{id}", c.events)
 	mux.HandleFunc("POST /api/chat/upload/{id}", m.upload)
 	mux.HandleFunc("POST /api/chat/send/{id}", c.send)
@@ -98,6 +105,42 @@ type summary struct {
 	Group     string `json:"group,omitempty"`
 	Kind      string `json:"kind,omitempty"`
 	Resources string `json:"resources,omitempty"`
+}
+
+type inference struct {
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+}
+
+type machineDefaults struct {
+	inference
+	AutoCompact int `json:"autoCompact"` // Zero inherits Claude Code's settings.
+}
+
+func (c *chat) defaults() machineDefaults {
+	d := machineDefaults{inference{"sonnet", "medium"}, 400_000}
+	c.get("inference", &d)
+	return d
+}
+
+func validInference(model, effort string) bool {
+	return slices.Contains([]string{"opus", "sonnet", "haiku"}, model) && slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, effort)
+}
+
+func (c *chat) saveDefaults(w http.ResponseWriter, r *http.Request) {
+	d := c.defaults()
+	if !decode(w, r, &d) {
+		return
+	}
+	if !validInference(d.Model, d.Effort) || !slices.Contains([]int{0, 200_000, 400_000, 600_000, 1_000_000}, d.AutoCompact) {
+		http.Error(w, "无效的模型、推理强度或压缩窗口", 400)
+		return
+	}
+	if err := c.put("inference", d); err != nil {
+		http.Error(w, "无法保存默认设置", 500)
+		return
+	}
+	w.WriteHeader(204)
 }
 
 func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
@@ -204,8 +247,25 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 	c.get("quota", &quota)
 	var dirs directoryHistory
 	c.get("recentDirs", &dirs)
-	respond(w, map[string]any{"items": items, "directory": c.defaultDir(), "home": c.home, "quota": quota, "dirs": dirs})
+	defaults := c.defaults()
+	respond(w, map[string]any{"defaults": defaults, "items": items, "directory": c.defaultDir(), "home": c.home, "quota": quota, "dirs": dirs})
 }
+func (c *chat) tool(w http.ResponseWriter, r *http.Request) {
+	id, call := r.PathValue("id"), r.PathValue("call")
+	if !validID.MatchString(id) || len(call) > 256 {
+		http.NotFound(w, r)
+		return
+	}
+	s := c.index.Find(id)
+	detail, err := claude.ReadTool(r.Context(), s.Path, call, r.URL.Query().Get("full") == "1")
+	if err != nil {
+		http.Error(w, "暂无工具记录，请稍后重试", 404)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, detail)
+}
+
 func (c *chat) history(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !validID.MatchString(id) {
@@ -241,7 +301,9 @@ func (c *chat) history(w http.ResponseWriter, r *http.Request) {
 	}
 	var win int
 	c.get("window:"+p.Model, &win)
-	respond(w, map[string]any{"page": p, "window": win, "session": s})
+	var last *inference
+	c.get("inference:"+id, &last)
+	respond(w, map[string]any{"last": last, "page": p, "window": win, "session": s})
 }
 func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
@@ -257,7 +319,7 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(c.home, id, q.States, p, nil) })
 }
 func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, commit func(*claude.Prompt) error) {
-	if p.Page != "" && !validID.MatchString(p.Page) || !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !slices.Contains([]string{"opus", "sonnet", "haiku"}, p.Model) || !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, p.Effort) {
+	if p.Page != "" && !validID.MatchString(p.Page) || !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !validInference(p.Model, p.Effort) {
 		http.Error(w, "请检查消息、模型和强度", 400)
 		return
 	}
@@ -306,6 +368,8 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 			delete(c.seen, k)
 		}
 	}
+	// Capture the user text before state and application context are prepended.
+	first := p.Text
 	if commit != nil {
 		if err := commit(&p); err != nil {
 			commandError(w, err.Error(), 409)
@@ -315,6 +379,12 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 	c.seen[key] = time.Now()
 	r := c.sessions[id]
 	if r == nil {
+		if s.Path == "" {
+			if strings.TrimSpace(first) == "" {
+				first = "图片"
+			}
+			_ = c.put("notice-title:"+id, projectTitle(dir, first))
+		}
 		r = &run{}
 		c.sessions[id] = r
 	}
@@ -331,6 +401,8 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 // start is called under mu; only the previous worker may hand off to a queued turn.
 func (c *chat) start(r *run, p claude.Prompt) {
 	s := r.Session
+	p.AutoCompact = c.defaults().AutoCompact
+	_ = c.put("inference:"+s.ID, inference{p.Model, p.Effort})
 	s.At = time.Now().UnixMilli()
 	r.Cut = 0
 	if found := c.index.Find(s.ID); found.Path != "" {
@@ -389,6 +461,16 @@ func (c *chat) start(r *run, p claude.Prompt) {
 			title := f.NamedTitle
 			if title == "" {
 				_ = c.db.QueryRow(`SELECT title FROM workspace_sessions WHERE session=?`, s.ID).Scan(&title)
+			}
+			if title == "" {
+				c.get("notice-title:"+s.ID, &title)
+			}
+			if title == "" {
+				first := f.FirstPrompt
+				if first == "" {
+					first = s.Title
+				}
+				title = projectTitle(s.Cwd, first)
 			}
 			c.notices.publish(c.ctx, s.ID, title, completionStatus(err, len(r.Queue) > 0))
 		}

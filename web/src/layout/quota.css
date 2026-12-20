@@ -1,3 +1,60 @@
+.machine-panel {
+  position: fixed;
+  inset: 0 auto 0 76px;
+  margin: auto 0;
+  width: min(340px, calc(100vw - 96px));
+  max-height: 90dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 12px 48px rgb(var(--shadow-rgb) / 16%);
+  font-size: 14px;
+}
+.machine-panel::backdrop { background: rgb(var(--shadow-rgb) / 12%); }
+.machine-panel > div { padding: 18px; }
+.machine-panel :is(header, label, button) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.machine-panel header { margin-bottom: 16px; }
+.machine-panel header div, .machine-switch span { flex: 1; overflow-wrap: anywhere; text-align: left; }
+.machine-panel small, .machine-panel legend, .machine-switch h2 {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.machine-panel :is(button, select) { cursor: pointer; padding: 8px; border-radius: 9px; }
+.machine-panel :is(button, select):hover, .machine-switch button[aria-pressed=true] { background: var(--brand-soft); }
+.machine-panel fieldset { margin-top: 16px; }
+.machine-panel label { justify-content: space-between; min-height: 42px; }
+.machine-panel select { color: var(--brand-strong); background: var(--surface); }
+.machine-switch { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+.machine-switch button { width: 100%; min-height: 42px; margin-top: 4px; }
+@media (max-width: 760px) {
+  .machine-panel {
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .machine-panel > div::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: -8px auto 12px;
+    background: var(--line);
+    border-radius: 4px;
+  }
+  .machine-panel select { font-size: 16px; }
+}
 .quota-ring {
   position: relative;
   z-index: 12;

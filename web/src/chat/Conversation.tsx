@@ -46,7 +46,7 @@ export function Conversation({
     [sending, setSending] = useState(false)
   const parts = draftParts(draft?.quote || '')
   const [choice, setChoice] = useState(''),
-    [effort, setEffort] = useState(() => localStorage.getItem('zergit.effort') || 'high')
+    [effortChoice, setEffort] = useState('')
   const attempt = useRef<{ key: string; cid: string } | undefined>(undefined)
   const run = snapshot?.run,
     page = history?.page,
@@ -56,11 +56,14 @@ export function Conversation({
   const cwd = fixed || draft?.cwd || overview.directory
   const model =
     choice ||
+    history?.last?.model ||
     preferredModel(history?.session.model || session?.model || '') ||
-    localStorage.getItem('zergit.model') ||
-    'opus'
+    overview.defaults.model
+  const effort = effortChoice || history?.last?.effort || overview.defaults.effort
   const used = run?.live.used || page?.used || 0,
-    win = snapshot?.window || history?.window || 0
+    modelWindow = snapshot?.window || history?.window || 0,
+    compactWindow = overview.defaults.autoCompact,
+    win = compactWindow ? Math.min(compactWindow, modelWindow || compactWindow) : modelWindow
   const ready = !!draft && !!history && !offline && !sending
   async function send(value: string) {
     if (!ready || !draft) return
@@ -162,8 +165,8 @@ export function Conversation({
               {draftError && <button onClick={flush}>重试保存</button>}
             </div>
           )}
-          <StateCards session={id} items={liveStates} disabled={sending} />
           <Composer
+            stateCards={liveStates.length > 0 && <StateCards session={id} items={liveStates} disabled={sending} />}
             session={id}
             title={title}
             cwd={cwd}
@@ -179,14 +182,8 @@ export function Conversation({
             setImages={setImages}
             model={model}
             effort={effort}
-            setModel={(v) => {
-              setChoice(v)
-              localStorage.setItem('zergit.model', v)
-            }}
-            setEffort={(v) => {
-              setEffort(v)
-              localStorage.setItem('zergit.effort', v)
-            }}
+            setModel={setChoice}
+            setEffort={setEffort}
             submit={send}
             reveal={reveal}
           >
@@ -199,10 +196,8 @@ export function Conversation({
               />
             )}
             {used > 0 && (
-              <small title={`上下文 ${used.toLocaleString()}${win ? ' / ' + win.toLocaleString() : ''}`}>
-                {win
-                  ? `${((100 * used) / win).toFixed(1)}%/${Math.round(win / 1000)}k`
-                  : `${(used / 1000).toFixed(1)}k`}
+              <small title={`当前上下文：${used.toLocaleString()}\n自动压缩窗口：${compactWindow ? compactWindow.toLocaleString() : '跟随 Claude Code'}\n模型上限：${modelWindow ? modelWindow.toLocaleString() : '未知'}`}>
+                {(used / 1000).toFixed(used < 10000 ? 1 : 0)}k{win ? `/${win / 1000}k` : ''}
               </small>
             )}
             {run?.id && (

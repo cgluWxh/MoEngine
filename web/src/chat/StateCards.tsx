@@ -30,11 +30,10 @@ export function StateCards({
   if (!items.length) return null
   return (
     <>
-      <div className="attachment-strip">
-        {items.map((item) => (
-          <div className="attachment" key={item.instance}>
+      {items.map((item) => (
+          <div className="attachment app-state" key={item.instance}>
             <button className="card-preview" onClick={() => void view(item)}>
-              <strong>{item.title} · 应用状态</strong>
+              <strong>应用状态 · {item.title}</strong>
               <span>
                 {'json' in item ? '已固定' : '发送时读取'}
                 {'writable' in item && !item.writable ? ' · 只读' : ''}
@@ -53,8 +52,7 @@ export function StateCards({
               <X size={13} />
             </button>
           </div>
-        ))}
-      </div>
+      ))}
       {error && <p className="z-error">{error}</p>}
       <dialog className="attachment-preview" ref={dialog}>
         <button title="关闭预览" onClick={() => dialog.current?.close()}>

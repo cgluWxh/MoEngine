@@ -7,6 +7,7 @@ import {
   Wrench,
   FileText,
   ExternalLink,
+  Download,
   Maximize2,
   Columns2,
   GripVertical,
@@ -23,7 +24,7 @@ import { hasInitial } from './shared'
 import { BuiltinView } from './BuiltinApps'
 import { canCloseDocument } from './DocumentView'
 import { api } from '@/api/client'
-import { message, type Presentation } from './client'
+import { downloadURL, message, type Presentation } from './client'
 import './panel.css'
 
 interface Props {
@@ -230,7 +231,14 @@ export function AppPanel({
                 <RefreshCw size={16} />
                 刷新
               </DropdownMenu.Item>
-              {!active.handler && (
+              {active.handler ? (
+                <DropdownMenu.Item asChild>
+                  <a href={downloadURL(active.id)} download>
+                    <Download size={16} />
+                    下载
+                  </a>
+                </DropdownMenu.Item>
+              ) : (
                 <>
                   <DropdownMenu.Item onSelect={() => notices.fix(active.resource)}>
                     <Wrench size={16} />让 AI 修复

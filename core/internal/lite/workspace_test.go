@@ -34,7 +34,18 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 	defer stores.Close()
 	mux := http.NewServeMux()
 	h := newHosts(metadata{db, home}, &loginGate{next: mux, login: t.Context(), cookie: "console"}, mux, stores)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	stop := routes(t.Context(), mux, db, home, h)
+	defer stop()
 	h.workspace = func(string) string { return root }
+	transcripts := filepath.Join(home, ".claude", "projects", "work")
+	if err := os.MkdirAll(transcripts, 0700); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := json.Marshal(map[string]string{"cwd": root})
+	if err := os.WriteFile(filepath.Join(transcripts, testID+".jsonl"), line, 0600); err != nil {
+		t.Fatal(err)
+	}
 	p, err := h.register(filepath.Join(home, "app"))
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +92,18 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 		return w
 	}
 	const console = "moe_zergit=console"
+	download := origin + "/api/chat/download/"
+	link := download + testID + "?path="
+	request("GET", link+"notes/a.md", "", "", 401)
+	request("GET", link+"../outside.png", console, "", 404)
+	request("GET", link+"notes", console, "", 404)
+	request("GET", link+"a%20b.png", console, "bytes=0-2", 206)
+	for _, u := range []string{link + "notes/a.md", download + doc.ID} {
+		got := request("GET", u, console, "", 200)
+		if got.Body.String() != "![图](../a%20b.png)" || got.Header().Get("Content-Disposition") != "attachment; filename=a.md" {
+			t.Fatal(got)
+		}
+	}
 	endpoint := origin + "/api/lite/document/" + doc.ID
 	request("GET", endpoint, "", "", 401)
 	tag := request("GET", endpoint, console, "", 200).Header().Get("ETag")
@@ -135,6 +158,8 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 	request("DELETE", origin+"/api/lite/tabs/"+app.ID, console, "", 204)
 	mux = http.NewServeMux()
 	h = newHosts(metadata{db, home}, &loginGate{next: mux, login: t.Context(), cookie: "console"}, mux, stores)
+	stopAfterRestart := routes(t.Context(), mux, db, home, h)
+	defer stopAfterRestart()
 	latest, entries, _ := h.snapshot(testID)
 	if latest.ID != "" || len(entries) != 2 || !entries[0].Closed || !entries[1].Closed {
 		t.Fatal("closed associations not restored", entries)
@@ -173,6 +198,10 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 		pdf := h.panel(testID)
 		if pdf.Handler != pdfReader || pdf.Markdown {
 			t.Fatal(pdf)
+		}
+		file := request("GET", download+pdf.ID, console, "", 200)
+		if file.Body.String() != "%PDF-"+dir || file.Header().Get("Content-Disposition") != "attachment; filename=paper.PDF" {
+			t.Fatal(file)
 		}
 		url := origin + "/api/lite/document/" + pdf.ID
 		res := request("GET", url, console, "bytes=5-9", 206)

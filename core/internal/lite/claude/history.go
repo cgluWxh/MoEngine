@@ -16,19 +16,22 @@ import (
 )
 
 type Block struct {
+	ToolID string   `json:"toolId,omitempty"`
+	Failed bool     `json:"failed,omitempty"`
 	Kind   string   `json:"kind"`
 	Text   string   `json:"text"`
 	At     string   `json:"at,omitempty"`
 	Images []string `json:"images,omitempty"`
 }
 type Session struct {
-	ID         string `json:"id"`
-	Path       string `json:"-"`
-	Title      string `json:"title"`
-	NamedTitle string `json:"-"` // Never use the first prompt as a notification title.
-	Cwd        string `json:"cwd"`
-	Model      string `json:"model"`
-	At         int64  `json:"at"`
+	ID          string `json:"id"`
+	Path        string `json:"-"`
+	Title       string `json:"title"`
+	NamedTitle  string `json:"-"` // Explicit or AI-generated title, distinct from the prompt preview.
+	FirstPrompt string `json:"-"`
+	Cwd         string `json:"cwd"`
+	Model       string `json:"model"`
+	At          int64  `json:"at"`
 }
 type Page struct {
 	Items  []Block `json:"items"`
@@ -46,30 +49,16 @@ type usage struct {
 func (u usage) tokens() int { return u.Input + u.Read + u.Created + u.Output }
 
 type part struct {
-	Type, Text, Name string
-	Input            struct {
-		FilePath                          string `json:"file_path"`
-		Description, Pattern, Path, Query string
-	}
-	Source struct {
+	Type, Text, Name, ID string
+	ToolID               string `json:"tool_use_id"`
+	Failed               bool   `json:"is_error"`
+	Input                toolInput
+	Source               struct {
 		Media string `json:"media_type"`
 		Data  string
 	}
 }
 
-func (p part) tool() string {
-	in := p.Input
-	name := map[string]string{"Read": "读取", "Write": "写入", "Edit": "编辑", "Bash": "执行命令", "Grep": "搜索", "Glob": "查找文件", "WebSearch": "网页搜索", "Agent": "子任务"}[p.Name]
-	if name == "" {
-		name = p.Name
-	}
-	for _, v := range []string{in.Description, in.FilePath, in.Pattern, in.Path, in.Query} {
-		if v != "" {
-			return name + " · " + Short(v, 140)
-		}
-	}
-	return name
-}
 func Short(s string, n int) string {
 	s = strings.TrimSpace(s)
 	for i := range s {
@@ -127,7 +116,7 @@ func (r record) blocks(images bool) []Block {
 					out = append(out, Block{Kind: "assistant", Text: p.Text, At: r.Timestamp})
 				}
 			case "tool_use", "server_tool_use":
-				out = append(out, Block{Kind: "tool", Text: p.tool(), At: r.Timestamp})
+				out = append(out, Block{Kind: "tool", ToolID: p.ID, Text: p.tool(), At: r.Timestamp})
 			}
 		}
 		return out
@@ -219,6 +208,7 @@ func Read(path string, end int64) (Page, error) {
 		return page, err
 	}
 	page.Before = start
+	failed := map[string]bool{}
 	haveUsage := false
 	for len(data) > 0 {
 		chunk := bytes.TrimSuffix(data, []byte{'\n'})
@@ -241,7 +231,19 @@ func Read(path string, end int64) (Page, error) {
 		if r.Subtype == "compact_boundary" {
 			haveUsage = true
 		}
+		if r.Type == "user" && bytes.Contains(r.Message.Content, []byte(`"is_error"`)) {
+			var results []part
+			_ = json.Unmarshal(r.Message.Content, &results)
+			for _, p := range results {
+				if p.ToolID != "" && p.Failed {
+					failed[p.ToolID] = true
+				}
+			}
+		}
 		blocks := r.blocks(true)
+		for i := range blocks {
+			blocks[i].Failed = failed[blocks[i].ToolID]
+		}
 		slices.Reverse(blocks)
 		page.Items = append(page.Items, blocks...)
 		if len(page.Items) >= 150 {
@@ -324,6 +326,10 @@ func (i *Index) describe(path string) Session {
 			}
 			if s.Title == "" && r.Type == "user" {
 				if b := r.blocks(false); len(b) > 0 {
+					s.FirstPrompt = strings.Join(strings.Fields(b[0].Text), " ")
+					if len(s.FirstPrompt) > 64 {
+						s.FirstPrompt = Short(s.FirstPrompt, 64)
+					}
 					s.Title = Short(b[0].Text, 110)
 				}
 			}

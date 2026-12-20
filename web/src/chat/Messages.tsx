@@ -1,9 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ChevronRight, Copy, Quote, Terminal } from 'lucide-react'
 import DOMPurify from 'dompurify'
+import { sizeTables } from './tableWidth'
 import { protectMath, typeset } from './math'
 import { createMarkdown, esc } from './vendor/markdown.js'
-import type { Block } from './client'
+import { downloadURL, type Block } from './client'
+import { ToolDialog } from './ToolDialog'
 import { Cards, useQuote } from './AttachmentCards'
 import { parseMessage } from './attachments'
 
@@ -15,10 +17,38 @@ const hooks = {
   code: (text: string, lang: string) =>
     `<section><header>${esc(lang) || 'code'}<button type="button">复制</button></header><pre><code>${text}</code></pre></section>`,
 }
-const md = createMarkdown(hooks)
+const md = createMarkdown({
+  ...hooks,
+  link(label, href) {
+    if (/^(?:[a-z][\w+.-]*:|[/#?])/i.test(href)) return hooks.link(label, href)
+    let path = href.split(/[?#]/)[0]
+    try { path = decodeURIComponent(path) } catch { /* literal percent in a filename */ }
+    path = path.replace(/^(?:\.\/)+/, '')
+    if (!path || path.endsWith('/') || path.includes('\\') || path.split('/').includes('..')) return label
+    return `<a data-file="${esc(path)}">${label}</a>`
+  },
+})
+
+function wireDownloads(fragment: DocumentFragment, session: string) {
+  for (const a of fragment.querySelectorAll<HTMLAnchorElement>('a[data-file]')) {
+    const path = a.dataset.file!
+    a.href = downloadURL(session, path)
+    a.download = path.split('/').pop()!
+    a.title = path
+    const boundary = (node: ChildNode | null, before: boolean) => {
+      while (node?.nodeType === Node.TEXT_NODE && !node.textContent?.trim()) {
+        node = before ? node.previousSibling : node.nextSibling
+      }
+      return !node || node.nodeName === 'BR'
+    }
+    if (a.parentElement?.tagName === 'P' && boundary(a.previousSibling, true) && boundary(a.nextSibling, false)) {
+      a.className = 'file-download'
+    }
+  }
+}
 // agent-mini renders the accumulated reply even while a fence is incomplete.
 // Do not interpret its special choices blocks until we have a choices UI.
-export function render(text: string, image?: (alt: string, href: string) => string) {
+export function render(text: string, image?: (alt: string, href: string) => string, session?: string) {
   const renderer = image
     ? createMarkdown({ ...hooks, image, heading: (level, html) => `<h${level}>${html}</h${level}>` })
     : md
@@ -58,7 +88,11 @@ export function render(text: string, image?: (alt: string, href: string) => stri
       ALLOWED_URI_REGEXP: /^https?:\/\//i,
     },
   )
-  if (fragment) typeset(fragment, math)
+  if (fragment) {
+    if (session) wireDownloads(fragment, session)
+    sizeTables(fragment)
+    typeset(fragment, math)
+  }
   return fragment
 }
 export async function copy(text: string, button: HTMLElement) {
@@ -75,12 +109,16 @@ export async function copy(text: string, button: HTMLElement) {
   }
 }
 const Message = memo(function Message({
+  session,
   kind,
   text,
   images,
-  count,
+  foldable,
+  stopFollow,
 }: {
-  count: number
+  session: string
+  foldable: boolean
+  stopFollow: () => void
   kind: Block['kind']
   text: string
   images?: string[]
@@ -88,6 +126,10 @@ const Message = memo(function Message({
   const quote = useQuote()
   const parsed = kind === 'user' ? parseMessage(text) : undefined
   const markdown = useRef<HTMLDivElement>(null)
+  const [long, setLong] = useState(false)
+  const [opened, setOpened] = useState<string>()
+  const expanded = opened === text
+  const lines = kind === 'user' ? 10 : 30
   useLayoutEffect(() => {
     if (!markdown.current) return
     if (kind === 'user') {
@@ -96,24 +138,31 @@ const Message = memo(function Message({
       fragment.append(math.source)
       typeset(fragment, math)
       markdown.current.replaceChildren(fragment)
-    } else markdown.current.replaceChildren(render(text) ?? text)
-  }, [text, kind])
-  if (kind === 'tool')
-    return (
-      <div className="tool-line">
-        <Terminal size={14} />
-        <span>{text}</span>
-        {count > 1 && <small className="shrink-0 whitespace-nowrap">×{count}</small>}
-      </div>
-    )
+    } else markdown.current.replaceChildren(render(text, undefined, session) ?? text)
+  }, [text, kind, session])
+  useLayoutEffect(() => {
+    const body = markdown.current
+    if (!foldable || !body) return
+    function measure() {
+      if (!body?.clientWidth) return
+      const height = parseFloat(getComputedStyle(body.parentElement!).lineHeight)
+      setLong(body.offsetHeight > (lines + 1) * height)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [text, foldable, lines])
   if (kind === 'compact') return <div className="compact-line">{text}</div>
   if (kind === 'error') return <div className="z-error">{text}</div>
   return (
     <article className={'turn ' + kind}>
       <div className="turn-text">
         {parsed && <Cards parts={parsed.parts} images={images} />}
+        <div className={foldable && long && !expanded ? 'message-body clipped' : 'message-body'}
+          style={{ '--preview-lines': lines } as React.CSSProperties}>
         {kind === 'user' ? (
-          <span ref={markdown} />
+          <div ref={markdown} />
         ) : (
           <div
             className="z-md"
@@ -124,7 +173,18 @@ const Message = memo(function Message({
             ref={markdown}
           />
         )}
+        </div>
       </div>
+      {foldable && long && (
+        <button className="message-toggle" aria-expanded={expanded} onClick={(e) => {
+          stopFollow()
+          const turn = e.currentTarget.closest('article')!
+          setOpened(expanded ? undefined : text)
+          if (expanded) requestAnimationFrame(() => turn.scrollIntoView({block:'nearest'}))
+        }}>
+          <ChevronRight size={14} />{expanded ? '收起' : '展开全文'}
+        </button>
+      )}
       <footer>
         <button title="复制" onClick={(e) => void copy(text, e.currentTarget)}>
           <Copy size={14} />
@@ -187,17 +247,24 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
   }
   const history = expanded || split < 1 ? items : items.slice(split)
   const blocks = history.concat(live)
-  const rows = []
-  for (let i = 0; i < blocks.length; ) {
-    const b = blocks[i]
+  const [tool, setTool] = useState<Block>()
+  const latestUser = blocks.map(b => b.kind).lastIndexOf('user')
+  const stopFollow = useCallback(() => { follow.current = false }, [])
+  const rows = blocks.map((b, i) => {
     const key = i < history.length ? `h${i}` : `l${i - history.length}`
-    let end = i + 1
-    if (b.kind === 'tool') {
-      while (blocks[end]?.kind === 'tool' && blocks[end].text === b.text) end++
-    }
-    rows.push(<Message key={key} kind={b.kind} images={b.images} text={b.text} count={end - i} />)
-    i = end
-  }
+    if (b.kind !== 'tool') return <Message key={key} session={id} kind={b.kind} images={b.images} text={b.text}
+      foldable={b.kind === 'user' || (b.kind === 'assistant' && i < latestUser && i < history.length)}
+      stopFollow={stopFollow} />
+    const [action, ...rest] = b.text.split(' ')
+    return (
+      <button key={key} className="tool-line" disabled={!b.toolId} onClick={() => setTool(b)}>
+        <Terminal size={14} />
+        <span>{action}</span>
+        <code>{rest.join(' ')}</code>
+        {b.failed && <small className="z-error">失败</small>}
+      </button>
+    )
+  })
   return (
     <div
       className="messages"
@@ -259,6 +326,10 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
           </div>
         )}
       </div>
+      {tool?.toolId && (
+        <ToolDialog session={id} call={tool.toolId} title={tool.text.split(' ')[0]}
+          copy={copy} close={() => setTool(undefined)} />
+      )}
       {away && (
         <button
           className="to-bottom"

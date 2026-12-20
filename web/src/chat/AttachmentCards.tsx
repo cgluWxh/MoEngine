@@ -189,11 +189,13 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
 }
 
 export function Cards({
+  leading,
   parts,
   images = [],
   change,
   removeImage,
 }: {
+  leading?: ReactNode
   parts: Attachment[]
   images?: string[]
   change?: (parts: Attachment[]) => void
@@ -204,11 +206,12 @@ export function Cards({
   useLayoutEffect(() => {
     if (preview) dialog.current?.showModal()
   }, [!!preview])
-  if (!parts.length && !images.length) return null
+  if (!leading && !parts.length && !images.length) return null
   const a = preview?.part
   return (
     <>
       <div className="attachment-strip">
+        {leading}
         {parts.map((part, i) => (
           <div className="attachment" key={i}>
             <button className="card-preview" onClick={() => open({ index: i, part })}>

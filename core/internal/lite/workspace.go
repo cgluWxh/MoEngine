@@ -99,6 +99,34 @@ func siteID(p project, root string) string {
 	sum := sha256.Sum256([]byte(p.id() + "\x00" + root))
 	return fmt.Sprintf("m-%x", sum[:12])
 }
+
+// Chat links resolve against the conversation directory. A document tab can
+// download only the file it already displays, even after switching conversations.
+func (c *chat) download(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var root, name string
+	if validID.MatchString(id) {
+		name = r.URL.Query().Get("path")
+		root, _ = filepath.EvalSymlinks(c.sessionDir(id))
+		if c.hosts == nil || !c.hosts.readableRoot(root) {
+			http.NotFound(w, r)
+			return
+		}
+	} else if c.hosts != nil {
+		c.hosts.mu.Lock()
+		t, ok := c.hosts.findTab(id)
+		c.hosts.mu.Unlock()
+		if ok && (t.Handler == pdfReader || t.Handler == markdownEditor) {
+			root, name = t.Root, t.Name
+		}
+	}
+	if root == "" || name == "" {
+		http.NotFound(w, r)
+		return
+	}
+	serveFile(w, r, root, name, false, true)
+}
+
 func (h *hosts) document(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	t, ok := h.findTab(r.PathValue("id"))
@@ -259,6 +287,10 @@ func openLocal(root, name string) (*os.File, error) {
 	return f, nil
 }
 func serveLocal(w http.ResponseWriter, r *http.Request, root, name string, console bool) {
+	serveFile(w, r, root, name, console, false)
+}
+
+func serveFile(w http.ResponseWriter, r *http.Request, root, name string, console, download bool) {
 	if r.Method != "GET" && r.Method != "HEAD" {
 		w.WriteHeader(405)
 		return
@@ -275,6 +307,10 @@ func serveLocal(w http.ResponseWriter, r *http.Request, root, name string, conso
 		return
 	}
 	header := w.Header()
+	if download {
+		header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(name)}))
+		header.Set("Content-Type", "application/octet-stream")
+	}
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'none'")
 	header.Set("Cross-Origin-Resource-Policy", "same-origin")

@@ -15,6 +15,7 @@ export type Scene = {
   menu?: string
   attention: boolean
   quota: Overview['quota']
+  defaults: Overview['defaults']
   apps: Entry[]
   empty: boolean
 }

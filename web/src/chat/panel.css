@@ -186,6 +186,14 @@
   height: auto;
   border-radius: 8px;
 }
+.panel-doc .milkdown-image-block > .image-wrapper {
+  max-width: 100%;
+  min-width: 0;
+}
+.panel-doc .milkdown-image-block > .image-wrapper img {
+  min-height: 0;
+  object-fit: contain;
+}
 .panel-doc pre {
   overflow: auto;
 }

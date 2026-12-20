@@ -20,6 +20,7 @@ import { ConsoleFrame } from './ConsoleFrame'
 import { builtinApps, BuiltinRows } from '@/chat/BuiltinApps'
 import { Entries, type Entry } from './Launcher'
 import { QuotaRing } from './QuotaRing'
+import { MachinePanel } from './MachinePanel'
 import { useNodes } from './useNodes'
 import './remote.css'
 
@@ -185,8 +186,7 @@ export function Shell() {
                   setView(undefined)
                   go()
                   send('dismiss')
-                  if (nodes.length > 1 || !scene || failed) choose(true)
-                  else act({ type: 'preferences' })
+                  choose(true)
                 }}
               />
             </>
@@ -231,7 +231,40 @@ export function Shell() {
     <ConsoleFrame workspace={work} account={{ name: me.data?.username ?? '…', logout }} toolbar={toolbar}>
       <div className="remote-stage" hidden={!work}>
         {remote.frames}
-        {!remote.pairing && (!scene || next || failed || chooser) && (
+        {work && chooser && current && scene && !next && !failed && !remote.pairing && (
+          <MachinePanel
+            key={current.key}
+            name={remote.label(current.node)}
+            connection={current.node.id === remote.near ? '已连接 · 直连' : '已连接 · 远程'}
+            quota={scene.quota}
+            defaults={scene.defaults}
+            close={() => choose(false)}
+            settings={() => act({ type: 'preferences' })}
+            save={(defaults) => new Promise<void>((resolve, reject) => {
+              const { port1, port2 } = new MessageChannel()
+              const timeout = window.setTimeout(() => { port1.close(); reject() }, 10000)
+              port1.onmessage = ({ data }) => {
+                clearTimeout(timeout)
+                port1.close()
+                if (data === true) resolve()
+                else reject()
+              }
+              current.frame.current?.contentWindow?.postMessage({ type: 'moe.defaults', defaults }, current.origin, [port2])
+            })}
+          >
+            {nodes.some(n => n.id !== current.node.id) && <section className="machine-switch">
+              <h2>切换机器</h2>
+              {nodes.map(n => (
+                <button key={n.id} aria-pressed={n.id === current.node.id}
+                  onClick={() => n.id === current.node.id ? choose(false) : remote.connect(n)}>
+                  <Monitor size={16} /><span>{remote.label(n)}</span>
+                  <small>{n.id === remote.near ? '直连' : '远程'}{n.id === current.node.id && ' ✓'}</small>
+                </button>
+              ))}
+            </section>}
+          </MachinePanel>
+        )}
+        {!remote.pairing && (!scene || next || failed) && (
           <section className="remote-fallback">
             {connecting && !chooser ? (
               <>
@@ -265,23 +298,7 @@ export function Shell() {
                     </button>
                   </div>
                 ))}
-                {current && !failed && (
-                  <>
-                    <h2>当前工作台</h2>
-                    <button
-                      onClick={() => {
-                        choose(false)
-                        act({ type: 'preferences' })
-                      }}
-                    >
-                      当前工作台设置与额度
-                    </button>
-                  </>
-                )}
                 {(failed || !nodes.length) && <button onClick={remote.retry}>重新连接</button>}
-                <h2>资源库</h2>
-                <button onClick={() => setView(1)}>全部应用</button>
-                <Entries items={pinned} open={open} />
               </>
             )}
           </section>

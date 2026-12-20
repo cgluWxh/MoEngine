@@ -8,7 +8,6 @@ import {
   Boxes,
   ChevronUp,
   MessageSquare,
-  Settings,
   X,
   LogOut,
   Pin,
@@ -17,20 +16,12 @@ import {
   Search,
 } from 'lucide-react'
 import { client, displayPath, type Overview } from './client'
-import { Quota, QuotaRing as SharedQuotaRing } from '@/layout/QuotaRing'
+import { QuotaRing } from '@/layout/QuotaRing'
+import { MachinePanel } from '@/layout/MachinePanel'
 import { Workbench, type Surface, type ListProps } from './Workbench'
 import { DirectoryPicker } from './DirectoryPicker'
 import './lite.css'
 
-function QuotaRing() {
-  const { data } = useQuery({
-    queryKey: [client.base, 'sessions'],
-    queryFn: client.list,
-    refetchInterval: (query) => (query.state.data?.items.some((s) => s.running) ? 30_000 : false),
-  })
-  const q = data?.quota
-  return <SharedQuotaRing quota={q} />
-}
 function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) {
   const [search, setSearch] = useState(''),
     [archive, setArchive] = useState(false),
@@ -179,7 +170,6 @@ function Preferences({ core }: { core?: string }) {
         />
       )}
       <p className="z-error">{failure || error?.message}</p>
-      {data && <Quota quota={data.quota} />}
       {!core && (
         <button className="z-primary" onClick={logoutLocal}>
           <LogOut size={16} />
@@ -194,6 +184,15 @@ export default function Lite({ core }: { core?: string }) {
   const [surface, setSurface] = useState<Surface>()
   const settings = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
+  const [panel, showPanel] = useState(false)
+  const { data, refetch } = useQuery({
+    queryKey: [client.base, 'sessions'], queryFn: client.list, enabled: !core,
+    refetchInterval: (query) => (query.state.data?.items.some((s) => s.running) ? 30_000 : false),
+  })
+  function openSettings() {
+    setOpen(true)
+    settings.current?.showModal()
+  }
   const route = pathname.startsWith('/chat/') ? pathname.slice(6) : ''
   useEffect(() => {
     if (!core) return
@@ -243,19 +242,7 @@ export default function Lite({ core }: { core?: string }) {
           )
         })}
         {!mobile && <div className="flex-1" />}
-        <QuotaRing />
-        <button
-          className="lite-tool lite-settings"
-          aria-label="设置"
-          title="设置"
-          onClick={() => {
-            setOpen(true)
-            settings.current?.showModal()
-          }}
-        >
-          <Settings size={19} />
-          <span>设置</span>
-        </button>
+        <QuotaRing quota={data?.quota} onOpen={() => data ? showPanel(true) : openSettings()} />
       </>
     )
   }
@@ -269,6 +256,9 @@ export default function Lite({ core }: { core?: string }) {
           list={(props) => <SessionList {...props} />}
         />
       </div>
+      {panel && data && <MachinePanel name="本机" connection="已连接 · 直连" quota={data.quota}
+        defaults={data.defaults} close={() => showPanel(false)} settings={openSettings}
+        save={async (defaults) => { await client.saveDefaults(defaults); await refetch() }} />}
       <dialog
         ref={settings}
         className="z-dialog local-settings"

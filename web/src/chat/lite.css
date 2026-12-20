@@ -398,6 +398,22 @@
   width: fit-content;
   border-radius: 18px 18px 4px 18px;
 }
+.message-body > div {
+  display: flow-root;
+}
+.message-body.clipped {
+  max-height: calc(var(--preview-lines) * 1lh);
+  overflow: clip;
+  mask-image: linear-gradient(black calc(100% - 1.5lh), transparent);
+}
+.zergit .turn .message-toggle {
+  padding: 5px 7px;
+  font-size: 13px;
+  color: var(--brand-strong);
+  gap: 3px;
+}
+.message-toggle[aria-expanded='true'] svg { transform: rotate(-90deg); }
+.message-toggle[aria-expanded='false'] svg { transform: rotate(90deg); }
 .turn img {
   max-height: 350px;
   max-width: 100%;
@@ -420,6 +436,35 @@
   content: '已复制';
   font-size: 11px;
 }
+.zergit button.tool-line {
+  max-width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.tool-line > :not(code) { flex: none; }
+.tool-line code { overflow: hidden; text-overflow: ellipsis; }
+.zergit button.tool-line:enabled:hover { color: var(--ink-soft); }
+.z-dialog.tool-detail[open] {
+  width: min(92vw, 760px);
+  height: auto;
+  max-height: 85dvh;
+  overflow-wrap: anywhere;
+}
+.tool-detail > div { overflow: auto; }
+.tool-detail pre {
+  white-space: pre-wrap;
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.tool-detail pre :is(.added, .removed) { display: block; }
+.tool-detail .added { background: #16a34a22; }
+.tool-detail .removed { background: #dc262622; }
+.tool-detail button { color: var(--brand-strong); }
 .tool-line,
 .z-status {
   display: flex;
@@ -528,7 +573,12 @@
   gap: 0.6em;
   margin: 0.23em 0;
 }
-.z-md .li b {
+.z-md .li > span {
+  min-width: 0;
+}
+.z-md .li > b {
+  flex: none;
+  white-space: nowrap;
   background: none;
   font-weight: 500;
   color: var(--brand-strong);
@@ -537,6 +587,30 @@
   color: var(--brand-strong);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+.z-md a.file-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  min-height: 42px;
+  margin: 3px 0;
+  padding: 8px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  text-decoration: none;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.z-md a.file-download:hover { background: var(--brand-soft); }
+.z-md a.file-download::after {
+  content: '';
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 :is(.z-md, .doc-editor .milkdown .ProseMirror) blockquote {
   border-left: 3px solid var(--line-strong);
@@ -575,8 +649,29 @@
   padding: 0;
   background: none;
 }
-.z-md .tw {
-  overflow: auto;
+.z-md .tw,
+.doc-editor .milkdown .milkdown-table-block .table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.z-md .tw > table,
+.doc-editor .milkdown .ProseMirror .table-wrapper > table.children {
+  width: 100%;
+  min-width: calc(140px * var(--md-columns, 1));
+  table-layout: auto;
+}
+@supports (animation-timeline: scroll(self inline)) {
+  .z-md .tw,
+  .doc-editor[data-source] .milkdown .table-wrapper {
+    animation: table-edge linear both;
+    animation-timeline: scroll(self inline);
+  }
+  @keyframes table-edge {
+    0%, 96% { mask-image: linear-gradient(to right, black calc(100% - 14px), transparent); }
+    100% { mask-image: none; }
+  }
 }
 :is(.z-md, .doc-editor .milkdown .ProseMirror) table {
   font-size: 14px;

@@ -315,6 +315,7 @@ export function Workbench({ core, route, surface, list }: Props) {
           attention,
           menu: popup === 'chats' ? 'chat' : popup,
           quota: overview.quota,
+          defaults: overview.defaults,
           apps,
           empty: !active && !id,
         },
@@ -327,6 +328,14 @@ export function Workbench({ core, route, surface, list }: Props) {
     function receive(e: MessageEvent) {
       if (e.source !== parent || e.origin !== core) return
       const m = e.data
+      if (m?.type === 'moe.defaults' && e.ports[0]) {
+        const reply = e.ports[0]
+        void client.saveDefaults(m.defaults).then(() => {
+          refresh()
+          reply.postMessage(true)
+        }, () => reply.postMessage(false))
+        return
+      }
       if (m?.type === 'moe.visibility') {
         setBackground(!m.visible)
         return
@@ -439,8 +448,7 @@ export function Workbench({ core, route, surface, list }: Props) {
     busy: !!member?.running,
     paused: false,
     offline: false,
-    model: localStorage.getItem('zergit.model') || 'opus',
-    effort: localStorage.getItem('zergit.effort') || 'high',
+    ...overview.defaults,
     ...(currentID === id ? status : undefined),
     refresh: () => {
       refresh()

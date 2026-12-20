@@ -376,15 +376,15 @@ function FloatingComposer({
         </button>
       </header>
       {request.stateError && <p role="alert">{request.stateError}，将不带状态发送</p>}
-      {shared && (
-        <StateCards
-          session={target}
-          items={[shared]}
-          disabled={sending}
-          remove={() => setShared(undefined)}
-        />
-      )}
       <Composer
+        stateCards={shared && (
+          <StateCards
+            session={target}
+            items={[shared]}
+            disabled={sending}
+            remove={() => setShared(undefined)}
+          />
+        )}
         session={rec ? target : undefined}
         floating
         text={text}

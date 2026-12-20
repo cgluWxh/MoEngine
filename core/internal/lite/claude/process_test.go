@@ -12,6 +12,7 @@ import (
 func TestLiveToolAndOutput(t *testing.T) {
 	dir := t.TempDir()
 	const script = `#!/bin/sh
+case " $* " in *" --autocompact 400000 "*) ;; *) exit 1 ;; esac
 cat >/dev/null
 cat <<'EOF'
 {"type":"stream_event","event":{"type":"message_start"}}
@@ -29,7 +30,7 @@ EOF
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	var states []Progress
-	err := Run(context.Background(), Session{Cwd: dir}, Prompt{}, func(p Progress) {
+	err := Run(context.Background(), Session{Cwd: dir}, Prompt{AutoCompact: 400000}, func(p Progress) {
 		states = append(states, p)
 	}, nil, nil)
 	if err != nil {

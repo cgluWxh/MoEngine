@@ -4,6 +4,93 @@
   display: flex;
   flex-direction: column;
   background: var(--surface-2);
+  container-type: inline-size;
+}
+.pdf-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.zergit .pdf-controls button[aria-pressed='true'] {
+  background: var(--surface-2);
+  color: var(--brand-strong);
+}
+.zergit button.pdf-dismiss {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.zergit button.pdf-dismiss:hover:not(:disabled) {
+  background: transparent;
+}
+.pdf-thumbs {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 130px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 2;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  box-shadow: var(--shadow-lift);
+}
+.zergit .pdf-thumbs button {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  gap: 4px;
+  padding: 4px;
+  color: var(--muted);
+}
+.pdf-thumbs button > div {
+  width: 96px;
+  height: 124px;
+  display: grid;
+  place-items: center;
+}
+.pdf-thumbs canvas {
+  max-width: 96px;
+  max-height: 124px;
+  box-shadow: 0 1px 4px #0003;
+}
+.pdf-thumbs [aria-current] canvas {
+  outline: 2px solid var(--brand-strong);
+}
+.zergit .pdf-thumbs [aria-current] {
+  background: var(--surface-2);
+  color: var(--brand-strong);
+}
+.pdf-scroll.pdf-hand {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pdf-scroll.pdf-hand.dragging {
+  cursor: grabbing;
+}
+.pdf-hand .textLayer {
+  pointer-events: none;
+}
+@container (max-width: 380px) {
+  .pdf-reader .pdf-controls {
+    gap: 1px;
+    padding: 4px 1px;
+  }
+  .zergit .pdf-controls button {
+    padding: 7px 4px;
+  }
+  .pdf-controls input[aria-label] {
+    width: 3.3em;
+  }
 }
 .pdf-controls {
   display: flex;
@@ -33,6 +120,8 @@
   flex: 1;
   min-height: 0;
   overscroll-behavior: contain;
+  min-width: 0;
+  touch-action: pan-x pan-y;
   padding: 8px;
 }
 .pdf-sheet {
@@ -56,10 +145,15 @@
   overflow: clip;
   line-height: 1;
   text-align: initial;
+  -webkit-text-size-adjust: none;
   text-size-adjust: none;
+  letter-spacing: normal;
+  word-spacing: normal;
+  font-weight: normal;
+  font-style: normal;
   transform-origin: 0 0;
   --min-font-size: 1;
-  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size) * var(--preview-zoom));
 }
 .pdf-sheet .textLayer :is(span, br) {
   position: absolute;
@@ -67,6 +161,8 @@
   white-space: pre;
   cursor: text;
   transform-origin: 0 0;
+}
+.pdf-sheet .textLayer span {
   font-size: calc(var(--text-scale-factor) * var(--font-height));
   transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
 }
@@ -75,4 +171,9 @@
 }
 .pdf-sheet .textLayer ::selection {
   background: #3686e655;
+}
+/* PDF.js inserts absolute line breaks without page coordinates. Keep them
+   for copying but never paint their selection at the page origin. */
+.pdf-sheet .textLayer br::selection {
+  background: transparent;
 }

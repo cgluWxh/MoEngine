@@ -41,6 +41,10 @@
 .card-preview span {
   color: var(--ink-soft);
 }
+.attachment.app-state {
+  background: var(--brand-soft);
+  border-color: color-mix(in srgb, var(--brand) 32%, var(--line));
+}
 .attachment.photo {
   width: 88px;
   height: 80px;

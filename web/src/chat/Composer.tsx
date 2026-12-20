@@ -51,6 +51,7 @@ type Props = {
   busy?: boolean
   floating?: boolean
   children?: ReactNode
+  stateCards?: ReactNode
   footer?: ReactNode
 }
 export function Composer({
@@ -75,6 +76,7 @@ export function Composer({
   busy,
   floating = false,
   children,
+  stateCards,
   footer,
 }: Props) {
   const input = useRef<HTMLTextAreaElement>(null),
@@ -166,6 +168,7 @@ export function Composer({
         </div>
       )}
       <Cards
+        leading={stateCards}
         parts={parts}
         images={images}
         change={sending ? undefined : change}

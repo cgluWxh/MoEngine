@@ -33,7 +33,8 @@ export function QuotaRing({ quota: q, onOpen }: { quota?: Overview['quota']; onO
     const timer = window.setTimeout(() => setExpired(expires), Math.max(0, expires - Date.now()))
     return () => window.clearTimeout(timer)
   }, [expires])
-  const available = !!q && expired !== expires && expires > Date.now()
+  const available = !!q && expired !== expires && expires > Date.now() &&
+    (q.five_hour?.utilization != null || q.seven_day?.utilization != null)
   function arc(start: number, length: number, quota: QuotaWindow | null) {
     const used = Math.max(0, Math.min(1, quota?.utilization ?? 0))
     return (
@@ -75,6 +76,7 @@ export function QuotaRing({ quota: q, onOpen }: { quota?: Overview['quota']; onO
         <svg width="28" height="28" viewBox="0 0 32 32" fill="none" strokeWidth="3.5" aria-hidden="true">
           {arc(-131.4, 23, available ? q.five_hour : null)}
           <g transform="translate(32 0) scale(-1 1)">{arc(-41.4, 73, available ? q.seven_day : null)}</g>
+          {!available && <path d="M5 27 27 5" stroke="var(--muted)" strokeWidth="2.5" strokeLinecap="round" />}
         </svg>
         <span>订阅用量</span>
       </button>

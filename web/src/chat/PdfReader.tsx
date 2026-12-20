@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Minus, Plus, StretchHorizontal } from 'lucide-react'
+import { usePdfZoom } from './usePdfZoom'
+import { PdfThumbnails } from './PdfThumbnails'
+import { Hand, PanelLeft, ChevronLeft, ChevronRight, Minus, Plus, StretchHorizontal } from 'lucide-react'
 import {
   getDocument,
   GlobalWorkerOptions,
@@ -62,11 +64,19 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
   const [page, setPage] = useState(1),
     [draft, edit] = useState<string>(),
     [width, resize] = useState(0),
-    [zoom, scale] = useState(1)
+    [hand, setHand] = useState(false),
+    [thumbs, setThumbs] = useState(false)
+  const { zoom, center: scale, restore } = usePdfZoom(scroller, hand)
   const [range, visible] = useState([1, 2])
   const position = useRef({ size: 0, target: 0, scrollTop: 0 })
   const total = pdf.numPages
   const size = Math.floor(Math.max(1, width - 24) * zoom)
+  const [renderSize, settle] = useState(0)
+  useEffect(() => {
+    if (!width) return
+    const timer = setTimeout(() => settle(size), 100)
+    return () => clearTimeout(timer)
+  }, [size, width])
   function indicate(n: number, local: boolean) {
     if (n === current.current) return
     current.current = n
@@ -119,7 +129,8 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
     if (!active || !width) return
     const el = scroller.current!
     const pos = position.current
-    if (pos.size !== size) jump(current.current, false)
+    if (restore()) pos.target = 0
+    else if (pos.size !== size) jump(current.current, false)
     pos.size = size
     // Measure only placeholders. Rendering and text extraction stay in the visible workset.
     function measure() {
@@ -166,10 +177,32 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
       el.removeEventListener('scroll', measure)
       el.removeEventListener('pdf-resize', align)
     }
-  }, [active, width, size, total])
+  }, [active, width, size, total, zoom])
   return (
-    <div className="pdf-reader">
+    <div
+      className="pdf-reader"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && thumbs) {
+          e.stopPropagation()
+          setThumbs(false)
+        }
+      }}
+    >
       <div className="pdf-controls">
+        <button title="缩略图" aria-pressed={thumbs} onClick={() => setThumbs(!thumbs)}>
+          <PanelLeft size={16} />
+        </button>
+        <button
+          title="手形工具（拖动平移，Ctrl/⌘ + 滚轮缩放）"
+          aria-label="手形工具"
+          aria-pressed={hand}
+          onClick={() => {
+            window.getSelection()?.removeAllRanges()
+            setHand(!hand)
+          }}
+        >
+          <Hand size={16} />
+        </button>
         <button title="上一页" disabled={page === 1} onClick={() => jump(page - 1)}>
           <ChevronLeft size={16} />
         </button>
@@ -199,21 +232,35 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
           <StretchHorizontal size={15} />
           {Math.round(zoom * 100)}%
         </button>
-        <button title="放大" disabled={zoom >= 3} onClick={() => scale(zoom + 0.25)}>
+        <button title="放大" disabled={zoom >= 4} onClick={() => scale(zoom + 0.25)}>
           <Plus size={15} />
         </button>
       </div>
-      <div ref={scroller} className="pdf-scroll">
-        {Array.from({ length: total }, (_, i) => (
-          <Sheet
-            key={i}
+      <div className="pdf-body">
+        {thumbs && (
+          <PdfThumbnails
             pdf={pdf}
-            title={panel.title}
-            n={i + 1}
-            width={size}
-            render={!!width && i + 1 >= range[0] && i + 1 <= range[1]}
+            page={page}
+            close={() => setThumbs(false)}
+            pick={(n) => {
+              jump(n)
+              setThumbs(false)
+            }}
           />
-        ))}
+        )}
+        <div ref={scroller} className={'pdf-scroll' + (hand ? ' pdf-hand' : '')}>
+          {Array.from({ length: total }, (_, i) => (
+            <Sheet
+              key={i}
+              pdf={pdf}
+              title={panel.title}
+              n={i + 1}
+              width={renderSize || size}
+              displayWidth={size}
+              render={!!width && i + 1 >= range[0] && i + 1 <= range[1]}
+            />
+          ))}
+        </div>
       </div>
     </div>
   )
@@ -223,19 +270,24 @@ function Sheet({
   pdf,
   n,
   width,
+  displayWidth,
   render,
   title,
 }: {
   pdf: PDFDocumentProxy
   n: number
   width: number
+  displayWidth: number
   render: boolean
   title: string
 }) {
   const mount = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!render) return
     const host = mount.current!
+    if (!render) {
+      host.replaceChildren()
+      return
+    }
     let dead = false,
       task: RenderTask | undefined,
       layer: TextLayer | undefined
@@ -253,10 +305,35 @@ function Sheet({
       canvas.height = Math.floor(viewport.height * ratio)
       text.className = 'textLayer'
       text.style.setProperty('--total-scale-factor', String(viewport.scale * page.userUnit))
+      task = page.render({
+        canvas,
+        viewport,
+        transform: [canvas.width / viewport.width, 0, 0, canvas.height / viewport.height, 0, 0],
+      })
+      const [, content] = await Promise.all([task.promise, page.getTextContent()])
+      if (dead) return
+      layer = new TextLayer({ container: text, viewport, textContentSource: content })
+      await layer.render()
+      if (dead) return
+      // Keep the previous bitmap visible until its replacement is ready.
       host.replaceChildren(canvas, text)
-      task = page.render({ canvas, viewport, transform: [ratio, 0, 0, ratio, 0, 0] })
-      layer = new TextLayer({ container: text, viewport, textContentSource: page.streamTextContent() })
-      await Promise.all([task.promise, layer.render()])
+      const displayedScale = (host.clientWidth || width) / base.width
+      // The PDF.js canvas font measurement can differ from the browser's actual
+      // fallback font. Measure all runs before writing to avoid forced reflows.
+      const fixes: [HTMLElement, number][] = []
+      let index = 0
+      for (const item of content.items) {
+        if (!('str' in item)) continue
+        const span = layer.textDivs[index++]
+        if (!span || !item.str || span.style.getPropertyValue('--rotate')) continue
+        const expected = item.width * displayedScale
+        const actual = span.getBoundingClientRect().width
+        if (expected > 0 && actual > 0 && Math.abs(actual - expected) > 0.5) {
+          const scale = Number(span.style.getPropertyValue('--scale-x')) || 1
+          fixes.push([span, (scale * expected) / actual])
+        }
+      }
+      for (const [span, scale] of fixes) span.style.setProperty('--scale-x', String(scale))
     }
     void draw().catch((e) => {
       if (!dead) host.textContent = message(e)
@@ -265,10 +342,14 @@ function Sheet({
       dead = true
       task?.cancel()
       layer?.cancel()
-      host.replaceChildren()
     }
   }, [pdf, n, width, render])
   return (
-    <div className="pdf-sheet" ref={mount} style={{ width }} data-source={`来自《${title}》第 ${n} 页`} />
+    <div
+      className="pdf-sheet"
+      ref={mount}
+      style={{ width: displayWidth, '--preview-zoom': displayWidth / width } as React.CSSProperties}
+      data-source={`来自《${title}》第 ${n} 页`}
+    />
   )
 }

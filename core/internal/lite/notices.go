@@ -7,12 +7,25 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"moengine/core/internal/lite/claude"
 )
+
+func projectTitle(cwd, first string) string {
+	first = strings.TrimSpace(strings.ReplaceAll(first, "[图片]", ""))
+	if first == "" {
+		first = "图片"
+	}
+	text := []rune(strings.Join(strings.Fields(first), " "))
+	if len(text) > 10 {
+		text = append(text[:10], '…')
+	}
+	return "[" + filepath.Base(cwd) + "] " + string(text)
+}
 
 const noticeDelay = 5 * time.Second
 

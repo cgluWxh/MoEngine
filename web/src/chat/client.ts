@@ -16,6 +16,8 @@ export interface Session {
   resources?: string
 }
 export interface Block {
+  toolId?: string
+  failed?: boolean
   kind: 'user' | 'assistant' | 'tool' | 'compact' | 'error'
   text: string
   images?: string[]
@@ -35,7 +37,9 @@ export interface Prompt {
   model: string
   effort: string
 }
+export type Inference = { model: string; effort: string }
 export interface History {
+  last?: Inference | null
   session: Session
   page: { before: number; items: Block[]; used: number; model: string }
   window: number
@@ -89,6 +93,7 @@ export interface QuotaWindow {
   resetsAt: number | null
 }
 export interface Overview {
+  defaults: Inference & { autoCompact: number }
   directory: string
   dirs: { recent: string[] | null; hidden: string[] | null }
   home: string
@@ -114,6 +119,7 @@ export class ChatClient {
     if (!response.ok) throw new Error((await response.text()).trim() || `HTTP ${response.status}`)
     return response.status === 204 ? (undefined as T) : response.json()
   }
+  saveDefaults = (value: Overview['defaults']) => this.request<void>('/defaults', 'PUT', value)
   list = () => this.request<Overview>('/sessions')
   history = (id: string, before?: number) =>
     this.request<History>(`/history/${id}${before === undefined ? '' : `?before=${before}`}`)
@@ -131,6 +137,10 @@ export class ChatClient {
   setDir = (path: string) => this.request<string>('/directory', 'PUT', { path })
 }
 export const client = new ChatClient('/api/chat')
+export function downloadURL(id: string, path?: string) {
+  const base = `${client.base}/download/${encodeURIComponent(id)}`
+  return path === undefined ? base : `${base}?${new URLSearchParams({ path })}`
+}
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export function displayPath(path: string, home: string) {
   return path === home ? '~' : path.startsWith(home + '/') ? '~' + path.slice(home.length) : path

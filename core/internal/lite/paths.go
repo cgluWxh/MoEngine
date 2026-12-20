@@ -1,11 +1,14 @@
 package lite
 
 import (
+	"cmp"
 	"io/fs"
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
+	"time"
 )
 
 func (m metadata) paths(w http.ResponseWriter, r *http.Request) {
@@ -27,11 +30,17 @@ func (m metadata) paths(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无效路径", 400)
 		return
 	}
-	// 空查询只列当前层；有关键词时优先匹配浅层文件。
+	// 空查询只列当前层；搜索时先比较匹配程度，再比较深度。
 	term = strings.ToLower(term)
-	matches := []string{}
+	type candidate struct {
+		path        string
+		rank, depth int
+		file        bool
+		modified    time.Time
+	}
+	var matches []candidate
 	dirs := []string{dir}
-	for i := 0; i < len(dirs) && i < 512 && len(matches) < 50; i++ {
+	for i := 0; i < len(dirs) && i < 512; i++ {
 		if r.Context().Err() != nil {
 			return
 		}
@@ -54,13 +63,38 @@ func (m metadata) paths(w http.ResponseWriter, r *http.Request) {
 				}
 				p += "/"
 			}
-			if strings.Contains(strings.ToLower(name), term) {
-				matches = append(matches, p)
-				if len(matches) == 50 {
-					break
-				}
+			lower := strings.ToLower(name)
+			rank := 0
+			switch {
+			case term == "" || lower == term:
+			case strings.HasPrefix(lower, term):
+				rank = 1
+			case strings.Contains(lower, term):
+				rank = 2
+			default:
+				continue
+			}
+			info, err := entry.Info()
+			if err == nil {
+				matches = append(matches, candidate{p, rank, strings.Count(strings.TrimSuffix(p, "/"), "/"), !entry.IsDir(), info.ModTime()})
 			}
 		}
 	}
-	respond(w, matches)
+	slices.SortFunc(matches, func(a, b candidate) int {
+		if order := cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(a.depth, b.depth)); order != 0 {
+			return order
+		}
+		if a.file != b.file {
+			if a.file {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(b.modified.Compare(a.modified), strings.Compare(a.path, b.path))
+	})
+	paths := make([]string, min(50, len(matches)))
+	for i := range paths {
+		paths[i] = matches[i].path
+	}
+	respond(w, paths)
 }
