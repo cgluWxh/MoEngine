@@ -26,6 +26,7 @@ type notice struct {
 	claim   string
 }
 type notices struct {
+	states  *stateRouter
 	mu      sync.Mutex
 	pending map[string]*notice
 	changed chan struct{}
@@ -144,6 +145,8 @@ func (n *notices) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	patches, disconnect := n.states.connect(r.URL.Query().Get("page"))
+	defer disconnect()
 	sent := map[string]bool{}
 	for {
 		n.mu.Lock()
@@ -171,6 +174,10 @@ func (n *notices) stream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case patch := <-patches:
+			if _, err := fmt.Fprintf(w, "event: patch\ndata: %s\n\n", patch); err != nil {
+				return
+			}
 		case <-changed:
 		case <-ticker.C:
 		}

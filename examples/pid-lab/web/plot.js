@@ -1,7 +1,25 @@
+import { createClient } from '/_moe/client.mjs'
+
 const svg = document.querySelector('svg')
 const sliders = [...document.querySelectorAll('[type=range]')]
 const presets = document.querySelectorAll('[data-gains]')
 const disturb = document.querySelector('#disturb')
+
+const keys = ['kp', 'ki', 'kd']
+function parameters() {
+  return { ...Object.fromEntries(sliders.map((s, i) => [keys[i], s.valueAsNumber])), disturb: disturb.checked }
+}
+const state = createClient().sharedState(parameters(), () => {
+  sliders.forEach((s, i) => {
+    if (Number.isFinite(state[keys[i]])) s.valueAsNumber = state[keys[i]]
+  })
+  disturb.checked = state.disturb === true
+  plot()
+})
+function adjust() {
+  Object.assign(state, parameters())
+  plot()
+}
 
 // y'' + 0.8y' + y = u + d. Differentiate the measurement, not the step.
 function plot() {
@@ -58,8 +76,8 @@ for (const b of presets)
     sliders.forEach((s, j) => {
       s.value = values[j]
     })
-    plot()
+    adjust()
   }
-document.addEventListener('input', plot)
+document.addEventListener('input', adjust)
 new ResizeObserver(plot).observe(svg)
 plot()

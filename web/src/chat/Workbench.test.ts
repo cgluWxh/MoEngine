@@ -1,8 +1,23 @@
 import { expect, test } from 'vitest'
+import { related } from './shared'
 import { libraryChoices, reconcile, toolAction } from './Workbench'
 
 const app = { resource: 'quiz', seq: 1, id: 'invite', appId: 'site', name: 'quiz', title: 'Quiz', scope: 'A' }
 const empty = { chats: ['A'], id: 'A', mode: 'chat' as const, open: [], active: '', width: 54, seen: 0 }
+
+test('automatic state follows the selected usage or standalone default-data associations', () => {
+  const a = { ...app, projectId: 'quiz', defaultData: true }
+  const b = { ...a, scope: 'B' }
+  const c = { ...a, scope: 'C', defaultData: false }
+  const independent = { ...a, scope: undefined, standalone: true }
+  const items = [a,b,c,independent]
+  expect(related(a,'B',items)).toBe(false)
+  expect(related(c,'C',items)).toBe(true)
+  expect(related(independent,'A',items)).toBe(true)
+  expect(related(independent,'B',items)).toBe(true)
+  expect(related(independent,'C',items)).toBe(false)
+  expect(related(independent,'D',items)).toBe(false)
+})
 
 test('toolbar toggles lists, switching only to an existing opposite mobile surface', () => {
   expect(toolAction('apps', 'chats', 'chat', false)).toBe('apps')

@@ -95,9 +95,9 @@ func runRemote(command string, args []string) error {
 	if command == "use" && (len(rest) != 1 || mode == "") {
 		return errors.New("usage: moe use <app|path> --fresh|--share|--copy")
 	}
-	if command == "use" || command == "host" || command == "unhost" || command == "show" || command == "migrate" || command == "context" || *local {
+	if command == "state" || command == "use" || command == "host" || command == "unhost" || command == "show" || command == "migrate" || command == "context" || *local {
 		switch command {
-		case "host", "show", "use", "unhost", "migrate", "context", "kv", "files", "invalidate":
+		case "state", "host", "show", "use", "unhost", "migrate", "context", "kv", "files", "invalidate":
 		default:
 			return errors.New("--local is only available for kv, files and invalidate")
 		}
@@ -110,6 +110,12 @@ func runRemote(command string, args []string) error {
 		return err
 	}
 	client := cli.New(config, os.Stdout)
+	if command == "state" {
+		if len(rest) != 3 || rest[0] != "set" || *session != os.Getenv("MOE_CHAT_SESSION") {
+			return errors.New("usage: moe state set <ref> '<json>'")
+		}
+		return client.SetState(ctx, *session, rest[1], rest[2])
+	}
 	if command == "use" {
 		return client.Use(ctx, rest[0], *session, mode)
 	}

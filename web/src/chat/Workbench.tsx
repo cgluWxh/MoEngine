@@ -438,6 +438,7 @@ export function Workbench({ core, route, surface, list }: Props) {
               key={id}
               id={id}
               api={client}
+              items={items}
               overview={overview}
               refresh={refresh}
               report={report}

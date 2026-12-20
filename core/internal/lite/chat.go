@@ -18,6 +18,7 @@ import (
 )
 
 type chat struct {
+	states *stateRouter
 	metadata
 	notices     *notices
 	hosts       *hosts
@@ -45,9 +46,12 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	m := metadata{db, home}
 	m.routes(mux)
 	c := &chat{metadata: m, hosts: gateway, ctx: ctx, index: claude.NewIndex(m.home), sessions: map[string]*run{}, seen: map[string]time.Time{}}
-	c.notices = &notices{store: m}
+	c.states = newStateRouter()
+	mux.HandleFunc("POST /api/chat/state/{id}", c.states.reply)
+	c.notices = &notices{store: m, states: c.states}
 	c.notices.routes(mux)
 	if gateway != nil {
+		gateway.states = c.states
 		c.notices.bridge = gateway.bridge
 		gateway.workspace = func(id string) string {
 			c.mu.Lock()
@@ -243,12 +247,13 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	var q struct {
 		claude.Prompt
-		Cwd string
+		States []stateSnapshot
+		Cwd    string
 	}
 	if !decode(w, req, &q) {
 		return
 	}
-	c.enqueue(w, id, q.Cwd, q.Prompt, nil)
+	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(c.home, id, q.States, p, nil) })
 }
 func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, commit func(*claude.Prompt) error) {
 	if !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !slices.Contains([]string{"opus", "sonnet", "haiku"}, p.Model) || !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, p.Effort) {

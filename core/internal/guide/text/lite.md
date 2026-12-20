@@ -4,6 +4,22 @@
 
 优先写一份自包含的 HTML，使用简短语义文件名，先检查是否重名。`"$MOE_CLI" show ./particles.html` 自动登记并展示，不需要工程、Manifest 或 host。只提供指定 HTML，不发布相邻文件。业务数据优先用 KV。改代码后 `"$MOE_CLI" show ./particles.html --refresh`；只改数据不刷新。`"$MOE_CLI" context` 可查询当前目录及关联应用。移动或升级时先准备未登记的新文件或工程，用 `"$MOE_CLI" migrate ./particles.html ./particles/` 延续身份和数据，再 show 新路径。迁移不移动源码。
 
+## 当前页面状态与长期数据
+
+以后要保留的业务数据用 KV。用户可能直接回对话问「为什么现在这样」的页面，把当前题目、选择、滑块等少量有意义的 JSON 放进 `sharedState`，不需要另做提问按钮。两者独立，不自动同步。
+
+```js
+import { createClient } from '/_moe/client.mjs'
+const moe = createClient()
+const state = moe.sharedState({ kp: 1, ki: 0 }, () => {
+  slider.value = state.kp
+  render()
+})
+slider.oninput = () => { state.kp = Number(slider.value); render() }
+```
+
+每个页面只初始化一次，初始值不自动附带。通过返回对象改字段（含嵌套对象、数组），不要改原始引用。关联对话发送时自动取最新状态；划词提问、`compose` 在点击时固定，不必重复传同样的资料。不要放凭证、整页或无关数据。省略回调表示只提供上下文；提供回调则允许 Agent 按快照定向修改顶层字段，嵌套字段整体替换，回调只在远端修改后触发一次，用于更新界面。不要把补丁当作代码执行。
+
 ## 网页与对话通信
 
 浏览器 SDK 和本指南都已编入 MoEngine。`/_moe/client.mjs` 是 Lite 在应用同源提供的 **HTTP 路径**，不是磁盘路径。直接按以下接口写代码，无需安装依赖、查找源码、搜索本机目录或复制 SDK。单文件网页也可以这样写：
@@ -38,7 +54,7 @@
 
 ## 展示文档与网页
 
-文档直接用 `"$MOE_CLI" show ./notes/plan.md`。路径相对于对话工作目录。面板只读，直接修改源文件即可；本地图片如 `![图](../assets/a.png)` 相对文档解析。文档和网页可以同时打开，关闭标签不删除文件或注销应用。
+文档直接用 `"$MOE_CLI" show ./notes/plan.md`。路径相对于对话工作目录。用户可在面板编辑并手动保存，你可以直接修改源文件；本地图片如 `![图](../assets/a.png)` 相对文档解析。文档和网页可以同时打开，关闭标签不删除文件或注销应用。
 
 已有合适的本地应用时优先复用。若 `"$MOE_CLI" context` 显示仅参考，先读 `"$MOE_CLI" guide reuse`，决定复用后用 use 绑定并展示，不要直接 show 原应用。静态图文、动画演示和可操作的工具都可以；只做任务需要的部分。比如展示 PID 调参时，直接用浏览器计算并绘制响应曲线即可，不必为滑块建数据库。
 

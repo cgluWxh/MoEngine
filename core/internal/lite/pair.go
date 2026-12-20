@@ -192,7 +192,7 @@ func (b *hosted) pair(w http.ResponseWriter, r *http.Request) {
 			p.until = time.Now().Add(2 * time.Minute)
 			b.pending[id] = p
 			name, _ := os.Hostname()
-			fmt.Println("\n收到远程设备配对请求。仅在本人发起连接时，在此输入手机上的六位码（两分钟有效）：")
+			fmt.Println("\n收到远程设备配对请求。仅在本人发起连接时，在此输入六位码（两分钟有效）：")
 			respond(w, map[string]string{"id": id, "code": p.code, "name": name})
 			return
 		}

@@ -5,6 +5,8 @@ import { type ChatClient, type Overview, message, preferredModel } from './clien
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer } from './Composer'
+import { StateCards } from './StateCards'
+import { consume, readState, useStates, type Snapshot } from './shared'
 import { draftParts, pack, serialize } from './attachments'
 import { useDraft } from './useDraft'
 import { useConversation } from './useConversation'
@@ -13,6 +15,7 @@ interface Props {
   api: ChatClient
   id: string
   overview: Overview
+  items: import('./client').Presentation[]
   refresh: () => void
   report: (
     state: Pick<ComposerHost, 'cwd' | 'title' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'>,
@@ -28,6 +31,7 @@ export function Conversation({
   api,
   id,
   overview,
+  items,
   refresh,
   report,
   children,
@@ -47,6 +51,7 @@ export function Conversation({
   const run = snapshot?.run,
     page = history?.page,
     session = overview.items.find((s) => s.id === id)
+  const liveStates = useStates(id, session?.scope || id, items)
   const fixed = history?.session.cwd || run?.session.cwd
   const cwd = fixed || draft?.cwd || overview.directory
   const model =
@@ -67,12 +72,31 @@ export function Conversation({
     const compact = value.trimEnd() === '/compact'
     const attachments = compact ? [] : images
     const text = compact ? '/compact' : serialize(parts, value)
-    const key = JSON.stringify([id, text, attachments, model, effort, cwd])
-    if (attempt.current?.key !== key) attempt.current = { key, cid: crypto.randomUUID() }
     setSending(true)
     fail('')
     try {
-      await api.send(id, { text, images: attachments, model, effort, cid: attempt.current.cid }, cwd)
+      const states: Snapshot[] = []
+      if (!compact) {
+        const results = await Promise.allSettled(liveStates.map(readState))
+        const errors: string[] = []
+        results.forEach((r, i) => {
+          if (r.status === 'fulfilled') states.push(r.value)
+          else errors.push(`${liveStates[i].title}：${message(r.reason)}`)
+        })
+        if (errors.length && !confirm(errors.join('\n') + '\n不附带以上状态继续发送？')) return
+      }
+      const key = JSON.stringify([
+        id,
+        text,
+        attachments,
+        model,
+        effort,
+        cwd,
+        states.map((s) => [s.instance, s.version]),
+      ])
+      if (attempt.current?.key !== key) attempt.current = { key, cid: crypto.randomUUID() }
+      await api.send(id, { text, images: attachments, model, effort, cid: attempt.current.cid, states }, cwd)
+      consume(id, states)
       reveal()
       attempt.current = undefined
       if (!compact) setImages([])
@@ -138,6 +162,7 @@ export function Conversation({
               {draftError && <button onClick={flush}>重试保存</button>}
             </div>
           )}
+          <StateCards session={id} items={liveStates} disabled={sending} />
           <Composer
             session={id}
             title={title}

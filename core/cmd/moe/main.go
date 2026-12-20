@@ -72,6 +72,7 @@ Local
   moe show <app|file.html|file.md> [--session UUID] present in Lite
   moe use <app|path> --fresh|--share|--copy   bind and show a referenced Lite app
   moe migrate <source> <destination> move a Lite registration, not source files
+  moe state set <ref> '<json>'    patch a shared state from this conversation
   moe context [--session UUID]    show the current Lite session and applications
   --current-user                  private scope for local kv, files and invalidate
   moe unhost <app>                remove a project from Lite without deleting data
@@ -116,7 +117,7 @@ func run(args []string) error {
 		return lite.Serve(ctx, cli.OpenBrowser, args[1:]...)
 	case "dev":
 		return runDev(args[1:])
-	case "host", "show", "use", "migrate", "context", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
+	case "state", "host", "show", "use", "migrate", "context", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
 		return runRemote(args[0], args[1:])
 	case "version", "update":
 		return runSelf(args[0], args[1:])

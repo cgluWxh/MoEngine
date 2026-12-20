@@ -75,6 +75,9 @@ func single(path string) (project, error) {
 //go:embed diagnostics.js
 var frameDiagnosticsJS []byte
 
+//go:embed shared.js
+var frameSharedJS []byte
+
 // Keep the doctype and line numbers intact. Direct visits, downloads and
 // fetches must still return the original file, not the instrumented page.
 var htmlPreamble = regexp.MustCompile(`(?is)^(?:\x{FEFF})?\s*(?:(?:<!--.*?-->|<!doctype[^>]*>|<html(?:\s[^>]*)?>|<head(?:\s[^>]*)?>)\s*)*`)

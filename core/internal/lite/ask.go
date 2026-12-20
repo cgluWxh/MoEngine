@@ -18,6 +18,7 @@ import (
 // Only the authenticated console sees or supplies session IDs. The iframe's
 // message ID is not a queue key; the confirmation dialog generates its own CID.
 type askRequest struct {
+	States                                            []stateSnapshot
 	Current, Intent, Target, Topic, Title             string
 	Destination, CID, Message, Context, Model, Effort string
 	New, Bind, JSON                                   bool
@@ -139,7 +140,7 @@ func (c *chat) ask(w http.ResponseWriter, r *http.Request) {
 		p.Text = "来自 " + t.Name + " 的资料"
 	}
 	c.enqueue(w, q.Destination, cwd, p, func(p *claude.Prompt) error {
-		if err := h.acceptAsk(q, t, cwd, p); err != nil {
+		if err := c.states.admit(c.home, q.Destination, q.States, p, func(prompt *claude.Prompt) error { return h.acceptAsk(q, t, cwd, prompt) }); err != nil {
 			return err
 		}
 		if q.New {

@@ -241,7 +241,7 @@ export function Shell() {
               </>
             ) : (
               <>
-                <h2>{failed ? '工作台连接中断' : nodes.length ? '选择工作台' : '暂时没有在线工作台'}</h2>
+                <h2>{failed ? '工作台连接中断' : nodes.length ? '选择工作台' : '暂时没有在线工作台'} <button onClick={() => choose(false)}>返回</button></h2>
                 {!nodes.length && <p>请确认电脑上的 moe zergit 正在运行并已授权连接此账号。</p>}
                 {nodes.map((n) => (
                   <div className="launch-row" key={n.id}>
@@ -265,6 +265,7 @@ export function Shell() {
                 ))}
                 {current && !failed && (
                   <>
+                    <h2>当前工作台</h2>
                     <button
                       onClick={() => {
                         choose(false)
@@ -273,10 +274,10 @@ export function Shell() {
                     >
                       当前工作台设置与额度
                     </button>
-                    <button onClick={() => choose(false)}>返回</button>
                   </>
                 )}
                 {(failed || !nodes.length) && <button onClick={remote.retry}>重新连接</button>}
+                <h2>应用</h2>
                 <button onClick={() => setView(1)}>全部应用</button>
                 <Entries items={pinned} open={open} />
               </>

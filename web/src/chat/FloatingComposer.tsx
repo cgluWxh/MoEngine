@@ -9,6 +9,8 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react'
+import { useSharedFrame, frozen, consume, type Snapshot } from './shared'
+import { StateCards } from './StateCards'
 import { GripHorizontal, X } from 'lucide-react'
 import { api } from '@/api/client'
 import { message, type Overview, type Presentation } from './client'
@@ -32,6 +34,8 @@ export interface ComposerHost {
 }
 type Receipt = 'pending' | 'accepted' | 'cancelled' | 'busy' | 'unknown'
 type Request = {
+  shared?: Snapshot
+  stateError?: string
   id: string
   message: string
   context: string
@@ -143,6 +147,7 @@ export function ComposerBridge({
   panel: Presentation
   host: ComposerHost
 }) {
+  useSharedFrame(frame, origin, panel)
   const open = useContext(Open),
     replies = useRef(new Map<string, Receipt>())
   useEffect(() => {
@@ -166,6 +171,11 @@ export function ComposerBridge({
       )
         return reply('busy')
       if (replies.current.size >= 128) replies.current.delete(replies.current.keys().next().value!)
+      try {
+        request.shared = frozen(panel.resource, e.data.shared)
+      } catch (err) {
+        request.stateError = message(err)
+      }
       open({ request, host, panel, reply })
     }
     window.addEventListener('message', receive)
@@ -252,6 +262,7 @@ function FloatingComposer({
   const [ids] = useState(() => ({ next: crypto.randomUUID(), cid: crypto.randomUUID() }))
   const [rec, recommend] = useState<Recommendation>(),
     [choice, choose] = useState('')
+  const [shared, setShared] = useState(request.shared)
   const [text, edit] = useState(request.message),
     [model, setModel] = useState(host.model),
     [effort, setEffort] = useState(host.effort)
@@ -323,6 +334,7 @@ function FloatingComposer({
       await api('POST', '/api/lite/ask/submit', {
         ...route,
         cid: ids.cid,
+        states: shared ? [shared] : [],
         destination: target,
         new: fresh,
         bind,
@@ -340,6 +352,7 @@ function FloatingComposer({
       send(false)
       return
     }
+    if (shared) consume(target, [shared])
     finish('accepted')
     host.refresh()
     host.pick(target)
@@ -361,6 +374,15 @@ function FloatingComposer({
           <X size={17} />
         </button>
       </header>
+      {request.stateError && <p role="alert">{request.stateError}，将不带状态发送</p>}
+      {shared && (
+        <StateCards
+          session={target}
+          items={[shared]}
+          disabled={sending}
+          remove={() => setShared(undefined)}
+        />
+      )}
       <Composer
         session={rec ? target : undefined}
         floating

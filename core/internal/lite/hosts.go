@@ -97,6 +97,7 @@ type grant struct {
 	cancel             context.CancelFunc
 }
 type hosts struct {
+	states    *stateRouter
 	bridge    *hosted
 	username  string
 	store     metadata
@@ -469,6 +470,7 @@ func (h *hosts) serveApp(w http.ResponseWriter, r *http.Request, tunneled bool) 
 	case r.URL.Path == "/_moe/diagnostics.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write(frameDiagnosticsJS)
+		_, _ = w.Write(frameSharedJS)
 	case moeapi.IsClientPath(r.URL.Path):
 		moeapi.ServeClient(w, r)
 	case r.URL.Path == "/_moe/auth/me":
@@ -514,6 +516,10 @@ func commandError(w http.ResponseWriter, msg string, status int) {
 func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Origin") != "" || r.Header.Get("Authorization") != "Bearer "+h.secret {
 		http.Error(w, "forbidden", 403)
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/lite/state" && h.states != nil {
+		h.states.set(w, r)
 		return
 	}
 	if r.Method == "POST" && r.URL.Path == "/api/lite/use" {

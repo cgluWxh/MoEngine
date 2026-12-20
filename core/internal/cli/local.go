@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -26,6 +27,12 @@ func localSource(name string) (string, error) {
 		return filepath.Abs(name)
 	}
 	return name, nil
+}
+func (c *Client) SetState(ctx context.Context, session, ref, patch string) error {
+	if session == "" || !json.Valid([]byte(patch)) {
+		return fmt.Errorf("需要 Lite 对话和有效 JSON 补丁")
+	}
+	return c.call(ctx, "POST", "/api/lite/state", map[string]any{"session": session, "ref": ref, "patch": json.RawMessage(patch)}, nil)
 }
 func (c *Client) ResolveLocal(ctx context.Context, name string) (string, error) {
 	path, err := localSource(name)

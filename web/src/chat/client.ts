@@ -27,6 +27,7 @@ export interface Draft {
   quote: string
 }
 export interface Prompt {
+  states?: import('./shared').Snapshot[]
   cid: string
   text: string
   images: string[]

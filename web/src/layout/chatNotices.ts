@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent } from 'react'
 
 import { notify } from '@/ui/Notices'
+import { applyPatch, page } from '@/chat/shared'
 const base = '/api/chat/notices'
 type Notice = { id: string; title: string; status: string; node: string }
 let requested = false
@@ -75,7 +76,10 @@ export function useChatNotices(
   const jump = useEffectEvent(pick)
   const visible = useEffectEvent(watching)
   useEffect(() => {
-    const events = new EventSource(base)
+    const events = new EventSource(`${base}?page=${page()}`)
+    events.addEventListener('patch', (e) => {
+      void applyPatch(JSON.parse(e.data)).catch(() => {})
+    })
     const claims = new Map<string, string>()
     const banners = new Map<string, () => void>()
     function action(id: string, step: string, claim = '') {

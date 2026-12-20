@@ -241,7 +241,7 @@ const Moe = (() => {
             };
             const timer = setTimeout(() => { cleanup(); reject(new MoeError(0, 'unavailable', '工作台未响应，请检查后再试')); }, 10000);
             window.addEventListener('message', receive);
-            window.parent.postMessage({ type: 'moe.chat.request.v1', id, message, context, target, topic, title }, host);
+            window.parent.postMessage({ type: 'moe.chat.request.v1', id, message, context, target, topic, title, shared: window[Symbol.for('moe.shared.v1')]?.snapshot() }, host);
           });
         } finally { asking = false; }
       },
@@ -251,6 +251,10 @@ const Moe = (() => {
     const client = {
       baseUrl,
       chat,
+      sharedState(initial, onRemoteChange) {
+        const bridge = !tokenMode && globalThis[Symbol.for('moe.shared.v1')];
+        return bridge ? bridge.init(initial, onRemoteChange) : initial;
+      },
       request,
       kv,
       files,
