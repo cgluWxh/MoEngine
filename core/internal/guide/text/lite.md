@@ -95,6 +95,8 @@ Use `ResizeObserver` to size canvas or SVG to its container. Avoid fixed desktop
 const data = await fetch('/_moe/localfiles/results.json').then(r => r.json())
 ```
 
+In chat, use `![chart](/_moe/localfiles/chart.png)` for inline images or `[report.pdf](/_moe/localfiles/report.pdf)` for downloads. Plain relative chat links do not access files. Keep single-file HTML's own JS and CSS inline; use a project for multiple source files. Markdown documents still resolve relative images from the document directory.
+
 `/_moe/localfiles/` reads within the granted task directory (the project directory for standalone launches). Changing conversations doesn't change this grant. Encode individual path segments. Media supports Range requests. No copying, Base64 embedding, upload, or extra server is needed. Access is read-only; no directory listing, hidden paths, symlinks, or traversal. Only load trusted scripts: they can read these resources too.
 
 ## When you need more

@@ -14,8 +14,8 @@ import { StateCards } from './StateCards'
 import { GripHorizontal, X } from 'lucide-react'
 import { api } from '@/api/client'
 import { message, type Overview, type Presentation } from './client'
-import { Composer, Targets } from './Composer'
-import { serialize, type Attachment } from './attachments'
+import { Composer, Targets, uploadFile } from './Composer'
+import { prepareParts, serialize, type Attachment } from './attachments'
 
 export interface ComposerHost {
   intent?: string
@@ -326,10 +326,18 @@ function FloatingComposer({
     if (lock.current || !rec || !cwd || invalid) return
     lock.current = true
     send(true)
-    const quotes = serialize(
-      visibleParts.filter((a) => !a.app),
-      '',
-    ).replace(/\n\n---$/, '')
+    fail('')
+    let quotes: string
+    try {
+      const materials = await prepareParts(visibleParts.filter(a => !a.app), target, uploadFile)
+      quotes = serialize(materials, '').replace(/\n\n---$/, '')
+    } catch (e) {
+      // No message was submitted, so retrying the upload is safe.
+      lock.current = false
+      fail(message(e))
+      send(false)
+      return
+    }
     try {
       await api('POST', '/api/lite/ask/submit', {
         ...route,

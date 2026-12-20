@@ -106,7 +106,12 @@ func (c *chat) download(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var root, name string
 	if validID.MatchString(id) {
-		name = r.URL.Query().Get("path")
+		var local bool
+		name, local = strings.CutPrefix(r.URL.Query().Get("path"), "/_moe/localfiles/")
+		if !local {
+			http.NotFound(w, r)
+			return
+		}
 		root, _ = filepath.EvalSymlinks(c.sessionDir(id))
 		if c.hosts == nil || !c.hosts.readableRoot(root) {
 			http.NotFound(w, r)
@@ -124,7 +129,44 @@ func (c *chat) download(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if r.URL.Query().Has("inline") {
+		if !validID.MatchString(id) || !imagePath(name) {
+			http.NotFound(w, r)
+			return
+		}
+		serveLocal(w, r, root, name, false)
+		return
+	}
 	serveFile(w, r, root, name, false, true)
+}
+
+// Only a successful Read with an image result can reach this handler. The
+// path comes from the transcript, never from a browser-supplied filename.
+func (h *hosts) serveReadImage(w http.ResponseWriter, r *http.Request, cwd, path string) {
+	if !filepath.IsAbs(path) && filepath.IsAbs(cwd) {
+		path = filepath.Join(cwd, path)
+	}
+	if imagePath(path) && filepath.IsAbs(path) && filepath.Clean(path) == path {
+		for _, root := range []string{cwd, "/tmp"} {
+			if !h.readableRoot(root) {
+				continue
+			}
+			name, err := filepath.Rel(root, path)
+			if err == nil && filepath.IsLocal(name) {
+				serveLocal(w, r, root, filepath.ToSlash(name), false)
+				return
+			}
+		}
+	}
+	http.NotFound(w, r)
+}
+
+func imagePath(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".svg", ".ico":
+		return true
+	}
+	return false
 }
 
 func (h *hosts) document(w http.ResponseWriter, r *http.Request) {
@@ -168,9 +210,7 @@ func (h *hosts) document(w http.ResponseWriter, r *http.Request) {
 			path = filepath.Join(filepath.Dir(t.Name), path)
 		}
 		name = filepath.ToSlash(path)
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".svg", ".ico":
-		default:
+		if !imagePath(name) {
 			http.NotFound(w, r)
 			return
 		}

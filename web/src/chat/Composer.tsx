@@ -5,7 +5,7 @@ import { client, message, type Overview } from './client'
 import { Select, type Option } from '@/ui/Select'
 import { Cards, useQuoteTarget } from './AttachmentCards'
 import { usePrefixMenu } from './usePrefixMenu'
-import type { Attachment } from './attachments'
+import { longPaste, pastedPart, pasteLimit, pasteSize, type Attachment } from './attachments'
 
 const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 function readImage(f: File) {
@@ -18,7 +18,7 @@ function readImage(f: File) {
     r.readAsDataURL(f)
   })
 }
-async function uploadFile(file: File, session: string, signal: AbortSignal): Promise<Attachment> {
+export async function uploadFile(file: File, session: string, signal?: AbortSignal): Promise<Attachment> {
   if (file.size > 100 * 1024 * 1024) throw new Error(`${file.name} 超过 100 MiB`)
   const response = await fetch(`/api/chat/upload/${session}?name=${encodeURIComponent(file.name)}`, {
     method: 'POST',
@@ -81,6 +81,7 @@ export function Composer({
 }: Props) {
   const input = useRef<HTMLTextAreaElement>(null),
     file = useRef<HTMLInputElement>(null)
+  const [dragging, drag] = useState(false)
   const [upload, setUpload] = useState(false),
     [error, fail] = useState('')
   const focus = useQuoteTarget(
@@ -158,7 +159,27 @@ export function Composer({
     }
   }
   return (
-    <div className="z-composer" onFocusCapture={focus} onPointerDownCapture={focus}>
+    <div className="z-composer" onFocusCapture={focus} onPointerDownCapture={focus}
+      data-dragging={dragging || undefined}
+      onDragOver={e => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        const allowed = !!session && !upload && !sending && !loading
+        e.dataTransfer.dropEffect = allowed ? 'copy' : 'none'
+        drag(allowed)
+      }}
+      onDragLeave={e => {
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) drag(false)
+      }}
+      onDrop={e => {
+        drag(false)
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        e.stopPropagation()
+        focus()
+        void attach(Array.from(e.dataTransfer.files))
+      }}
+    >
       {pwd && (
         <div className="z-pwd">
           <code>{cwd}</code>
@@ -172,6 +193,14 @@ export function Composer({
         parts={parts}
         images={images}
         change={sending ? undefined : change}
+        moveToBody={value => {
+          const pos = input.current?.selectionStart ?? text.length
+          edit(text.slice(0, pos) + value + text.slice(pos))
+          requestAnimationFrame(() => {
+            input.current?.focus({ preventScroll: true })
+            input.current?.setSelectionRange(pos + value.length, pos + value.length)
+          })
+        }}
         removeImage={sending ? undefined : (i) => setImages(images.filter((_, j) => i !== j))}
       />
       {error && <p className="z-error">{error}</p>}
@@ -197,7 +226,16 @@ export function Composer({
           if (files.length) {
             e.preventDefault()
             void attach(files)
+            return
           }
+          const el = e.currentTarget
+          if (sending || loading || el.selectionStart !== el.selectionEnd) return
+          const value = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n')
+          if (!longPaste(value) || !value.trim()) return
+          e.preventDefault()
+          if (pasteSize(value) > pasteLimit) return fail('粘贴文本超过 4 MiB，请直接添加文件')
+          fail('')
+          change([...parts, pastedPart(value)])
         }}
         onKeyDown={(e) => {
           if (!floating) prefix.keyDown(e)

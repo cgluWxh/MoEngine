@@ -59,16 +59,17 @@ export function useConversation(api: ChatClient, id: string, refresh: () => void
       generation.current++
     }
   }, [api, id, refresh])
-  async function older() {
+  async function older(beforeInsert: () => void) {
     if (!history?.page.before) return
     const g = generation.current
     try {
       const h = await api.history(id, history.page.before)
-      if (g === generation.current)
-        setHistory({
-          ...history,
-          page: { ...history.page, items: h.page.items.concat(history.page.items), before: h.page.before },
-        })
+      if (g !== generation.current) return
+      beforeInsert()
+      setHistory({
+        ...history,
+        page: { ...history.page, items: h.page.items.concat(history.page.items), before: h.page.before },
+      })
     } catch (e) {
       setError(message(e))
     }

@@ -1,13 +1,13 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Square, X } from 'lucide-react'
 import type { ComposerHost } from './FloatingComposer'
 import { type ChatClient, type Overview, message, preferredModel } from './client'
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
-import { Composer } from './Composer'
+import { Composer, uploadFile } from './Composer'
 import { StateCards } from './StateCards'
 import { consume, readState, useStates, type Snapshot } from './shared'
-import { draftParts, pack, serialize } from './attachments'
+import { draftParts, pack, prepareParts, serialize } from './attachments'
 import { useDraft } from './useDraft'
 import { useConversation } from './useConversation'
 
@@ -44,7 +44,7 @@ export function Conversation({
   const { draft, change, error: draftError, flush } = useDraft(api, id, refresh)
   const [failure, fail] = useState(''),
     [sending, setSending] = useState(false)
-  const parts = draftParts(draft?.quote || '')
+  const parts = useMemo(() => draftParts(draft?.quote || ''), [draft?.quote])
   const [choice, setChoice] = useState(''),
     [effortChoice, setEffort] = useState('')
   const attempt = useRef<{ key: string; cid: string } | undefined>(undefined)
@@ -74,7 +74,6 @@ export function Conversation({
     }
     const compact = value.trimEnd() === '/compact'
     const attachments = compact ? [] : images
-    const text = compact ? '/compact' : serialize(parts, value)
     setSending(true)
     fail('')
     try {
@@ -88,6 +87,7 @@ export function Conversation({
         })
         if (errors.length && !confirm(errors.join('\n') + '\n不附带以上状态继续发送？')) return
       }
+      const text = compact ? '/compact' : serialize(await prepareParts(parts, id, uploadFile), value)
       const key = JSON.stringify([
         id,
         text,

@@ -50,6 +50,7 @@ type ToolDetail struct {
 	Input       string `json:"input,omitempty"`
 	Old         string `json:"old,omitempty"`
 	Output      string `json:"output,omitempty"`
+	Image       bool   `json:"image,omitempty"`
 	Done        bool   `json:"done"`
 	Failed      bool   `json:"failed"`
 	Truncated   bool   `json:"truncated"`
@@ -79,37 +80,46 @@ func ReadTool(ctx context.Context, path, id string, full bool) (*ToolDetail, err
 		}
 		var parts []struct {
 			Type, ID, Name string
-			Input          struct {
-				toolInput
-				Content string
-				Old     string `json:"old_string"`
-				New     string `json:"new_string"`
-			}
-			ToolID  string `json:"tool_use_id"`
-			Failed  bool   `json:"is_error"`
-			Content json.RawMessage
+			Input          json.RawMessage
+			ToolID         string `json:"tool_use_id"`
+			Failed         bool   `json:"is_error"`
+			Content        json.RawMessage
 		}
 		if json.Unmarshal(r.Message.Content, &parts) != nil {
 			continue
 		}
 		for _, p := range parts {
 			if r.Type == "assistant" && (p.Type == "tool_use" || p.Type == "server_tool_use") && p.ID == id {
-				in := p.Input
+				var in struct {
+					toolInput
+					Content string
+					Old     string `json:"old_string"`
+					New     string `json:"new_string"`
+				}
+				_ = json.Unmarshal(p.Input, &in)
 				cmd, _ := in.Command.(string)
 				d.Name = p.Name
 				d.Description = in.Description
 				d.Path = cmp.Or(in.FilePath, in.Path)
-				d.Input = cmp.Or(cmd, in.Pattern, in.Query, in.Content, in.New)
+				switch p.Name {
+				case "Bash", "Read", "Write", "Edit":
+					d.Input = cmp.Or(cmd, in.Content, in.New)
+				default:
+					d.Input = string(p.Input)
+				}
 				d.Old = in.Old
 			}
 			if r.Type == "user" && p.Type == "tool_result" && p.ToolID == id && d.Name != "" {
 				d.Done = true
 				d.Failed = p.Failed
 				if json.Unmarshal(p.Content, &d.Output) != nil {
-					var blocks []struct{ Text string }
+					var blocks []struct{ Type, Text string }
 					_ = json.Unmarshal(p.Content, &blocks)
 					var out strings.Builder
 					for _, b := range blocks {
+						if b.Type == "image" && d.Name == "Read" && !d.Failed {
+							d.Image = true
+						}
 						if b.Text != "" {
 							out.WriteString(b.Text)
 							out.WriteByte('\n')

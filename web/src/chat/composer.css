@@ -1,3 +1,27 @@
+.z-composer[data-dragging] { position: relative; }
+.z-composer[data-dragging]::after {
+  content: '松开以添加附件';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  border: 2px dashed var(--brand);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--brand-soft) 93%, transparent);
+  color: var(--brand-strong);
+  z-index: 2;
+}
+.attachment-preview .paste-json {
+  background: var(--log-bg);
+  color: var(--log-ink);
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 10px;
+  max-height: 50dvh;
+  overflow: auto;
+}
+.attachment-preview .paste-action { color: var(--brand-strong); margin-inline: 10px; }
 .attachment-strip {
   display: flex;
   gap: 8px;

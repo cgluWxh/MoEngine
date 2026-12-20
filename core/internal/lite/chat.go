@@ -257,9 +257,18 @@ func (c *chat) tool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := c.index.Find(id)
-	detail, err := claude.ReadTool(r.Context(), s.Path, call, r.URL.Query().Get("full") == "1")
+	image := r.URL.Query().Has("image")
+	detail, err := claude.ReadTool(r.Context(), s.Path, call, image || r.URL.Query().Get("full") == "1")
 	if err != nil {
 		http.Error(w, "暂无工具记录，请稍后重试", 404)
+		return
+	}
+	if image {
+		if !detail.Image || c.hosts == nil {
+			http.NotFound(w, r)
+			return
+		}
+		c.hosts.serveReadImage(w, r, s.Cwd, detail.Path)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

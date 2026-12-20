@@ -4,11 +4,13 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react'
 import { X, Quote, Reply } from 'lucide-react'
-import type { Attachment } from './attachments'
+import { pastedPart, pasteStats, pasteSize, pasteLimit, type Attachment } from './attachments'
+import { Code } from './Code'
 import './composer.css'
 
 type Sink = (a: Attachment) => void
@@ -188,26 +190,35 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
   )
 }
 
+function PasteInfo({ part }: { part: Attachment }) {
+  const { chars, lines } = useMemo(() => pasteStats(part.text), [part.text])
+  return <small>{part.kind === 'json' ? 'JSON · ' : ''}{chars.toLocaleString()} 字符 · {lines} 行</small>
+}
+
 export function Cards({
   leading,
+  moveToBody,
   parts,
   images = [],
   change,
   removeImage,
 }: {
   leading?: ReactNode
+  moveToBody?: (value: string) => void
   parts: Attachment[]
   images?: string[]
   change?: (parts: Attachment[]) => void
   removeImage?: (index: number) => void
 }) {
-  const [preview, open] = useState<{ index: number; image?: string; part?: Attachment }>()
+  const [preview, open] = useState<{ index: number; image?: string; part?: Attachment; editing?: boolean }>()
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     if (preview) dialog.current?.showModal()
   }, [!!preview])
   if (!leading && !parts.length && !images.length) return null
   const a = preview?.part
+  const tooBig = a?.pasted && pasteSize(a.text) > pasteLimit
+  const jsonPreview = a?.pasted && a.kind === 'json' && !preview?.editing
   return (
     <>
       <div className="attachment-strip">
@@ -218,6 +229,7 @@ export function Cards({
               <strong>{part.source || (part.reply ? '回复' : '引用')}</strong>
               <span>{part.kind === 'file' ? part.text.split(/[\\/]/).at(-1) : part.text.slice(0, 120)}</span>
               {part.reply && <b>→ {part.reply.slice(0, 80)}</b>}
+              {part.pasted && <PasteInfo part={part} />}
               {part.app && (
                 <small>
                   {part.kind === 'json' ? 'JSON' : '文本'} · {new TextEncoder().encode(part.text).length} B
@@ -266,14 +278,19 @@ export function Cards({
             a && (
               <>
                 <strong>{a.source || '引用'}</strong>
-                {change && a.kind !== 'file' ? (
+                {jsonPreview && <pre className="paste-json"><Code text={a.text} language="json" /></pre>}
+                {change && jsonPreview && (
+                  <button className="paste-action" onClick={() => open({ ...preview, editing: true })}>编辑</button>
+                )}
+                {change && a.kind !== 'file' && !jsonPreview ? (
                   <>
                     <textarea
                       rows={8}
                       value={a.text}
                       onChange={(e) => open({ ...preview, part: { ...a, text: e.target.value } })}
                     />
-                    {!a.app && (
+                    {tooBig && <p className="z-error">文本超过 4 MiB，请直接添加文件</p>}
+                    {!a.app && !a.pasted && (
                       <textarea
                         rows={3}
                         placeholder="添加评论"
@@ -283,20 +300,29 @@ export function Cards({
                     )}
                     <button
                       className="z-primary"
-                      disabled={!a.text.trim()}
+                      disabled={!a.text.trim() || tooBig}
                       onClick={() => {
-                        change(parts.map((v, i) => (i === preview.index ? a : v)))
+                        const saved = a.pasted ? pastedPart(a.text) : a
+                        change(parts.map((v, i) => (i === preview.index ? saved : v)))
                         dialog.current?.close()
                       }}
                     >
                       保存
                     </button>
                   </>
-                ) : (
+                ) : !jsonPreview && (
                   <pre>
                     {a.text}
                     {a.reply && '\n→ ' + a.reply}
                   </pre>
+                )}
+                {change && moveToBody && a.pasted && (
+                  <button className="paste-action" disabled={tooBig} onClick={() => {
+                    dialog.current?.close()
+                    open(undefined)
+                    change(parts.filter((_, i) => i !== preview.index))
+                    moveToBody(a.text)
+                  }}>移入正文</button>
                 )}
               </>
             )

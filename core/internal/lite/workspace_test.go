@@ -43,6 +43,10 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	line, _ := json.Marshal(map[string]string{"cwd": root})
+	line = append(line, []byte(`
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"pic","name":"Read","input":{"file_path":"a b.png"}},{"type":"tool_use","id":"plain","name":"Read","input":{"file_path":"a b.png"}},{"type":"tool_use","id":"failed","name":"Read","input":{"file_path":"a b.png"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"pic","content":[{"type":"image"}]},{"type":"tool_result","tool_use_id":"plain","content":"text"},{"type":"tool_result","tool_use_id":"failed","is_error":true,"content":[{"type":"image"}]}]}}
+`)...)
 	if err := os.WriteFile(filepath.Join(transcripts, testID+".jsonl"), line, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +96,26 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 		return w
 	}
 	const console = "moe_zergit=console"
+	tool := origin + "/api/chat/tool/" + testID + "/"
+	request("GET", tool+"pic?image=1", "", "", 401)
+	request("GET", tool+"plain?image=1", console, "", 404)
+	request("GET", tool+"failed?image=1", console, "", 404)
+	if got := request("GET", tool+"pic?image=1&path=outside.png", console, "", 200); got.Body.String() != "picture" {
+		t.Fatal(got)
+	}
 	download := origin + "/api/chat/download/"
-	link := download + testID + "?path="
+	base := download + testID + "?path="
+	for _, invalid := range []string{"notes/a.md", "./notes/a.md", "/notes/a.md", "/_moe/localfiles/.env", "/_moe/localfiles/%2e%2e/outside.png"} {
+		request("GET", base+invalid, console, "", 404)
+	}
+	link := base + "/_moe/localfiles/"
+	inline := link + "a%20b.png&inline=1"
+	request("GET", inline, "", "", 401)
+	request("GET", link+"notes/a.md&inline=1", console, "", 404)
+	img := request("GET", inline, console, "", 200)
+	if img.Header().Get("Content-Type") != "image/png" || img.Header().Get("Content-Disposition") != "" || img.Body.String() != "picture" {
+		t.Fatal(img)
+	}
 	request("GET", link+"notes/a.md", "", "", 401)
 	request("GET", link+"../outside.png", console, "", 404)
 	request("GET", link+"notes", console, "", 404)

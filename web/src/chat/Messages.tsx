@@ -5,6 +5,7 @@ import { sizeTables } from './tableWidth'
 import { protectMath, typeset } from './math'
 import { createMarkdown, esc } from './vendor/markdown.js'
 import { downloadURL, type Block } from './client'
+import { colorCode } from './Code'
 import { ToolDialog } from './ToolDialog'
 import { Cards, useQuote } from './AttachmentCards'
 import { parseMessage } from './attachments'
@@ -17,22 +18,37 @@ const hooks = {
   code: (text: string, lang: string) =>
     `<section><header>${esc(lang) || 'code'}<button type="button">复制</button></header><pre><code>${text}</code></pre></section>`,
 }
+const localPrefix = '/_moe/localfiles/'
+function localPath(href: string) {
+  if (!href.startsWith(localPrefix)) return
+  try {
+    const path = decodeURIComponent(href.slice(localPrefix.length).split(/[?#]/)[0])
+    if (/[\\:\0]/.test(path) || path.split('/').some(part => !part || part.startsWith('.'))) return
+    return path
+  } catch {
+    return
+  }
+}
 const md = createMarkdown({
   ...hooks,
   link(label, href) {
-    if (/^(?:[a-z][\w+.-]*:|[/#?])/i.test(href)) return hooks.link(label, href)
-    let path = href.split(/[?#]/)[0]
-    try { path = decodeURIComponent(path) } catch { /* literal percent in a filename */ }
-    path = path.replace(/^(?:\.\/)+/, '')
-    if (!path || path.endsWith('/') || path.includes('\\') || path.split('/').includes('..')) return label
-    return `<a data-file="${esc(path)}">${label}</a>`
+    const path = localPath(href)
+    return path ? `<a data-file="${esc(path)}">${label}</a>` : hooks.link(label, href)
+  },
+  image(alt, href) {
+    const path = localPath(href)
+    return path ? `<img data-file="${esc(path)}" alt="${esc(alt)}">` : hooks.link(esc(alt || href), href)
   },
 })
 
 function wireDownloads(fragment: DocumentFragment, session: string) {
+  for (const img of fragment.querySelectorAll<HTMLImageElement>('img[data-file]')) {
+    img.loading = 'lazy'
+    img.src = downloadURL(session, localPrefix + img.dataset.file!) + '&inline=1'
+  }
   for (const a of fragment.querySelectorAll<HTMLAnchorElement>('a[data-file]')) {
     const path = a.dataset.file!
-    a.href = downloadURL(session, path)
+    a.href = downloadURL(session, localPrefix + path)
     a.download = path.split('/').pop()!
     a.title = path
     const boundary = (node: ChildNode | null, before: boolean) => {
@@ -61,7 +77,8 @@ export function render(text: string, image?: (alt: string, href: string) => stri
         'p',
         'br',
         'h4',
-        ...(image ? ['img', 'h1', 'h2', 'h3', 'h5', 'h6'] : []),
+        'img',
+        ...(image ? ['h1', 'h2', 'h3', 'h5', 'h6'] : []),
         'hr',
         'span',
         'b',
@@ -84,7 +101,7 @@ export function render(text: string, image?: (alt: string, href: string) => stri
         'td',
         'th',
       ],
-      ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'type', ...(image ? ['src', 'alt'] : [])],
+      ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'type', 'alt', ...(image ? ['src'] : [])],
       ALLOWED_URI_REGEXP: /^https?:\/\//i,
     },
   )
@@ -138,7 +155,19 @@ const Message = memo(function Message({
       fragment.append(math.source)
       typeset(fragment, math)
       markdown.current.replaceChildren(fragment)
-    } else markdown.current.replaceChildren(render(text, undefined, session) ?? text)
+    } else {
+      const root = markdown.current
+      root.replaceChildren(render(text, undefined, session) ?? text)
+      if (!root.querySelector('section pre code')) return
+      const timer = window.setTimeout(() => {
+        for (const section of root.querySelectorAll('section')) {
+          const code = section.querySelector('pre code')
+          const language = section.querySelector('header')?.firstChild?.textContent
+          if (code instanceof HTMLElement && language && language !== 'code') colorCode(code, language)
+        }
+      }, 100)
+      return () => clearTimeout(timer)
+    }
   }, [text, kind, session])
   useLayoutEffect(() => {
     const body = markdown.current
@@ -202,7 +231,7 @@ interface Props {
   items: Block[]
   live: Block[]
   before: number
-  older: () => Promise<void>
+  older: (beforeInsert: () => void) => Promise<void>
   status: string
   ready: boolean
 }
@@ -211,7 +240,7 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
     content = useRef<HTMLDivElement>(null)
   const follow = useRef(true),
     restore = useRef(false),
-    anchor = useRef<{ h: number; y: number } | null>(null)
+    anchor = useRef<{ row: Element; top: number; scroll: number } | null>(null)
   const [away, setAway] = useState(false),
     [expanded, setExpanded] = useState(false),
     [busy, setBusy] = useState(false)
@@ -225,13 +254,25 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
       follow.current = saved === undefined
       el.scrollTop = saved ?? el.scrollHeight
     }
-    if (anchor.current) {
-      const a = anchor.current
-      el.scrollTop = a.y + el.scrollHeight - a.h
+    // Folding, fonts and images can change prepended rows after the first layout.
+    // Keep the original row fixed until the reader scrolls away.
+    const a = anchor.current
+    if (a && el.contains(a.row)) {
+      const delta = a.row.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top
+      if (Math.abs(delta) > 0.5) el.scrollTop += delta
+      a.scroll = el.scrollTop
+    } else {
       anchor.current = null
-    } else if (follow.current) el.scrollTop = el.scrollHeight
+      if (follow.current) el.scrollTop = el.scrollHeight
+    }
   }, [id, ready])
-  useLayoutEffect(syncScroll, [syncScroll, items, live, expanded])
+  useLayoutEffect(() => {
+    if (!anchor.current) return syncScroll()
+    // Child layout effects still have to collapse newly mounted messages.
+    // Measuring full text here can briefly scroll beyond the final list height.
+    const frame = requestAnimationFrame(syncScroll)
+    return () => cancelAnimationFrame(frame)
+  }, [syncScroll, items, live, expanded])
   useEffect(() => {
     const el = box.current!,
       body = content.current!
@@ -240,9 +281,15 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
     observer.observe(el)
     return () => observer.disconnect()
   }, [syncScroll])
-  function remember() {
+  function remember(collapse = false) {
     const el = box.current!
-    anchor.current = { h: el.scrollHeight, y: el.scrollTop }
+    const root = content.current!
+    const row = collapse
+      ? Array.from(root.querySelectorAll(':scope > .compact-line')).at(-1)
+      : root.querySelector(':scope > :not(.earlier)')
+    if (!row || !el.clientHeight) return
+    const top = row.getBoundingClientRect().top - el.getBoundingClientRect().top
+    anchor.current = { row, top, scroll: el.scrollTop }
     follow.current = false
   }
   const history = expanded || split < 1 ? items : items.slice(split)
@@ -251,7 +298,8 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
   const latestUser = blocks.map(b => b.kind).lastIndexOf('user')
   const stopFollow = useCallback(() => { follow.current = false }, [])
   const rows = blocks.map((b, i) => {
-    const key = i < history.length ? `h${i}` : `l${i - history.length}`
+    // History grows at the front, live output grows at the end.
+    const key = i < history.length ? `h${history.length - i}` : `l${i - history.length}`
     if (b.kind !== 'tool') return <Message key={key} session={id} kind={b.kind} images={b.images} text={b.text}
       foldable={b.kind === 'user' || (b.kind === 'assistant' && i < latestUser && i < history.length)}
       stopFollow={stopFollow} />
@@ -272,6 +320,7 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
       onScroll={(e) => {
         const el = e.currentTarget
         if (!el.clientHeight) return
+        if (anchor.current && Math.abs(el.scrollTop - anchor.current.scroll) > 0.5) anchor.current = null
         const distance = el.scrollHeight - el.clientHeight - el.scrollTop
         follow.current = distance < 48
         setAway(distance > 250)
@@ -288,9 +337,8 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
             disabled={busy}
             onClick={async () => {
               setBusy(true)
-              remember()
               try {
-                await older()
+                await older(remember)
               } finally {
                 setBusy(false)
               }
@@ -303,7 +351,7 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
           <button
             className="earlier"
             onClick={() => {
-              remember()
+              remember(expanded)
               setExpanded(!expanded)
             }}
           >
@@ -337,6 +385,7 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
           className="to-bottom"
           title="回到底部"
           onClick={() => {
+            anchor.current = null
             follow.current = true
             box.current!.scrollTop = box.current!.scrollHeight
           }}

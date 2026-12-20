@@ -453,6 +453,8 @@
   overflow-wrap: anywhere;
 }
 .tool-detail > div { overflow: auto; }
+.tool-detail figure img { max-width: 100%; max-height: 60dvh; margin: 10px auto; object-fit: contain; }
+.tool-detail figcaption { text-align: center; font-size: 12px; opacity: .7; }
 .tool-detail pre {
   white-space: pre-wrap;
   background: var(--bg);
@@ -465,6 +467,23 @@
 .tool-detail .added { background: #16a34a22; }
 .tool-detail .removed { background: #dc262622; }
 .tool-detail button { color: var(--brand-strong); }
+.tool-code, .tool-detail pre.tool-diff {
+  background: var(--log-bg);
+  color: var(--log-ink);
+  border-radius: 12px;
+  margin: 8px 0;
+  overflow: hidden;
+}
+.tool-code header { display: flex; gap: 14px; background: #ffffff0d; padding: 6px 12px; font-size: 12px; }
+.tool-code header span { margin-right: auto; }
+.tool-code button { color: inherit; }
+.tool-code pre { margin: 0; background: none; overflow-x: auto; line-height: 1.6; tab-size: 4; }
+:is(.tool-detail,.z-md) pre .tok-keyword { color: #efafff; }
+:is(.tool-detail,.z-md) pre :is(.tok-string,.tok-string2,.tok-attributeValue) { color: #b5e4af; }
+:is(.tool-detail,.z-md) pre :is(.tok-comment,.tok-meta) { color: #b9a5af; }
+:is(.tool-detail,.z-md) pre :is(.tok-number,.tok-bool,.tok-atom,.tok-literal) { color: #ffc18b; }
+:is(.tool-detail,.z-md) pre :is(.tok-variableName,.tok-propertyName,.tok-typeName) { color: #a5d7ff; }
+:is(.tool-detail,.z-md) pre :is(.tok-operator,.tok-tagName,.tok-attributeName,.tok-definitionName) { color: #ffaec1; }
 .tool-line,
 .z-status {
   display: flex;

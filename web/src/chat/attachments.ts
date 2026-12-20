@@ -3,8 +3,60 @@ export type Attachment = {
   source?: string
   reply?: string
   kind?: 'json' | 'file' | 'text'
+  pasted?: boolean
   app?: boolean
   handoff?: boolean
+}
+export const pasteLimit = 4 << 20
+export function pasteSize(text: string) {
+  return new TextEncoder().encode(text).length
+}
+export function pasteStats(text: string) {
+  let chars = 0, lines = 1
+  for (const c of text) {
+    chars++
+    if (c === '\n') lines++
+  }
+  return { chars, lines }
+}
+export function pastedPart(text: string): Attachment {
+  let kind: 'text' | 'json' = 'text'
+  if (/^\s*[\[{]/.test(text)) {
+    try {
+      JSON.parse(text)
+      kind = 'json'
+    } catch { /* Plain text. */ }
+  }
+  return { pasted: true, source: '粘贴文本', kind, text }
+}
+export function longPaste(text: string) {
+  const { chars, lines } = pasteStats(text)
+  return chars > 1000 || lines > 15
+}
+// Keep the draft editable. Only materialize large pastes at send time; an
+// unchanged retry must keep the same file path (and therefore the same CID).
+const uploaded = new WeakMap<Attachment, { session: string; file: Attachment }>()
+export async function prepareParts(parts: Attachment[], session: string,
+  upload: (file: File, session: string) => Promise<Attachment>) {
+  const result: Attachment[] = []
+  for (const part of parts) {
+    if (!part.pasted || pasteSize(part.text) <= 16 * 1024) {
+      result.push(part)
+      continue
+    }
+    if (pasteSize(part.text) > pasteLimit) throw new Error('粘贴文本超过 4 MiB，请直接添加文件')
+    let entry = uploaded.get(part)
+    if (entry?.session !== session) {
+      const json = part.kind === 'json'
+      const blob = new File([part.text], `paste-${result.length + 1}.${json ? 'json' : 'txt'}`, {
+        type: json ? 'application/json' : 'text/plain',
+      })
+      entry = { session, file: await upload(blob, session) }
+      uploaded.set(part, entry)
+    }
+    result.push(entry.file)
+  }
+  return result
 }
 export function draftParts(raw: string): Attachment[] {
   if (!raw) return []
@@ -27,6 +79,7 @@ const lines = (text: string, prefix: string) =>
 // Translate host labels at the message boundary, not the quoted material.
 function promptSource(source: string) {
   return source.replace(/[\r\n]+/g, ' ')
+    .replace(/^粘贴文本$/, 'Pasted text')
     .replace(/^应用上下文 · /, 'App context: ')
     .replace(/^文件 · /, 'File: ')
     .replace(/^来自《(.*)》第 (\d+) 页$/, 'PDF selection (page $2): $1')
@@ -34,6 +87,7 @@ function promptSource(source: string) {
 }
 function displaySource(source: string) {
   return source.replace(/^File: /, '文件 · ')
+    .replace(/^Pasted text$/, '粘贴文本')
     .replace(/^App context: /, '应用上下文 · ')
     .replace(/^PDF selection \(page (\d+)\): (.*)$/, '来自《$2》第 $1 页')
     .replace(/^Selection: (.*)$/, '来自《$1》')
@@ -84,7 +138,7 @@ export function parseMessage(text: string): { parts: Attachment[]; body: string 
     } else return fallback
     if (a.source) a.source = displaySource(a.source)
     if (!a.text || rows[i++] !== '') return fallback
-    parts.push(a)
+    parts.push(a.source === '粘贴文本' && !a.reply && a.kind !== 'file' ? pastedPart(a.text) : a)
     if (rows[i] === '---') {
       if (i + 1 < rows.length && rows[i + 1] !== '') return fallback
       return { parts, body: rows.slice(i + 2).join('\n') }
