@@ -45,7 +45,7 @@ export function App() {
     <BrowserRouter basename="/console">
       <Routes>
         <Route element={<Shell />}>
-          <Route index element={<Navigate to="/apps" replace />} />
+          <Route index element={<Navigate to="/notifications" replace />} />
           <Route path="workbench" element={null} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="apps" element={<AppsLayout />}>
@@ -59,7 +59,7 @@ export function App() {
           </Route>
           <Route path="settings" element={<Settings />} />
           <Route path="admin" element={<Admin />} />
-          <Route path="*" element={<Navigate to="/apps" replace />} />
+          <Route path="*" element={<Navigate to="/notifications" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

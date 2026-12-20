@@ -192,8 +192,8 @@ export function Shell() {
             </>
           ) : (
             <>
-              {apps}
               {notification}
+              {apps}
             </>
           )}
         </div>
@@ -212,8 +212,8 @@ export function Shell() {
             </button>
           ) : (
             <>
-              {page('部署', Rocket, '/apps')}
               {online && notification}
+              {page('部署', Rocket, '/apps')}
               {page('设置', Settings, '/settings')}
               {me.data?.is_admin && page('管理', ShieldCheck, '/admin')}
             </>
