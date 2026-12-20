@@ -18,6 +18,8 @@ type Frame = {
   registered?: boolean
   loaded?: number
   initialized?: boolean
+  launchID?: string
+  refresh?: ShowRequest
   native?: (op: string, payload: Payload) => Reply
   win: Window
   origin: string
@@ -95,6 +97,7 @@ export function useSharedFrame(
       if (!win || e.source !== win || e.origin !== origin) return
       if (m?.type === 'moe.init') {
         const initial = initialFor(panel.id)
+        if (initial?.refresh) launches.delete(panel.id)
         win.postMessage({ type: 'moe.init', initial }, origin)
         return
       }
@@ -106,7 +109,7 @@ export function useSharedFrame(
         !frames.has(m.instance)
       ) {
         close()
-        frame = { instance: m.instance, resource, title, win, origin, version: 0, seen: new Map() }
+        frame = { instance: m.instance, launchID: panel.id, resource, title, win, origin, version: 0, seen: new Map() }
         frames.set(frame.instance, frame)
         return
       }
@@ -114,6 +117,7 @@ export function useSharedFrame(
       if (m.op === 'registered') {
         frame.registered = true
         frame.initialized = m.applied === true
+        if (m.refresh && !frame.initialized) toast('应用已刷新，但新版未接受预设状态')
       }
       if (m.op === 'loaded') frame.loaded = Date.now()
       if (m.op === 'closed') {
@@ -242,6 +246,7 @@ export function registerReader(panel: Presentation, read: () => object, patch: (
 }
 
 export type ShowRequest = {
+  op: 'show' | 'refresh'
   id: string
   session: string
   resource: string
@@ -255,7 +260,39 @@ export function hasInitial(intent: string) {
 }
 function initialFor(intent: string) {
   const m = launches.get(intent)
-  if (m?.initial) return { patch: m.initial, deadline: m.deadline }
+  if (m?.initial) return { patch: m.initial, deadline: m.deadline, refresh: m.op === 'refresh' }
+}
+
+// An offer belongs to the currently mounted frame, never to a future visit.
+// Only a user-triggered reload can arm its one-shot initialization handshake.
+export function acceptRefresh(panel: Presentation) {
+  const f = Array.from(frames.values()).find((item) => item.resource === panel.resource)
+  if (!f?.refresh || f.refresh.intent !== panel.id) return
+  const launch = { ...f.refresh, deadline: Date.now() + 30_000 }
+  f.refresh = undefined
+  launches.set(panel.id, launch)
+  setTimeout(() => {
+    if (launches.get(panel.id) === launch) launches.delete(panel.id)
+  }, 30_000)
+}
+
+export async function stageRefresh(m: ShowRequest, sync: () => Promise<Presentation>) {
+  let error = ''
+  try {
+    const f = Array.from(frames.values()).find((item) => item.resource === m.resource)
+    if (!f || f.native || f.launchID === m.intent) throw Error('No running web app to refresh in this browser.')
+    const panel = await sync()
+    if (frames.get(f.instance) !== f || panel.id !== m.intent || !panel.refresh || Date.now() > m.deadline)
+      throw Error('Refresh superseded or the original page was closed or reloaded.')
+    f.refresh = m
+  } catch (e) {
+    error = String(e)
+  }
+  await fetch('/api/chat/state/' + m.id, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ page: page(), staged: !error, error }),
+  })
 }
 export async function showResource(m: ShowRequest, open: () => Promise<Presentation>) {
   let snapshot: Snapshot | undefined,
@@ -305,7 +342,7 @@ export async function applyPatch(m: {
   let version = 0,
     error = ''
   try {
-    if (!f) throw new Error('原应用实例已关闭或刷新')
+    if (!f) throw new Error('Original instance closed or reloaded. Do not reuse this reference.')
     const result = await call(f, 'patch', { version: m.version, patch: m.patch, deadline: m.deadline })
     version = result.version
     consume(m.session, [{ instance: f.instance, version }])

@@ -1,66 +1,43 @@
 package claude
 
 import (
-	"bufio"
-	"context"
-	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"testing"
-	"time"
-
-	"golang.org/x/sys/windows"
 )
 
-func TestCancelProcessTree(t *testing.T) {
-	const key = "MOE_TEST_PROCESS_ROLE"
-	const run = "-test.run=^TestCancelProcessTree$"
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	switch os.Getenv(key) {
-	case "child":
-		fmt.Println(os.Getpid())
-		time.Sleep(30 * time.Second)
-		return
-	case "parent":
-		t.Setenv(key, "child")
-		child := exec.Command(exe, run)
-		child.Stdout = os.Stdout
-		if err := child.Run(); err != nil {
+func TestClaudeExecutable(t *testing.T) {
+	root := t.TempDir()
+	npm := filepath.Join(root, "中文 npm")
+	native := filepath.Join(root, "native")
+	appData := filepath.Join(root, "AppData", "Roaming")
+	t.Setenv("USERPROFILE", root)
+	t.Setenv("APPDATA", appData)
+	t.Setenv("PATH", npm+";"+native)
+	put := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
 		}
-		return
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	t.Setenv(key, "parent")
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, run)
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
+	put(filepath.Join(npm, "claude.cmd"))
+	if _, err := claudeExecutable(); err == nil {
+		t.Fatal("a shim alone must not be executed")
 	}
-	cleanup, err := startIsolated(cmd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	var pid uint32
-	_, err = fmt.Fscan(bufio.NewReader(out), &pid)
-	if err != nil {
-		cancel()
-		_ = cmd.Wait()
-		t.Fatal(err)
-	}
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
-	cancel()
-	_ = cmd.Wait()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer windows.CloseHandle(h)
-	if status, err := windows.WaitForSingleObject(h, 3000); err != nil || status != windows.WAIT_OBJECT_0 {
-		t.Fatalf("child still running: status=%d err=%v", status, err)
+	packaged := filepath.Join(npm, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
+	// Add candidates from lowest to highest priority, keeping previous ones.
+	for _, want := range []string{
+		filepath.Join(appData, "npm", "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"),
+		filepath.Join(root, ".local", "bin", "claude.exe"),
+		packaged,
+		filepath.Join(native, "claude.exe"),
+	} {
+		put(want)
+		if got, err := claudeExecutable(); err != nil || got != want {
+			t.Fatalf("got %q, %v; want %q", got, err, want)
+		}
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"moengine/core/internal/lite/claude"
 )
 
+const refreshNotice = "Refresh requested, not applied. The user must accept the update in the workspace. Reloading invalidates old state references. Do not chain state set, poll, or wait for approval."
+
 type showTarget struct {
 	tab    presentation
 	stream chan []byte
@@ -26,20 +28,24 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(q.State) > 0 {
 		var fields map[string]json.RawMessage
-		if q.Refresh || fileHandler(q.Name) == markdownEditor || len(q.State) > 4<<20 || json.Unmarshal(q.State, &fields) != nil || fields == nil || fields["__proto__"] != nil || fields["constructor"] != nil || fields["prototype"] != nil {
-			commandError(w, "--state requires a safe JSON object and a compatible app. Do not combine it with --refresh.", 400)
+		if fileHandler(q.Name) == markdownEditor || (q.Refresh && fileHandler(q.Name) != "") || len(q.State) > 4<<20 || json.Unmarshal(q.State, &fields) != nil || fields == nil || fields["__proto__"] != nil || fields["constructor"] != nil || fields["prototype"] != nil {
+			commandError(w, "--state requires a safe JSON object and a compatible app. Use --refresh --state only for web apps.", 400)
 			return
 		}
 	}
 	var target *showTarget
 	s := h.states
-	if s != nil && !q.Refresh && validID.MatchString(q.Page) {
+	if s != nil && (!q.Refresh || len(q.State) > 0) && validID.MatchString(q.Page) {
 		s.mu.Lock()
 		stream := s.pages[q.Page]
 		s.mu.Unlock()
 		if stream != nil {
 			target = &showTarget{stream: stream}
 		}
+	}
+	if q.Refresh && len(q.State) > 0 && target == nil {
+		commandError(w, "Refresh with initial state requires a connected originating workspace. No update offered.", 409)
+		return
 	}
 	if err := h.presentRequest(q.Session, q.Name, q.Refresh, q.With, target); err != nil {
 		commandError(w, err.Error(), 400)
@@ -50,7 +56,11 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(204)
 			return
 		}
-		respond(w, map[string]string{"message": "Request recorded (refresh or no connected origin). No state delivered or reference issued."})
+		msg := "Presentation recorded. No originating browser connected; no state delivered or reference issued."
+		if q.Refresh {
+			msg = refreshNotice
+		}
+		respond(w, map[string]string{"message": msg})
 		return
 	}
 	// Never wait for a browser under the hosts or database lock.
@@ -63,8 +73,16 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.mu.Lock(); delete(s.replies, key); s.mu.Unlock() }()
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
-	event, _ := json.Marshal(map[string]any{"op": "show", "id": id, "session": q.Session, "resource": target.tab.Resource, "intent": target.tab.ID, "initial": q.State, "deadline": time.Now().Add(4500 * time.Millisecond).UnixMilli()})
+	op := "show"
+	if q.Refresh {
+		op = "refresh"
+	}
+	event, _ := json.Marshal(map[string]any{"op": op, "id": id, "session": q.Session, "resource": target.tab.Resource, "intent": target.tab.ID, "initial": q.State, "deadline": time.Now().Add(4500 * time.Millisecond).UnixMilli()})
 	timeout := func() {
+		if q.Refresh {
+			commandError(w, "Refresh recorded, but the browser did not confirm staging the initial state. Do not retry automatically.", 409)
+			return
+		}
 		respond(w, map[string]string{"message": "Request recorded. Browser confirmation timed out; state unconfirmed, no reference issued."})
 	}
 	select {
@@ -83,6 +101,14 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 	case result := <-replies:
 		if result.Error != "" {
 			commandError(w, "Request recorded; state unconfirmed. Browser report: "+claude.Short(result.Error, 200), 409)
+			return
+		}
+		if q.Refresh {
+			if !result.Staged {
+				commandError(w, "Refresh recorded but initial state not staged.", 409)
+				return
+			}
+			respond(w, map[string]string{"message": refreshNotice + " Initial values staged for this update only, subject to the new app's writable fields."})
 			return
 		}
 		msg := "Opened: " + target.tab.Title

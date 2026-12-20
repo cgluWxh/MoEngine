@@ -79,7 +79,8 @@ export function useChatNotices(
     const events = new EventSource(`${base}?page=${page()}`)
     events.addEventListener('patch', (e) => {
       const data = JSON.parse(e.data)
-      if (data.op === 'show') window.dispatchEvent(new CustomEvent('moe.show', { detail: data }))
+      if (data.op === 'show' || data.op === 'refresh')
+        window.dispatchEvent(new CustomEvent('moe.show', { detail: data }))
       else void applyPatch(data).catch(() => {})
     })
     const claims = new Map<string, string>()

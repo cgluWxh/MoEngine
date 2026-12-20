@@ -16,7 +16,7 @@ const hooks = {
       ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
       : label,
   code: (text: string, lang: string) =>
-    `<section><header>${esc(lang) || 'code'}<button type="button">复制</button></header><pre><code>${text}</code></pre></section>`,
+    `<section><header>${esc(lang) || 'code'}<button type="button">复制</button></header><pre data-lang="${esc(lang)}"><code>${text}</code></pre></section>`,
 }
 const localPrefix = '/_moe/localfiles/'
 function localPath(href: string) {
@@ -31,6 +31,7 @@ function localPath(href: string) {
 }
 const md = createMarkdown({
   ...hooks,
+  heading: (level, html) => `<h4 data-heading="${level}">${html}</h4>`,
   link(label, href) {
     const path = localPath(href)
     return path ? `<a data-file="${esc(path)}">${label}</a>` : hooks.link(label, href)

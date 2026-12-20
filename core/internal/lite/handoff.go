@@ -43,7 +43,8 @@ func developmentPrompt(p project) string {
 		form = "Edit the specified HTML directly and keep it self-contained unless necessary."
 	}
 	return fmt.Sprintf(`The user wants to modify %q. %s Preserve compatibility with existing data.
-After verifying source changes, refresh with: "$MOE_CLI" show %s --refresh`, p.Title, form, shellPath(p.source()))
+After verifying source changes, offer a reload: "$MOE_CLI" show %s --refresh
+The user must accept it. Include --state in that command for new launch values; do not follow it with state set.`, p.Title, form, shellPath(p.source()))
 }
 
 func reusePrompt(p project) string {

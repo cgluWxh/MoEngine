@@ -69,7 +69,7 @@ Local
   moe zergit --revoke-core          revoke Core access
   moe zergit --revoke-devices       forget all remote device pairings
   moe host [dir] [--show]         register a static project and optionally show it in Chat
-  moe show <app|file.html|file.md|file.pdf> [--with handler] [--state '<json>'] [--session UUID] present in Lite
+  moe show <app|file.html|file.md|file.pdf> [--with handler] [--refresh] [--state '<json>'] [--session UUID] present in Lite
   moe use <app|path> --fresh|--share|--copy   bind and show a referenced Lite app
   moe migrate <source> <destination> move a Lite registration, not source files
   moe state set <ref> '<json>'    patch a shared state from this conversation

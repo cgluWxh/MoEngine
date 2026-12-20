@@ -102,7 +102,7 @@
         launch.applied = true
       }
       state = wrap(raw)
-      post('registered', { applied: launch?.applied })
+      post('registered', { applied: launch?.applied, refresh: launch?.refresh })
       return state
     },
   }
@@ -123,10 +123,15 @@
       return reply({ version })
     }
     if (m.op !== 'patch') return
-    if (!callback || Date.now() > m.deadline || m.version !== version)
-      return reply({ error: '状态已改变或只读，未应用补丁' })
+    if (!callback) return reply({ error: 'The running page exposes read-only state.' })
+    if (Date.now() > m.deadline) return reply({ error: 'Patch delivery timed out before application.' })
+    if (m.version !== version)
+      return reply({ error: 'State changed since the snapshot. Do not retry the stale patch.' })
     const patch = m.patch
-    if (!allowed(patch)) return reply({ error: '无效补丁' })
+    if (!allowed(patch)) {
+      const unsupported = Object.keys(patch ?? {}).filter((key) => !writable?.includes(key))
+      return reply({ error: `Patch rejected by the running version. Unsupported fields: ${JSON.stringify(unsupported)}. Writable fields: ${JSON.stringify(writable ?? [])}.` })
+    }
     try {
       Object.assign(raw, patch)
       version++
@@ -136,7 +141,7 @@
       reply({ version: applied })
     } catch (err) {
       post('dirty', { version: ++version })
-      reply({ error: '应用未能处理补丁' })
+      reply({ error: 'State updated but the app callback failed. Check the app before further changes.' })
       throw err
     }
   })

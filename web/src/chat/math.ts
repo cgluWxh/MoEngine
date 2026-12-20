@@ -46,6 +46,7 @@ export function typeset(root: DocumentFragment, math: ReturnType<typeof protectM
           maxExpand: 500,
           strict: 'ignore',
         })
+        span.dataset.formula = raw
         replacement.append(span)
       } catch {
         replacement.append(raw)

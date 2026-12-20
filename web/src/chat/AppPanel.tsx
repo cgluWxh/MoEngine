@@ -20,7 +20,7 @@ import {
 import { DropdownMenu } from 'radix-ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from '@/ui/toast'
-import { hasInitial } from './shared'
+import { acceptRefresh, hasInitial } from './shared'
 import { browserPermissions } from '@/layout/browserPermissions'
 import { BuiltinView } from './BuiltinApps'
 import { canCloseDocument } from './DocumentView'
@@ -140,6 +140,8 @@ export function AppPanel({
   const [refreshes, setRefreshes] = useState<Record<string, number>>({})
   function refresh(t: Presentation) {
     if (!canCloseDocument(t.resource)) return
+    const latest = tabs.find((item) => item.resource === t.resource)
+    if (latest) acceptRefresh(latest)
     select(t.resource)
     setRefreshes((old) => ({ ...old, [t.resource]: (old[t.resource] ?? 0) + 1 }))
   }

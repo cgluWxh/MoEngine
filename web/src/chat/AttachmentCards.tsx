@@ -11,6 +11,7 @@ import {
 import { X, Quote, Reply } from 'lucide-react'
 import { pastedPart, pasteStats, pasteSize, pasteLimit, type Attachment } from './attachments'
 import { Code } from './Code'
+import { quoteMarkdown, copyChatSelection } from './selectionMarkdown'
 import './composer.css'
 
 type Sink = (a: Attachment) => void
@@ -47,6 +48,7 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
   const [slots] = useState<Slots>(() => ({ focus: 'chat' }))
   const [selection, set] = useState<{
     text: string
+    range?: Range
     source?: string
     x: number
     top: number
@@ -108,6 +110,7 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
       if (!rect) return set(undefined)
       set({
         text,
+        range: range.cloneRange(),
         source: root.dataset.source,
         x: backwards ? rect.left : rect.right,
         top: rect.top,
@@ -121,10 +124,12 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape') set(undefined)
     }
+    document.addEventListener('copy', copyChatSelection)
     document.addEventListener('selectionchange', select)
     document.addEventListener('scroll', dismiss, true)
     document.addEventListener('keydown', key)
     return () => {
+      document.removeEventListener('copy', copyChatSelection)
       document.removeEventListener('selectionchange', select)
       document.removeEventListener('scroll', dismiss, true)
       document.removeEventListener('keydown', key)
@@ -133,7 +138,8 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
   function attach() {
     if (!selection) return
     const { text, source, reply } = selection
-    deliver(slots, { text, source, reply: reply?.trim() })
+    const markdown = selection.range && quoteMarkdown(selection.range)
+    deliver(slots, { text: markdown || text, source, reply: reply?.trim() })
     set(undefined)
     window.getSelection()?.removeAllRanges()
   }
@@ -176,7 +182,7 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
               </button>
               <button
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => set({ ...selection, reply: '' })}
+                onClick={() => set({ ...selection, text: (selection.range && quoteMarkdown(selection.range)) || selection.text, range: undefined, reply: '' })}
               >
                 <Reply size={14} />
                 回复

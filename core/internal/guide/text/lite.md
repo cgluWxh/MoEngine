@@ -29,9 +29,9 @@ function render() {
 render()
 ```
 
-Initialize once per page. Use the returned object like ordinary JSON, including for nested changes. Initialization alone doesn't attach anything. After changes, a related conversation can receive the latest state at send time; explicit questions and selections capture it at the time of the action. The callback runs after a remote patch, not during initialization or local edits. Omit it for read-only sharing. With a callback, restrict writable fields to safe controls: patches take effect without another confirmation. Never execute patch contents as code.
+Initialize once per page. Render controls and results from the **returned state on first load**, not from hardcoded DOM defaults: launch values may already have overridden them. Call `render()` yourself. Use the returned object like ordinary JSON, including for nested changes. Initialization alone doesn't attach anything. After changes, a related conversation can receive the latest state at send time; explicit questions and selections capture it at the time of the action. The callback runs after a remote patch, not during initialization or local edits. Omit it for read-only sharing. With a callback, restrict writable fields to safe controls: patches take effect without another confirmation. Never execute patch contents as code.
 
-Share meaningful choices, parameters, and key results, not secrets, entire datasets, or every animation frame. Shared State is for collaboration, not storage. Save durable data separately in KV or files.
+Share meaningful choices and parameters. For simulations, include key computed results the user sees, keeping derived fields out of `writable`. Avoid secrets, entire datasets and per-frame updates. Shared State is for collaboration, not storage. Save durable data separately in KV or files.
 
 ## 2. Read and work on documents together
 
@@ -57,9 +57,12 @@ For a simulation, exercise, comparison, or visualization, prefer one self-contai
 "$MOE_CLI" show ./pendulum.html
 "$MOE_CLI" show ./pendulum.html --state '{"length":2}'
 "$MOE_CLI" show ./pendulum.html --refresh
+"$MOE_CLI" show ./pendulum.html --refresh --state '{"length":2,"damping":0.1}'
 ```
 
-These are alternatives. Plain `show` registers and presents the file without resetting state. Use `--state` to initialize writable values on first open or update an existing instance without reloading. Check the returned snapshot or confirmation before claiming success. Use `--refresh` after changing source, not after changing data. Don't combine the two flags.
+Choose one. Plain `show` presents the app without resetting a running page. `--state` alone initializes writable fields on first open or patches the running version without reloading. Check the result before claiming success.
+
+After changing the source of an open app, `--refresh` **asks the user to reload**. The old code keeps running until they accept; reloading invalidates its state references. To start the new version with specific values, include `--state` in that same refresh request. Supply all writable values you want to carry over; others start from the new defaults. A staged update is not an applied update. Tell the user to accept the refresh, then continue your explanation. Do not chain `state set`, sleep, poll, or repeatedly call `show` to force it.
 
 Let the page handle direct manipulation, computation, and feedback. Use chat for explanation, reasoning, and follow-up. A user can ask about the page directly; don't build a second chat interface or add a question form by default.
 
@@ -95,7 +98,7 @@ Use `ResizeObserver` to size canvas or SVG to its container. Avoid fixed desktop
 const data = await fetch('/_moe/localfiles/results.json').then(r => r.json())
 ```
 
-In chat, use `![chart](/_moe/localfiles/chart.png)` for inline images or `[report.pdf](/_moe/localfiles/report.pdf)` for downloads. Plain relative chat links do not access files. Keep single-file HTML's own JS and CSS inline; use a project for multiple source files. Markdown documents still resolve relative images from the document directory.
+Choose delivery by intent: show a static image inline with `![chart](/_moe/localfiles/chart.png)`, offer a download with `[report.pdf](/_moe/localfiles/report.pdf)`, or use `show` to read, edit, or interact together. Once presented, refer to the item by name; add a separate download link only when useful. An HTML download does not launch the workspace app. Plain relative chat links do not access files. Keep single-file HTML's own JS and CSS inline; use a project for multiple source files. Markdown documents still resolve relative images from the document directory.
 
 `/_moe/localfiles/` reads within the granted task directory (the project directory for standalone launches). Changing conversations doesn't change this grant. Encode individual path segments. Media supports Range requests. No copying, Base64 embedding, upload, or extra server is needed. Access is read-only; no directory listing, hidden paths, symlinks, or traversal. Only load trusted scripts: they can read these resources too.
 

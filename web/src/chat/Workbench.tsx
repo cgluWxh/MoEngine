@@ -24,7 +24,7 @@ import { AppPanel } from './AppPanel'
 import { Conversation } from './Conversation'
 import { QuoteLayer } from './AttachmentCards'
 import { builtinApps, BuiltinRows } from './BuiltinApps'
-import { showResource, type ShowRequest } from './shared'
+import { showResource, stageRefresh, type ShowRequest } from './shared'
 import { WorkspaceWindow } from './WorkspaceWindow'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { RelatedActions } from './NewTask'
@@ -223,13 +223,21 @@ export function Workbench({ core, route, surface, list }: Props) {
   useEffect(() => {
     function receive(event: Event) {
       const m = (event as CustomEvent<ShowRequest>).detail
-      void showResource(m, async () => {
+      const syncPanel = async () => {
         await cache.invalidateQueries({ queryKey: ['lite-library'] })
         const panel = cache
           .getQueryData<Presentation[]>(['lite-library'])
           ?.find((t) => t.resource === m.resource)
         if (!panel || panel.id !== m.intent || panel.unavailable || Date.now() > m.deadline)
-          throw Error('资源不可用或展示请求已替换')
+          throw Error('Resource unavailable or presentation superseded.')
+        return panel
+      }
+      if (m.op === 'refresh') {
+        void stageRefresh(m, syncPanel).catch(() => {})
+        return
+      }
+      void showResource(m, async () => {
+        const panel = await syncPanel()
         setView((v) => ({
           ...v,
           active: m.resource,

@@ -30,6 +30,7 @@ type stateRef struct {
 	until                   time.Time
 }
 type patchReply struct {
+	Staged      bool
 	Snapshot    *stateSnapshot
 	Page, Error string
 	Version     int64
@@ -167,15 +168,20 @@ func (s *stateRouter) set(w http.ResponseWriter, r *http.Request) {
 	}
 	var fields map[string]json.RawMessage
 	if len(q.Patch) > 4<<20 || json.Unmarshal(q.Patch, &fields) != nil || len(fields) == 0 || fields["__proto__"] != nil || fields["prototype"] != nil || fields["constructor"] != nil {
-		commandError(w, "需要非空 JSON 对象", 400)
+		commandError(w, "Expected a non-empty JSON patch with safe top-level keys (up to 4 MiB).", 400)
 		return
 	}
 	s.mu.Lock()
 	ref, ok := s.refs[q.Ref]
 	stream := s.pages[ref.page]
-	if !ok || ref.session != q.Session || time.Now().After(ref.until) || stream == nil {
+	if !ok || ref.session != q.Session || time.Now().After(ref.until) {
 		s.mu.Unlock()
-		commandError(w, "State reference expired, belongs to another conversation, or is offline.", 409)
+		commandError(w, "Reference expired or not valid for this conversation. Do not retry it.", 409)
+		return
+	}
+	if stream == nil {
+		s.mu.Unlock()
+		commandError(w, "The originating browser is offline. No patch delivered.", 409)
 		return
 	}
 	id := rand.Text()
@@ -190,13 +196,17 @@ func (s *stateRouter) set(w http.ResponseWriter, r *http.Request) {
 	select {
 	case stream <- body:
 	case <-ctx.Done():
-		commandError(w, "原页面不可用", 409)
+		commandError(w, "The originating browser did not receive the patch.", 409)
 		return
 	}
 	select {
 	case res := <-reply:
-		if res.Error != "" || res.Version != ref.version+1 {
-			commandError(w, "Page closed, state changed, or update unconfirmed. Do not retry the stale patch.", 409)
+		if res.Error != "" {
+			commandError(w, "Update not confirmed. Browser report (data): "+claude.Short(strings.Join(strings.Fields(res.Error), " "), 300), 409)
+			return
+		}
+		if res.Version != ref.version+1 {
+			commandError(w, "Unexpected state version. Do not retry the stale patch.", 409)
 			return
 		}
 		s.mu.Lock()

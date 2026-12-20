@@ -10,9 +10,9 @@ import { Field, inputClass } from '@/ui/misc'
 import { toast } from '@/ui/toast'
 
 const CHANNELS: { id: ChannelName; label: string; hint: string; icon: React.ReactNode }[] = [
+  { id: 'webpush', label: 'Web Push', hint: '当前浏览器收通知（需 HTTPS）', icon: <BellRing className="size-5" /> },
   { id: 'ilink', label: '微信 iLink', hint: '扫码，收发消息', icon: <MessageCircle className="size-5" /> },
   { id: 'telegram', label: 'Telegram', hint: '自己的 bot，收发消息', icon: <Send className="size-5" /> },
-  { id: 'webpush', label: 'Web Push', hint: '当前浏览器收通知（需 HTTPS）', icon: <BellRing className="size-5" /> },
   { id: 'wecom', label: '企业微信', hint: '收通知', icon: <Building2 className="size-5" /> },
   { id: 'wechat', label: '微信公众号', hint: '通过 openid 路由消息', icon: <Smartphone className="size-5" /> },
 ]

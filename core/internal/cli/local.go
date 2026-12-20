@@ -113,6 +113,9 @@ func (c *Client) Show(ctx context.Context, name, session string, refresh bool, h
 	if err := c.call(ctx, http.MethodPost, "/api/lite/show", body, out); err != nil {
 		return err
 	}
+	if refresh && result.Message == "" {
+		result.Message = "Refresh requested. The user must accept it; a reload expires old state references. Do not chain state set."
+	}
 	if result.Message != "" {
 		fmt.Fprintln(c.Out, result.Message)
 		return nil

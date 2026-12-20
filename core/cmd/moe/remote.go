@@ -31,7 +31,7 @@ func runRemote(command string, args []string) error {
 	var (
 		initial      = flags.String("state", "", "moe show: initial Shared State JSON object")
 		handler      = flags.String("with", "", "moe show: select file handler (builtin:markdown or builtin:pdf)")
-		refresh      = flags.Bool("refresh", false, "moe show: offer a refresh without changing the return conversation")
+		refresh      = flags.Bool("refresh", false, "moe show: request user-approved reload; --state initializes the web app only after acceptance")
 		show         = flags.Bool("show", false, "moe host: present beside this conversation")
 		fresh        = flags.Bool("fresh", false, "use: bind empty KV and Files")
 		share        = flags.Bool("share", false, "use: share source KV and Files")
@@ -191,7 +191,7 @@ func runRemote(command string, args []string) error {
 		return client.LocalContext(ctx, *session)
 	case "show":
 		if len(rest) != 1 {
-			return errors.New("usage: moe show <app|file.html|file.md|file.pdf> [--with handler] [--state '<json>'] [--session UUID]")
+			return errors.New("usage: moe show <app|file.html|file.md|file.pdf> [--with handler] [--refresh] [--state '<json>'] [--session UUID]")
 		}
 		return client.Show(ctx, rest[0], *session, *refresh, *handler, *initial)
 	case "host", "unhost":

@@ -2,6 +2,7 @@ import { Crepe } from '@milkdown/crepe'
 import { editorViewCtx } from '@milkdown/kit/core'
 import { replaceAll } from '@milkdown/kit/utils'
 import { protectMath } from './math'
+import { documentViews } from './selectionMarkdown'
 import { watchTables } from './tableWidth'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
@@ -36,6 +37,7 @@ export async function createEditor(
   editor.setReadonly(true)
   await editor.create()
   const view = editor.editor.ctx.get(editorViewCtx)
+  documentViews.set(view.dom, view)
   // Crepe sizes block images only on load, including the saved resize ratio.
   // Reuse its handler after split-pane resizes and hidden-tab restoration.
   let width = -1
@@ -67,6 +69,7 @@ export async function createEditor(
   })
   return {
     destroy() {
+      documentViews.delete(view.dom)
       observer.disconnect()
       tables.disconnect()
       window.clearTimeout(timer)

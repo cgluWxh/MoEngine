@@ -1,0 +1,59 @@
+package lite
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRefreshStagesWithoutPatching(t *testing.T) {
+	home := t.TempDir()
+	db, err := openDB(filepath.Join(home, "lite.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := project{Name: "pid", Title: "PID", Dir: home}
+	h := &hosts{store: metadata{db, home}, projects: map[string]project{p.Name: p}, states: newStateRouter(), workspace: func(string) string { return home }}
+	if err := h.show(testID, p.Name); err != nil {
+		t.Fatal(err)
+	}
+	before := h.panel(testID)
+	request := func() *httptest.ResponseRecorder {
+		body := `{"session":"` + testID + `","page":"` + testID + `","name":"pid","refresh":true,"state":{"delay":200}}`
+		w := httptest.NewRecorder()
+		h.showCommand(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		return w
+	}
+	if w := request(); w.Code != 409 || h.panel(testID).ID != before.ID {
+		t.Fatal("offline request must not queue a stateless refresh", w.Body.String())
+	}
+	stream, closePage := h.states.connect(testID)
+	defer closePage()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- request() }()
+	select {
+	case b := <-stream:
+		var event struct {
+			Op, ID, Resource, Intent string
+			Initial                  json.RawMessage
+		}
+		if json.Unmarshal(b, &event) != nil || event.Op != "refresh" || event.Resource != before.Resource || event.Intent == before.ID || string(event.Initial) != `{"delay":200}` {
+			t.Fatal(string(b))
+		}
+		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"page":"`+testID+`","staged":true}`))
+		r.SetPathValue("id", event.ID)
+		h.states.reply(httptest.NewRecorder(), r)
+	case w := <-done:
+		t.Fatal(w.Body.String())
+	case <-time.After(2 * time.Second):
+		t.Fatal("no refresh event")
+	}
+	w := <-done
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "user must accept") || !strings.Contains(w.Body.String(), "staged") || len(h.states.refs) != 0 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
