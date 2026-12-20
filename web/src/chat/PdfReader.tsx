@@ -20,41 +20,102 @@ export default function PdfReader({ panel, active }: { panel: Presentation; acti
   const [launch] = useState(panel)
   const [pdf, setPDF] = useState<PDFDocumentProxy>()
   const [error, fail] = useState('')
+  const check = useRef<() => void>(() => {})
   useEffect(() => {
-    const task = getDocument({
-      url: '/api/lite/document/' + launch.id,
-      isEvalSupported: false,
-      enableXfa: false,
-      useWasm: false,
-      cMapUrl: '/console/pdf/cmaps/',
-      cMapPacked: true,
-      standardFontDataUrl: '/console/pdf/standard_fonts/',
-    })
-    let disposed = false
-    task.onPassword = () => {
-      if (!disposed) fail('暂不支持加密 PDF')
-      void task.destroy()
+    const url = '/api/lite/document/' + launch.resource
+    const controller = new AbortController()
+    const { signal } = controller
+    let tag = '',
+      busy = false,
+      timer: number | undefined
+    let current: ReturnType<typeof getDocument> | undefined
+    let pending: ReturnType<typeof getDocument> | undefined
+    async function refresh() {
+      if (signal.aborted || busy) return
+      clearTimeout(timer)
+      busy = true
+      try {
+        const response = await fetch(url, {
+          signal,
+          cache: 'no-store',
+          // The workbench gate requires Origin on HEAD. A conditional one-byte
+          // GET uses the normal document route and leaves that policy intact.
+          headers: { Range: 'bytes=0-0', ...(tag ? { 'If-None-Match': tag } : {}) },
+        })
+        if (signal.aborted) return
+        if (response.status === 304) {
+          fail('')
+          return
+        }
+        if (!response.ok) throw Error('PDF 文件暂时不可用')
+        const next = response.headers.get('ETag') || ''
+        if (next && next === tag) {
+          fail('')
+          return
+        }
+        // Pin PDF.js range reads to the checked version, including during rebuilds.
+        const task = (pending = getDocument({
+          url,
+          httpHeaders: next ? { 'If-Match': next } : {},
+          isEvalSupported: false,
+          enableXfa: false,
+          useWasm: false,
+          cMapUrl: '/console/pdf/cmaps/',
+          cMapPacked: true,
+          standardFontDataUrl: '/console/pdf/standard_fonts/',
+        }))
+        const doc = await task.promise
+        if (signal.aborted) return
+        const old = current
+        current = task
+        pending = undefined
+        tag = next
+        setPDF(doc)
+        fail('')
+        void old?.destroy()
+      } catch (e) {
+        if (!signal.aborted) {
+          void pending?.destroy()
+          pending = undefined
+          fail(e instanceof Error && e.name === 'PasswordException' ? '暂不支持加密 PDF' : message(e))
+        }
+      } finally {
+        busy = false
+        if (!signal.aborted) timer = window.setTimeout(refresh, 1600)
+      }
     }
-    task.promise.then(
-      (doc) => {
-        if (!disposed) setPDF(doc)
-      },
-      (e) => {
-        if (!disposed) fail((prev) => prev || message(e))
-      },
-    )
+    check.current = refresh
+    document.addEventListener('visibilitychange', refresh)
+    void refresh()
     return () => {
-      disposed = true
-      void task.destroy()
+      controller.abort()
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', refresh)
+      void pending?.destroy()
+      void current?.destroy()
     }
   }, [launch])
-  if (error)
+  useEffect(() => {
+    if (active) check.current()
+  }, [active])
+  if (error && !pdf)
     return (
       <p role="alert" className="z-error">
         {error}
       </p>
     )
-  return pdf ? <Pages pdf={pdf} panel={launch} active={active} /> : <p className="z-loading">正在读取 PDF…</p>
+  return pdf ? (
+    <>
+      {error && (
+        <p className="z-error" role="status">
+          PDF 更新失败，暂时显示上一版，将自动重试。
+        </p>
+      )}
+      <Pages pdf={pdf} panel={launch} active={active} />
+    </>
+  ) : (
+    <p className="z-loading">正在读取 PDF…</p>
+  )
 }
 
 function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentation; active: boolean }) {
@@ -96,7 +157,14 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
     } else pos.size = 0
     visible([n - 1, n + 1])
   }
+  const previous = useRef(pdf)
   useLayoutEffect(() => {
+    const replaced = previous.current !== pdf
+    previous.current = pdf
+    if (replaced) {
+      edit(undefined)
+      jump(Math.min(current.current, total), false)
+    }
     const reader = registerReader(
       panel,
       () => ({ page: current.current, totalPages: total }),
@@ -114,6 +182,7 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
       },
     )
     connection.current = reader
+    if (replaced) reader.changed()
     const el = scroller.current!
     const observer = new ResizeObserver(() => {
       if (el.clientWidth) resize(el.clientWidth)
@@ -124,7 +193,7 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
       reader.close()
       connection.current = null
     }
-  }, [panel, total])
+  }, [panel, total, pdf])
   useLayoutEffect(() => {
     if (!active || !width) return
     const el = scroller.current!
