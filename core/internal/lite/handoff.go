@@ -49,7 +49,9 @@ After verifying source changes, refresh with: "$MOE_CLI" show %s --refresh`, p.T
 func reusePrompt(p project) string {
 	return fmt.Sprintf(`Use %q as a reference for the new task. Reuse it or derive a separate tool as appropriate. Preserve existing uses and data. Its KV and Files are read-only until bound. Read "$MOE_CLI" guide reuse before binding or presenting it.`, p.Title)
 }
-func shellPath(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" }
+func shellPath(path string) string {
+	return "'" + strings.ReplaceAll(filepath.ToSlash(path), "'", `'\''`) + "'"
+}
 func (h *hosts) handoff(p project, kind, cwd string) string {
 	var text string
 	switch kind {

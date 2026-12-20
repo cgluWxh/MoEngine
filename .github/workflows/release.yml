@@ -99,11 +99,9 @@ jobs:
           for target in linux/amd64 linux/arm64; do
             build moe-core "$target"
           done
-          for target in linux/amd64 linux/arm64 darwin/arm64; do
+          for target in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do
             build moe "$target"
           done
-          # Windows 适配完成后再发布。
-          # build moe windows/amd64
           cd ../dist
           shopt -s nullglob
           sha256sum *.tar.gz *.zip > checksums.txt

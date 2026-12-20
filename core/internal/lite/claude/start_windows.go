@@ -1,11 +1,53 @@
 package claude
 
 import (
+	"context"
+	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// Never resolve bare bash.exe: Windows may route it to WSL. A custom
+// installation can be selected with Claude Code's own override.
+func gitBash() (string, error) {
+	var candidates []string
+	if override := os.Getenv("CLAUDE_CODE_GIT_BASH_PATH"); override != "" {
+		candidates = append(candidates, override)
+	} else {
+		if git, err := exec.LookPath("git.exe"); err == nil {
+			candidates = append(candidates, filepath.Join(filepath.Dir(git), "..", "bin", "bash.exe"))
+		}
+		candidates = append(candidates,
+			filepath.Join(os.Getenv("ProgramFiles"), "Git", "bin", "bash.exe"),
+			filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Git", "bin", "bash.exe"))
+	}
+	for _, path := range candidates {
+		if filepath.IsAbs(path) {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				return filepath.Clean(path), nil
+			}
+		}
+	}
+	return "", errors.New("请安装 Git for Windows，或将 CLAUDE_CODE_GIT_BASH_PATH 设置为 Git Bash 的 bash.exe 绝对路径")
+}
+
+func claudeCommand(ctx context.Context, args []string) (*exec.Cmd, error) {
+	exe, err := exec.LookPath("claude.exe")
+	if err != nil {
+		return nil, errors.New("找不到 Windows 版 claude.exe，请安装原生 Claude Code 并加入 PATH 后重启 moe zergit")
+	}
+	bash, err := gitBash()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Env = append(cmd.Environ(), "CLAUDE_CODE_GIT_BASH_PATH="+bash)
+	return cmd, nil
+}
 
 // Claude 的子进程可能继承 stdout，单独结束 Claude 会让读取端一直等待。
 func startIsolated(cmd *exec.Cmd) (func(), error) {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -24,7 +25,7 @@ func (m metadata) paths(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer root.Close()
-	prefix, term := path.Split(q.Get("q"))
+	prefix, term := path.Split(filepath.ToSlash(q.Get("q")))
 	dir := path.Clean(prefix)
 	if !fs.ValidPath(dir) {
 		http.Error(w, "无效路径", 400)

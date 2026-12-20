@@ -35,7 +35,7 @@ func (m metadata) put(key string, value any) error {
 	return err
 }
 func (m metadata) directory(path string) (string, error) {
-	if path == "~" || strings.HasPrefix(path, "~/") {
+	if path == "~" || (len(path) > 1 && path[0] == '~' && os.IsPathSeparator(path[1])) {
 		path = filepath.Join(m.home, strings.TrimPrefix(path, "~"))
 	}
 	if filepath.IsAbs(path) {
@@ -128,7 +128,12 @@ func (m metadata) routes(mux *http.ServeMux) {
 				dirs = append(dirs, filepath.Join(path, d.Name()))
 			}
 		}
-		respond(w, map[string]any{"path": path, "parent": filepath.Dir(path), "dirs": dirs})
+		// The browser may run on a different OS from Lite.
+		result := map[string]any{"path": path, "parent": filepath.Dir(path), "dirs": dirs}
+		if drives := driveRoots(); len(drives) > 0 {
+			result["drives"] = drives
+		}
+		respond(w, result)
 	})
 	mux.HandleFunc("PUT /api/chat/directory", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Path string }

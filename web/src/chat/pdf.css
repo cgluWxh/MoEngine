@@ -170,6 +170,7 @@
   display: contents;
 }
 .pdf-sheet .textLayer ::selection {
+  color: transparent;
   background: #3686e655;
 }
 /* PDF.js inserts absolute line breaks without page coordinates. Keep them

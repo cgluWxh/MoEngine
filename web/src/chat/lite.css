@@ -640,6 +640,8 @@
   padding: 2px 5px;
 }
 .z-md section {
+  --selection-bg: var(--log-selection-bg);
+  --selection-ink: var(--log-selection-ink);
   background: var(--log-bg);
   color: var(--log-ink);
   border-radius: 14px;

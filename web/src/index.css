@@ -5,6 +5,8 @@
 :root {
   --log-bg: #291f23;
   --log-ink: #f9e9ee;
+  --log-selection-bg: #78445c;
+  --log-selection-ink: #fff4f8;
   /* 日志里的 16 色（深色底上看得清，色调偏粉） */
   --ansi-0: #5c4a52;
   --ansi-1: #f08ba0;
@@ -76,7 +78,8 @@ textarea {
 }
 
 ::selection {
-  background: var(--brand-soft);
+  background: var(--selection-bg);
+  color: var(--selection-ink);
 }
 
 /* 弹层动画：radix 在 data-state 变化时等 CSS 动画结束再卸载。 */

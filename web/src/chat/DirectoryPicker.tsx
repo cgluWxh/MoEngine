@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ChatClient, displayPath, message, type Overview } from './client'
 
 function crumbs(path: string) {
-  const root = path.match(/^(?:[A-Za-z]:[\\/]|[\\/])/)?.[0] ?? ''
+  const root = path.match(/^(?:\\\\[^\\]+\\[^\\]+\\?|[A-Za-z]:[\\/]|[\\/])/)?.[0] ?? ''
   const pieces = [{ name: root, path: root }]
   for (const part of path.slice(root.length).matchAll(/[^\\/]+/g)) {
     pieces.push({ name: part[0], path: path.slice(0, root.length + part.index + part[0].length) })
@@ -145,6 +145,12 @@ export function DirectoryPicker({
                 >
                   <ArrowUp size={16} />
                 </button>
+                {data?.drives?.length ? (
+                  <select aria-label="驱动器" value="" onChange={(e) => go(e.target.value)}>
+                    <option value="" disabled>盘符</option>
+                    {data.drives.map((drive) => <option key={drive} value={drive}>{drive}</option>)}
+                  </select>
+                ) : null}
                 <input aria-label="目录路径" value={input} onChange={(e) => setInput(e.target.value)} />
                 <button>前往</button>
               </form>

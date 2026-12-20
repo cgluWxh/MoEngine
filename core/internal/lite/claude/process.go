@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -112,7 +112,10 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 	} else {
 		args = append(args, "--resume", s.ID)
 	}
-	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd, err := claudeCommand(ctx, args)
+	if err != nil {
+		return err
+	}
 	cmd.Dir = s.Cwd
 	cmd.Stdin = bytes.NewReader(p.input())
 	cmd.WaitDelay = 3 * time.Second
@@ -128,7 +131,7 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 	if err != nil {
 		return err
 	}
-	cmd.Env = append(cmd.Env, "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=1800000", "MOE_CHAT_SESSION="+s.ID, "MOE_CHAT_PAGE="+p.Page, "MOE_CLI="+exe)
+	cmd.Env = append(cmd.Env, "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=1800000", "MOE_CHAT_SESSION="+s.ID, "MOE_CHAT_PAGE="+p.Page, "MOE_CLI="+filepath.ToSlash(exe))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()

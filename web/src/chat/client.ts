@@ -104,6 +104,7 @@ export interface Directory {
   path: string
   parent: string
   dirs: string[]
+  drives?: string[]
 }
 
 export class ChatClient {
@@ -143,7 +144,8 @@ export function downloadURL(id: string, path?: string) {
 }
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export function displayPath(path: string, home: string) {
-  return path === home ? '~' : path.startsWith(home + '/') ? '~' + path.slice(home.length) : path
+  const separator = home.includes('\\') && !home.startsWith('/') ? '\\' : '/'
+  return path === home ? '~' : path.startsWith(home + separator) ? '~' + path.slice(home.length) : path
 }
 export function preferredModel(model: string) {
   return ['opus', 'sonnet', 'haiku'].find((m) => model.includes(m))
