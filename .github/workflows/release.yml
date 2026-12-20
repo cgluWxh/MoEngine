@@ -5,6 +5,12 @@
 name: release
 
 on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '留空仅构建；填写已有标签（如 v0.1.0）补发 Release，使用所选分支的代码'
+        required: false
+        type: string
   push:
     tags: ["v*"]
 
@@ -40,6 +46,14 @@ jobs:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
 
+      - name: Validate manual release tag
+        if: inputs.release_tag != ''
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ $TAG =~ ^v[0-9][a-zA-Z0-9._+-]*$ ]] || exit 1
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -59,7 +73,9 @@ jobs:
         working-directory: core
         env:
           CGO_ENABLED: "0"
-          VERSION: ${{ github.ref_name }}
+          VERSION: >-
+            ${{ inputs.release_tag || (github.event_name == 'workflow_dispatch'
+                && format('dev-{0}', github.sha) || github.ref_name) }}
         run: |
           set -e
           mkdir -p ../dist
@@ -93,9 +109,19 @@ jobs:
           sha256sum *.tar.gz *.zip > checksums.txt
           cat checksums.txt
 
+      - name: Upload manual build
+        if: github.event_name == 'workflow_dispatch' && !inputs.release_tag
+        uses: actions/upload-artifact@v4
+        with:
+          name: moe-${{ github.sha }}
+          path: dist/*
+          if-no-files-found: error
+
       - name: Publish
+        if: github.event_name == 'push' || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: >-
-          gh release create "$GITHUB_REF_NAME" dist/*
-          --title "$GITHUB_REF_NAME" --generate-notes
+          gh release create "$TAG" dist/* --verify-tag
+          --title "$TAG" --generate-notes
