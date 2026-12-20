@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Monitor, Settings, X } from 'lucide-react'
 import type { Overview } from '@/chat/client'
+import { Select } from '@/ui/Select'
 import { Quota } from './QuotaRing'
 
 export function MachinePanel({ name, connection, quota, defaults, save, close, settings, children }: {
@@ -37,7 +38,7 @@ export function MachinePanel({ name, connection, quota, defaults, save, close, s
   return (
     <dialog ref={dialog} className="machine-panel" aria-label="AI 工作台" onCancel={close}
       onClick={(e) => { if (e.target === e.currentTarget) close() }}>
-      <div>
+      <div className="machine-body">
         <header>
           <Monitor size={20} />
           <div><strong>{name}</strong><small>{connection}</small></div>
@@ -47,9 +48,15 @@ export function MachinePanel({ name, connection, quota, defaults, save, close, s
         <Quota quota={quota} />
         {value && <fieldset disabled={pending}>
           <legend>本机对话设置</legend>
-          <label>模型<select value={value.model} onChange={e => void update({ ...value, model: e.target.value })}>
-            {['opus', 'sonnet', 'haiku'].map(m => <option key={m} value={m}>{m[0].toUpperCase() + m.slice(1)}</option>)}
-          </select></label>
+          <label>模型
+            <Select
+              label="模型"
+              value={value.model}
+              disabled={pending}
+              options={['Opus', 'Sonnet', 'Haiku'].map(label => ({ label, value: label.toLowerCase() }))}
+              onChange={model => void update({ ...value, model })}
+            />
+          </label>
           <label>推理强度<select value={value.effort} onChange={e => void update({ ...value, effort: e.target.value })}>
             {['low', 'medium', 'high', 'xhigh', 'max'].map(v => <option key={v} value={v}>{v[0].toUpperCase() + v.slice(1)}</option>)}
           </select></label>

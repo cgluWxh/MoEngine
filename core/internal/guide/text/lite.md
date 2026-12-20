@@ -49,6 +49,8 @@ When reading together, navigate to one relevant passage, explain it in chat, the
 
 ## 3. Build a small tool
 
+Even single-file apps can use browser APIs directly, including Web Serial, WebUSB, Web Bluetooth, camera, microphone, clipboard and location. Check support and request device access from a user gesture. Devices belong to the browser, not the remote server. Trusted CDN scripts are allowed and run with the app's privileges.
+
 For a simulation, exercise, comparison, or visualization, prefer one self-contained HTML file with a descriptive, unused name. No manifest, server, or project setup is needed. Even a tool used once can be worthwhile.
 
 ```bash

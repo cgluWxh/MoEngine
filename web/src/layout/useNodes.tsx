@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { requestChatPermission, showHostedNotice } from './chatNotices'
 import type { Entry, Scene } from './Launcher'
+import { browserPermissions } from './browserPermissions'
 
 const local = 'http://hosted.localhost:4533'
 const base = '/api/v1/workbench/'
@@ -168,7 +169,7 @@ function NodeFrame({
       hidden={!visible}
       ref={link.frame}
       title={link.origin === local ? '本机工作台' : '远程工作台'}
-      allow="local-network-access"
+      allow={browserPermissions}
       src={link.origin + '/connect'}
     />
   )

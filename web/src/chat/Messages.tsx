@@ -314,7 +314,9 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
         {rows}
         {status && (
           <div className="z-status">
-            <i />
+            <i aria-hidden="true">
+              <span />
+            </i>
             {status}
           </div>
         )}

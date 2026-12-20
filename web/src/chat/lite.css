@@ -493,43 +493,54 @@
 }
 .z-status i {
   position: relative;
-  width: 5px;
-  height: 5px;
-  margin-inline: 6px 0;
+  margin-inline: 9px 4px;
+  background: none;
+}
+.z-status i > span {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--ok);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--ok) 45%, transparent);
 }
 .z-status i::before,
 .z-status i::after {
   content: '';
   position: absolute;
-  inset: -3px;
+  inset: 0;
   border: 1px solid var(--ok);
   border-radius: inherit;
-  opacity: 0.65;
 }
-.z-status i::after {
-  inset: -6px;
-  opacity: 0.35;
+.z-status i::before {
+  inset: -4px;
+  opacity: 0.4;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .z-status i {
-    animation: status-core 1.8s ease-in-out infinite;
+  .z-status i > span {
+    animation: status-core 0.8s ease-in-out infinite;
   }
   .z-status i::before,
   .z-status i::after {
-    animation: status-ring 1.8s ease-in-out -1.65s infinite;
+    inset: 0;
+    animation: status-ring 1.6s cubic-bezier(0.2, 0.55, 0.45, 1) infinite;
   }
   .z-status i::after {
-    animation-delay: -1.5s;
+    animation-delay: -0.8s;
   }
 }
 @keyframes status-core {
   50% {
-    transform: scale(1.18);
+    transform: scale(1.15);
   }
 }
 @keyframes status-ring {
-  50% {
-    opacity: 0.12;
+  from {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  to {
+    transform: scale(3.57);
+    opacity: 0;
   }
 }
 .zergit .to-bottom {

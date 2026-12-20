@@ -26,7 +26,7 @@ export function Quota({ quota: q }: { quota: Overview['quota'] }) {
     </div>
   )
 }
-export function QuotaRing({ quota: q, onOpen }: { quota?: Overview['quota']; onOpen?: () => void }) {
+export function QuotaRing({ quota: q, onOpen }: { quota?: Overview['quota']; onOpen: () => void }) {
   const expires = (q?.at ?? 0) + 30 * 60_000
   const [expired, setExpired] = useState(0)
   useEffect(() => {
@@ -62,27 +62,16 @@ export function QuotaRing({ quota: q, onOpen }: { quota?: Overview['quota']; onO
     <div className={available ? 'quota-ring' : 'quota-ring quota-empty'}>
       <button
         type="button"
-        aria-label={onOpen ? '本机设置与额度' : '订阅用量'}
-        aria-describedby="quota-info"
-        onClick={(e) => {
-          if (!onOpen) return e.currentTarget.focus()
-          e.currentTarget.blur()
-          onOpen()
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') e.currentTarget.blur()
-        }}
+        aria-label="本机设置与额度"
+        onClick={onOpen}
       >
         <svg width="28" height="28" viewBox="0 0 32 32" fill="none" strokeWidth="3.5" aria-hidden="true">
           {arc(-131.4, 23, available ? q.five_hour : null)}
           <g transform="translate(32 0) scale(-1 1)">{arc(-41.4, 73, available ? q.seven_day : null)}</g>
-          {!available && <path d="M5 27 27 5" stroke="var(--muted)" strokeWidth="2.5" strokeLinecap="round" />}
+          {!available && <path d="M5 27 27 5" stroke="var(--brand-soft)" strokeWidth="2.5" strokeLinecap="round" />}
         </svg>
         <span>订阅用量</span>
       </button>
-      <div id="quota-info" role="tooltip">
-        {available ? <Quota quota={q} /> : <div className="z-quota">暂时没有最新用量，等待 Claude 上报</div>}
-      </div>
     </div>
   )
 }

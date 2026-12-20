@@ -21,6 +21,7 @@ import { DropdownMenu } from 'radix-ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from '@/ui/toast'
 import { hasInitial } from './shared'
+import { browserPermissions } from '@/layout/browserPermissions'
 import { BuiltinView } from './BuiltinApps'
 import { canCloseDocument } from './DocumentView'
 import { api } from '@/api/client'
@@ -71,7 +72,7 @@ function AppFrame({ panel, ask, notices }: Pick<Props, 'panel' | 'ask'> & { noti
         title={title}
         src={src}
         referrerPolicy="no-referrer"
-        sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
+        allow={browserPermissions}
       />
     </>
   )

@@ -15,7 +15,7 @@
   font-size: 14px;
 }
 .machine-panel::backdrop { background: rgb(var(--shadow-rgb) / 12%); }
-.machine-panel > div { padding: 18px; }
+.machine-panel > .machine-body { padding: 18px; }
 .machine-panel :is(header, label, button) {
   display: flex;
   align-items: center;
@@ -32,7 +32,7 @@
 .machine-panel :is(button, select):hover, .machine-switch button[aria-pressed=true] { background: var(--brand-soft); }
 .machine-panel fieldset { margin-top: 16px; }
 .machine-panel label { justify-content: space-between; min-height: 42px; }
-.machine-panel select { color: var(--brand-strong); background: var(--surface); }
+.machine-panel :is(select, .moe-select) { color: var(--brand-strong); background: var(--surface); }
 .machine-switch { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
 .machine-switch button { width: 100%; min-height: 42px; margin-top: 4px; }
 @media (max-width: 760px) {
@@ -44,7 +44,7 @@
     border-radius: 20px 20px 0 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
-  .machine-panel > div::before {
+  .machine-panel > .machine-body::before {
     content: '';
     display: block;
     width: 36px;
@@ -63,28 +63,7 @@
 .quota-ring g + g {
   color: var(--brand);
 }
-#quota-info {
-  position: absolute;
-  left: 100%;
-  bottom: 0;
-  padding-left: 10px;
-  width: min(290px, calc(100vw - 70px));
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(4px);
-}
-#quota-info .z-quota {
-  box-shadow: 0 8px 30px rgb(var(--shadow-rgb) / 14%);
-}
-.quota-ring:is(:hover, :focus-within) #quota-info {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-}
 @media (prefers-reduced-motion: no-preference) {
-  #quota-info {
-    transition: opacity 150ms ease-out, transform 150ms ease-out, visibility 150ms;
-  }
   .quota-ring circle {
     transition: stroke-dasharray 240ms ease-out;
   }
@@ -139,11 +118,4 @@
 }
 .z-quota meter::-moz-meter-bar {
   background: currentColor;
-}
-@media (max-width: 760px) {
-  #quota-info {
-    position: fixed;
-    inset: auto 12px calc(52px + env(safe-area-inset-bottom)) auto;
-    padding: 0;
-  }
 }

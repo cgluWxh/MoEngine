@@ -44,12 +44,6 @@
   width: 100%;
   padding-inline: 9px;
 }
-@media (min-width: 761px) {
-  .capsule #quota-info {
-    top: 0;
-    bottom: auto;
-  }
-}
 .remote-mask {
   position: fixed;
   inset: 0;
@@ -193,9 +187,6 @@
   .capsule .quota-ring svg {
     width: 24px;
     height: 24px;
-  }
-  .capsule .quota-ring #quota-info {
-    display: none;
   }
   .remote-list {
     inset: auto 8px calc(64px + env(safe-area-inset-bottom));
