@@ -20,20 +20,27 @@ export default function PdfReader({ panel, active }: { panel: Presentation; acti
   const [launch] = useState(panel)
   const [pdf, setPDF] = useState<PDFDocumentProxy>()
   const [error, fail] = useState('')
-  const check = useRef<() => void>(() => {})
+  const current = useRef<{ task: ReturnType<typeof getDocument>; tag: string } | null>(null)
+  const [visible, setVisible] = useState(!document.hidden)
   useEffect(() => {
+    const update = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      document.removeEventListener('visibilitychange', update)
+      void current.current?.task.destroy()
+      current.current = null
+    }
+  }, [])
+  useEffect(() => {
+    if (!active || !visible) return
     const url = '/api/lite/document/' + launch.resource
     const controller = new AbortController()
     const { signal } = controller
-    let tag = '',
-      busy = false,
-      timer: number | undefined
-    let current: ReturnType<typeof getDocument> | undefined
+    let timer: number | undefined
     let pending: ReturnType<typeof getDocument> | undefined
     async function refresh() {
-      if (signal.aborted || busy) return
-      clearTimeout(timer)
-      busy = true
+      if (signal.aborted || document.hidden) return
+      const tag = current.current?.tag
       try {
         const response = await fetch(url, {
           signal,
@@ -66,13 +73,12 @@ export default function PdfReader({ panel, active }: { panel: Presentation; acti
         }))
         const doc = await task.promise
         if (signal.aborted) return
-        const old = current
-        current = task
+        const old = current.current
+        current.current = { task, tag: next }
         pending = undefined
-        tag = next
         setPDF(doc)
         fail('')
-        void old?.destroy()
+        void old?.task.destroy()
       } catch (e) {
         if (!signal.aborted) {
           void pending?.destroy()
@@ -80,24 +86,16 @@ export default function PdfReader({ panel, active }: { panel: Presentation; acti
           fail(e instanceof Error && e.name === 'PasswordException' ? '暂不支持加密 PDF' : message(e))
         }
       } finally {
-        busy = false
         if (!signal.aborted) timer = window.setTimeout(refresh, 1600)
       }
     }
-    check.current = refresh
-    document.addEventListener('visibilitychange', refresh)
     void refresh()
     return () => {
       controller.abort()
       clearTimeout(timer)
-      document.removeEventListener('visibilitychange', refresh)
       void pending?.destroy()
-      void current?.destroy()
     }
-  }, [launch])
-  useEffect(() => {
-    if (active) check.current()
-  }, [active])
+  }, [launch, active, visible])
   if (error && !pdf)
     return (
       <p role="alert" className="z-error">

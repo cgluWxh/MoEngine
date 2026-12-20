@@ -9,6 +9,12 @@ export function canCloseDocument(id: string) {
 
 export function DocumentView({ panel, active }: { panel: Presentation; active: boolean }) {
   const [error, setError] = useState('')
+  const [visible, setVisible] = useState(!document.hidden)
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
   const [editing, edit] = useState(false),
     [ready, setReady] = useState(false),
     [dirty, setDirty] = useState(false),
@@ -39,7 +45,7 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
     }
   }, [resource])
   useEffect(() => {
-    if (!active || editing) return
+    if (!active || !visible || editing) return
     const controller = new AbortController(),
       { signal } = controller
     let timer: number
@@ -93,7 +99,7 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
       controller.abort()
       clearTimeout(timer)
     }
-  }, [endpoint, active, editing])
+  }, [endpoint, active, visible, editing])
   function toggle() {
     const instance = editor.current
     if (!instance || saving || !canCloseDocument(resource)) return
