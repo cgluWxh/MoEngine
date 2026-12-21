@@ -213,6 +213,11 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 	if err != nil {
 		return err
 	}
+	// Readers revalidate visible documents themselves. Don't replace the
+	// presentation or create an invitation just to acknowledge a rebuild.
+	if refresh && tab.Handler != "" {
+		return nil
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err

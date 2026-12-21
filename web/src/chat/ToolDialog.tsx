@@ -51,6 +51,8 @@ function Output({ text }: { text: string }) {
   ))}</pre>
 }
 
+import { Modal } from './Modal'
+
 export function ToolDialog({ session, call, title, copy, close }: {
   session: string
   call: string
@@ -75,7 +77,7 @@ export function ToolDialog({ session, call, title, copy, close }: {
     gcTime: 0,
   })
   return (
-    <dialog ref={dialog} aria-label="工具详情" className="z-dialog tool-detail" onCancel={close}>
+    <Modal ref={dialog} dismiss={close} aria-label="工具详情" className="z-dialog tool-detail" onCancel={close}>
       <header>{title} {data?.failed && <small className="z-error">失败</small>}
         <button aria-label="关闭" onClick={close}><X size={18} /></button>
       </header>
@@ -99,6 +101,6 @@ export function ToolDialog({ session, call, title, copy, close }: {
       {isFetching ? '读取中…' : error || !data?.done ? (
         <button onClick={() => void refetch()}>{error?.message || '尚未收到结果'} · 刷新</button>
       ) : null}
-    </dialog>
+    </Modal>
   )
 }

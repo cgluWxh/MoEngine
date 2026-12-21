@@ -3,11 +3,43 @@ package lite
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestDocumentRefreshKeepsPresentation(t *testing.T) {
+	home := t.TempDir()
+	db, err := openDB(filepath.Join(home, "lite.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	h := &hosts{store: metadata{db, home}, workspace: func(string) string { return home }}
+	for _, name := range []string{"report.pdf", "notes.md", "notes.markdown"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("draft"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.show(testID, name); err != nil {
+			t.Fatal(err)
+		}
+		before := h.panel(testID)
+		w := httptest.NewRecorder()
+		body := `{"session":"` + testID + `","name":"` + name + `","refresh":true}`
+		h.showCommand(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "No approval needed") || h.panel(testID).ID != before.ID {
+			t.Fatal(name, w.Code, w.Body.String())
+		}
+	}
+	w := httptest.NewRecorder()
+	body := `{"session":"` + testID + `","name":"report.pdf","refresh":true,"state":{"page":13}}`
+	h.showCommand(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+	if tab := h.panel(testID); w.Code != 200 || tab.Refresh || tab.Name != "report.pdf" || !strings.Contains(w.Body.String(), "No originating browser") {
+		t.Fatal(tab, w.Code, w.Body.String())
+	}
+}
 
 func TestRefreshStagesWithoutPatching(t *testing.T) {
 	home := t.TempDir()

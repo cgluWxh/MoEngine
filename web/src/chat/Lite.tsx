@@ -19,6 +19,7 @@ import { client, displayPath, type Overview } from './client'
 import { QuotaRing } from '@/layout/QuotaRing'
 import { MachinePanel } from '@/layout/MachinePanel'
 import { Workbench, type Surface, type ListProps } from './Workbench'
+import { Modal } from './Modal'
 import { DirectoryPicker } from './DirectoryPicker'
 import './lite.css'
 
@@ -259,18 +260,12 @@ export default function Lite({ core }: { core?: string }) {
       {panel && data && <MachinePanel name="本机" connection="已连接 · 直连" quota={data.quota}
         defaults={data.defaults} close={() => showPanel(false)} settings={openSettings}
         save={async (defaults) => { await client.saveDefaults(defaults); await refetch() }} />}
-      <dialog
+      <Modal
         ref={settings}
         className="z-dialog local-settings"
         aria-label="本机设置"
         onClose={(e) => {
           if (e.target === e.currentTarget) setOpen(false)
-        }}
-        onClick={(e) => {
-          if (e.target !== e.currentTarget) return
-          const b = e.currentTarget.getBoundingClientRect()
-          if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)
-            e.currentTarget.close()
         }}
       >
         <header>
@@ -280,7 +275,7 @@ export default function Lite({ core }: { core?: string }) {
           </button>
         </header>
         {open && <Preferences core={core} />}
-      </dialog>
+      </Modal>
     </main>
   )
   return core ? (

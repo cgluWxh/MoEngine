@@ -126,7 +126,7 @@ export class ChatClient {
       body: JSON.stringify(data),
     })
     if (response.status === 401 && window.parent === window) location.assign('/login')
-    if (!response.ok) throw new Error((await response.text()).trim() || `HTTP ${response.status}`)
+    if (!response.ok) throw Object.assign(new Error((await response.text()).trim() || `HTTP ${response.status}`), { status: response.status })
     return response.status === 204 ? (undefined as T) : response.json()
   }
   saveDefaults = (value: Overview['defaults']) => this.request<void>('/defaults', 'PUT', value)

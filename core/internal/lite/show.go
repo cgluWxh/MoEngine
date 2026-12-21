@@ -26,10 +26,15 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &q) {
 		return
 	}
+	handler := fileHandler(q.Name)
 	if len(q.State) > 0 {
+		// PDF navigation is independent of the reader's automatic file updates.
+		if handler == pdfReader {
+			q.Refresh = false
+		}
 		var fields map[string]json.RawMessage
-		if fileHandler(q.Name) == markdownEditor || (q.Refresh && fileHandler(q.Name) != "") || len(q.State) > 4<<20 || json.Unmarshal(q.State, &fields) != nil || fields == nil || fields["__proto__"] != nil || fields["constructor"] != nil || fields["prototype"] != nil {
-			commandError(w, "--state requires a safe JSON object and a compatible app. Use --refresh --state only for web apps.", 400)
+		if handler == markdownEditor || len(q.State) > 4<<20 || json.Unmarshal(q.State, &fields) != nil || fields == nil || fields["__proto__"] != nil || fields["constructor"] != nil || fields["prototype"] != nil {
+			commandError(w, "--state requires a safe JSON object and a compatible web app or PDF reader.", 400)
 			return
 		}
 	}
@@ -52,6 +57,14 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if target == nil {
+		if q.Refresh && handler != "" {
+			msg := "Markdown updates automatically while visible in reading mode. Editing pauses updates. No approval needed."
+			if handler == pdfReader {
+				msg = `Visible PDFs update automatically. No approval needed. To direct the user to a page, use show with --state '{"page":N}' instead of --refresh.`
+			}
+			respond(w, map[string]string{"message": msg})
+			return
+		}
 		if q.Page == "" && len(q.State) == 0 {
 			w.WriteHeader(204)
 			return

@@ -53,7 +53,7 @@ Help the user recover their train of thought, too. When reading a book together,
 
 Paths are relative to the conversation's working directory. Markdown opens in the built-in editor. The user can edit and save; you can work directly on the source file. Check for their edits before writing.
 
-Markdown supports section references in text, not remote paragraph jumps.
+Visible documents update automatically after edits or rebuilds, without approval. Markdown pauses updates while the user is editing. Leave the reader alone for routine changes. Use `show` to bring a document into view, or `show ./paper.pdf --state '{"page":5}'` to point out a specific change. For Markdown, refer to a section by name; there is no remote paragraph jump.
 
 The PDF reader shares `page` and `totalPages`. Only `page` is writable. Count from 1 in file order, not by printed page labels. The snapshot tells you where the user was, not what the page says. Read the relevant pages in the actual file.
 
@@ -74,7 +74,7 @@ For a simulation, exercise, comparison, or visualization, prefer one self-contai
 
 Choose one. Plain `show` presents the app without resetting a running page. `--state` alone initializes writable fields on first open or patches the running version without reloading. Check the result before claiming success.
 
-After changing the source of an open app, `--refresh` **asks the user to reload**. The old code keeps running until they accept; reloading invalidates its state references. To start the new version with specific values, include `--state` in that same refresh request. Supply all writable values you want to carry over; others start from the new defaults. A staged update is not an applied update. Tell the user to accept the refresh, then continue your explanation. Do not chain `state set`, sleep, poll, or repeatedly call `show` to force it.
+Unlike a document update, reloading a web app replaces running code and can discard the user's work. After changing that code, `--refresh` **asks the user to reload**. The old code keeps running until they accept; reloading invalidates its state references. To start the new version with specific values, include `--state` in that same refresh request. Supply all writable values you want to carry over; others start from the new defaults. A staged update is not an applied update. Tell the user to accept the refresh, then continue your explanation. Do not chain `state set`, sleep, poll, or repeatedly call `show` to force it.
 
 Let the page handle direct manipulation, computation, and feedback. Use chat for explanation, reasoning, and follow-up. A user can ask about the page directly; don't build a second chat interface or add a question form by default.
 

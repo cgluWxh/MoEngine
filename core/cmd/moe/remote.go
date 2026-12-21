@@ -31,7 +31,7 @@ func runRemote(command string, args []string) error {
 	var (
 		initial      = flags.String("state", "", "moe show: initial Shared State JSON object")
 		handler      = flags.String("with", "", "moe show: select file handler (builtin:markdown or builtin:pdf)")
-		refresh      = flags.Bool("refresh", false, "moe show: request user-approved reload; --state initializes the web app only after acceptance")
+		refresh      = flags.Bool("refresh", false, "moe show: offer a web app reload (apply --state on acceptance); visible documents update automatically")
 		show         = flags.Bool("show", false, "moe host: present beside this conversation")
 		fresh        = flags.Bool("fresh", false, "use: bind empty KV and Files")
 		share        = flags.Bool("share", false, "use: share source KV and Files")

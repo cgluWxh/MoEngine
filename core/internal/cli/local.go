@@ -102,19 +102,16 @@ func (c *Client) Show(ctx context.Context, name, session string, refresh bool, h
 	}
 	body := map[string]any{"name": name, "session": session, "refresh": refresh, "with": handler}
 	var result struct{ Message string }
-	var out any
 	if page := os.Getenv("MOE_CHAT_PAGE"); page != "" && session == os.Getenv("MOE_CHAT_SESSION") {
 		body["page"] = page
-		out = &result
 	}
 	if state != "" {
 		if !json.Valid([]byte(state)) {
 			return fmt.Errorf("--state requires a JSON object")
 		}
 		body["state"] = json.RawMessage(state)
-		out = &result
 	}
-	if err := c.call(ctx, http.MethodPost, "/api/lite/show", body, out); err != nil {
+	if err := c.call(ctx, http.MethodPost, "/api/lite/show", body, &result); err != nil {
 		return err
 	}
 	if refresh && result.Message == "" {

@@ -183,7 +183,7 @@ func (m metadata) routes(mux *http.ServeMux) {
 			return
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
-			http.Error(w, "另一页面已更新草稿，请复制当前内容后刷新。", 409)
+			http.Error(w, "另一页面已更新草稿，请选择保留哪个版本。", 409)
 			return
 		}
 		respond(w, d)

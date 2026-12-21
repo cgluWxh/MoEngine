@@ -43,7 +43,7 @@ export function Conversation({
   setImages,
 }: Props) {
   const { snapshot, history, error, offline, older } = useConversation(api, id, refresh)
-  const { draft, change, error: draftError, flush, savedRevision } = useDraft(api, id, refresh)
+  const { draft, change, error: draftError, flush, savedRevision, conflict, resolving, resolve } = useDraft(api, id, refresh)
   const [failure, fail] = useState(''),
     [sending, setSending] = useState(false)
   const parts = useMemo(() => draftParts(draft?.quote || ''), [draft?.quote])
@@ -67,7 +67,7 @@ export function Conversation({
     modelWindow = snapshot?.window || history?.window || 0,
     compactWindow = overview.defaults.autoCompact,
     win = compactWindow ? Math.min(compactWindow, modelWindow || compactWindow) : modelWindow
-  const ready = !!draft && !!history && !offline && !sending
+  const ready = !!draft && !!history && !offline && !sending && !conflict && !resolving
   async function send(value: string) {
     if (!ready || !draft) return
     if (value.trim() === '/fork') {
@@ -184,7 +184,15 @@ export function Conversation({
               ))}
             </div>
           )}
-          {(error || draftError || failure || run?.error) && (
+          {conflict ? (
+            <div className="z-error draft-conflict" role="alert">
+              <span>{draftError || '另一页面已更新草稿。请选择保留哪一份（含正文、引用和回复）。'}</span>
+              <div>
+                <button disabled={resolving || sending} onClick={() => void resolve(false)}>用云端覆盖本地</button>
+                <button disabled={resolving || sending} onClick={() => void resolve(true)}>用本地覆盖云端</button>
+              </div>
+            </div>
+          ) : (error || draftError || failure || run?.error) && (
             <div className="z-error" role="alert">
               {error || draftError || failure || run?.error}
               {draftError && <button onClick={flush}>重试保存</button>}
@@ -198,7 +206,7 @@ export function Conversation({
             cwd={cwd}
             disabled={!ready}
             loading={!draft}
-            sending={sending}
+            sending={sending || resolving}
             busy={busy}
             text={draft?.text ?? ''}
             edit={(text) => change({ text, cwd })}

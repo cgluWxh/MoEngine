@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { Modal } from './Modal'
 import { X, Quote, Reply } from 'lucide-react'
 import { pastedPart, pasteStats, pasteSize, pasteLimit, type Attachment } from './attachments'
 import { Code } from './Code'
@@ -45,7 +46,15 @@ function deliver(slots: Slots, a: Attachment) {
     slots.floating({ ...a, source: a.source || (slots.chatTitle ? `来自《${slots.chatTitle}》` : undefined) })
   else slots.chat?.(a)
 }
-export function QuoteLayer({ children, enterSends, discuss }: { children: ReactNode; enterSends?: boolean; discuss?: Sink }) {
+export function QuoteLayer({
+  children,
+  enterSends,
+  discuss,
+}: {
+  children: ReactNode
+  enterSends?: boolean
+  discuss?: Sink
+}) {
   const [slots] = useState<Slots>(() => ({ focus: 'chat' }))
   const [selection, set] = useState<{
     text: string
@@ -94,7 +103,13 @@ export function QuoteLayer({ children, enterSends, discuss }: { children: ReactN
       const root = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(
         '.turn-text,.doc-editor[data-source],.pdf-sheet[data-source]',
       )
-      if (!s || !text || !s.rangeCount || !root?.contains(s.focusNode) || (!slots.chat && !slots.floating && !discuss)) {
+      if (
+        !s ||
+        !text ||
+        !s.rangeCount ||
+        !root?.contains(s.focusNode) ||
+        (!slots.chat && !slots.floating && !discuss)
+      ) {
         set(undefined)
         return
       }
@@ -190,7 +205,14 @@ export function QuoteLayer({ children, enterSends, discuss }: { children: ReactN
               </button>
               <button
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => set({ ...selection, text: (selection.range && quoteMarkdown(selection.range)) || selection.text, range: undefined, reply: '' })}
+                onClick={() =>
+                  set({
+                    ...selection,
+                    text: (selection.range && quoteMarkdown(selection.range)) || selection.text,
+                    range: undefined,
+                    reply: '',
+                  })
+                }
               >
                 <Reply size={14} />
                 回复
@@ -206,7 +228,12 @@ export function QuoteLayer({ children, enterSends, discuss }: { children: ReactN
 
 function PasteInfo({ part }: { part: Attachment }) {
   const { chars, lines } = useMemo(() => pasteStats(part.text), [part.text])
-  return <small>{part.kind === 'json' ? 'JSON · ' : ''}{chars.toLocaleString()} 字符 · {lines} 行</small>
+  return (
+    <small>
+      {part.kind === 'json' ? 'JSON · ' : ''}
+      {chars.toLocaleString()} 字符 · {lines} 行
+    </small>
+  )
 }
 
 export function Cards({
@@ -275,13 +302,14 @@ export function Cards({
         ))}
       </div>
       {preview && (
-        <dialog
+        <Modal
+          locked={
+            !!a &&
+            (a.text !== parts[preview.index]?.text || (a.reply ?? '') !== (parts[preview.index]?.reply ?? ''))
+          }
           ref={dialog}
           className="attachment-preview"
           onClose={() => open(undefined)}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) dialog.current?.close()
-          }}
         >
           <button title="关闭预览" onClick={() => dialog.current?.close()}>
             <X size={18} />
@@ -292,26 +320,36 @@ export function Cards({
             a && (
               <>
                 <strong>{a.source || '引用'}</strong>
-                {jsonPreview && <pre className="paste-json"><Code text={a.text} language="json" /></pre>}
+                {jsonPreview && (
+                  <pre className="paste-json">
+                    <Code text={a.text} language="json" />
+                  </pre>
+                )}
                 {change && jsonPreview && (
-                  <button className="paste-action" onClick={() => open({ ...preview, editing: true })}>编辑</button>
+                  <button className="paste-action" onClick={() => open({ ...preview, editing: true })}>
+                    编辑
+                  </button>
                 )}
                 {change && a.kind !== 'file' && !jsonPreview ? (
                   <>
-                    <textarea
-                      rows={8}
-                      value={a.text}
-                      onChange={(e) => open({ ...preview, part: { ...a, text: e.target.value } })}
-                    />
-                    {tooBig && <p className="z-error">文本超过 4 MiB，请直接添加文件</p>}
-                    {!a.app && !a.pasted && (
+                    <div className="quote-fields">
                       <textarea
-                        rows={3}
-                        placeholder="添加评论"
-                        value={a.reply ?? ''}
-                        onChange={(e) => open({ ...preview, part: { ...a, reply: e.target.value } })}
+                        aria-label="引用内容"
+                        rows={8}
+                        value={a.text}
+                        onChange={(e) => open({ ...preview, part: { ...a, text: e.target.value } })}
                       />
-                    )}
+                      {tooBig && <p className="z-error">文本超过 4 MiB，请直接添加文件</p>}
+                      {!a.app && !a.pasted && (
+                        <textarea
+                          rows={3}
+                          aria-label="回复内容"
+                          placeholder="添加评论"
+                          value={a.reply ?? ''}
+                          onChange={(e) => open({ ...preview, part: { ...a, reply: e.target.value } })}
+                        />
+                      )}
+                    </div>
                     <button
                       className="z-primary"
                       disabled={!a.text.trim() || tooBig}
@@ -324,24 +362,32 @@ export function Cards({
                       保存
                     </button>
                   </>
-                ) : !jsonPreview && (
-                  <pre>
-                    {a.text}
-                    {a.reply && '\n→ ' + a.reply}
-                  </pre>
+                ) : (
+                  !jsonPreview && (
+                    <pre>
+                      {a.text}
+                      {a.reply && '\n→ ' + a.reply}
+                    </pre>
+                  )
                 )}
                 {change && moveToBody && a.pasted && (
-                  <button className="paste-action" disabled={tooBig} onClick={() => {
-                    dialog.current?.close()
-                    open(undefined)
-                    change(parts.filter((_, i) => i !== preview.index))
-                    moveToBody(a.text)
-                  }}>移入正文</button>
+                  <button
+                    className="paste-action"
+                    disabled={tooBig}
+                    onClick={() => {
+                      dialog.current?.close()
+                      open(undefined)
+                      change(parts.filter((_, i) => i !== preview.index))
+                      moveToBody(a.text)
+                    }}
+                  >
+                    移入正文
+                  </button>
                 )}
               </>
             )
           )}
-        </dialog>
+        </Modal>
       )}
     </>
   )

@@ -4,6 +4,8 @@ import { readState, ignore, type Snapshot, type useStates } from './shared'
 import { message } from './client'
 
 type Live = ReturnType<typeof useStates>[number]
+import { Modal } from './Modal'
+
 export function StateCards({
   items,
   session,
@@ -54,12 +56,12 @@ export function StateCards({
           </div>
       ))}
       {error && <p className="z-error">{error}</p>}
-      <dialog className="attachment-preview" ref={dialog}>
+      <Modal className="attachment-preview" ref={dialog}>
         <button title="关闭预览" onClick={() => dialog.current?.close()}>
           <X size={16} />
         </button>
         <pre>{preview}</pre>
-      </dialog>
+      </Modal>
     </>
   )
 }

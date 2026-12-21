@@ -856,6 +856,18 @@
   background: var(--surface);
   border-radius: 50%;
 }
+.draft-conflict > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.zergit .draft-conflict button {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
 .z-error {
   color: var(--danger);
   font-size: 13px;

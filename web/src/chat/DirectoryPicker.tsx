@@ -1,3 +1,4 @@
+import { Modal } from './Modal'
 import { NodeUpload } from './NodeUpload'
 import { builtinApps } from './BuiltinApps'
 import { useEffect, useRef, useState } from 'react'
@@ -130,7 +131,8 @@ export function DirectoryPicker({
           <span>{show(value)}</span>
         </button>
       )}
-      <dialog
+      <Modal
+        locked={busy}
         ref={ref}
         className={'z-dialog' + (files ? ' node-picker' : '')}
         aria-label={files ? '打开文件' : '工作目录'}
@@ -359,7 +361,7 @@ export function DirectoryPicker({
             }}
           />
         )}
-      </dialog>
+      </Modal>
     </>
   )
 }
