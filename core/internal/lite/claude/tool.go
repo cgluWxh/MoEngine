@@ -58,12 +58,16 @@ type ToolDetail struct {
 
 // Read only records mentioning this call. Never open a path from the tool input.
 func ReadTool(ctx context.Context, path, id string, full bool) (*ToolDetail, error) {
+	return ReadToolAt(ctx, path, id, full, -1)
+}
+
+func ReadToolAt(ctx context.Context, path, id string, full bool, end int64) (*ToolDetail, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	scan := bufio.NewScanner(f)
+	scan := bufio.NewScanner(toolReader(f, end))
 	scan.Buffer(nil, 32<<20)
 	needle := []byte(id)
 	var d ToolDetail

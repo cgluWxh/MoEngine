@@ -109,7 +109,16 @@ export function useSharedFrame(
         !frames.has(m.instance)
       ) {
         close()
-        frame = { instance: m.instance, launchID: panel.id, resource, title, win, origin, version: 0, seen: new Map() }
+        frame = {
+          instance: m.instance,
+          launchID: panel.id,
+          resource,
+          title,
+          win,
+          origin,
+          version: 0,
+          seen: new Map(),
+        }
         frames.set(frame.instance, frame)
         return
       }
@@ -151,6 +160,25 @@ export function related(t: Presentation, scope: string, items: Presentation[]) {
           u.scope === scope,
       )
     : t.scope === scope
+}
+export function stateBaseline() {
+  return Array.from(frames.values(), ({ instance, version, resource }) => ({ instance, version, resource }))
+}
+// Capture before the POST: edits during creation must remain visible. Only the
+// chosen live instance gets a card even if its version is still zero.
+export function beginDiscussion(resource?: string) {
+  const baseline = stateBaseline()
+  return (session: string) => {
+    for (const item of baseline) {
+      const frame = frames.get(item.instance)
+      if (frame)
+        frame.seen.set(
+          session,
+          item.resource === resource && (frame.native || frame.registered) ? -1 : item.version,
+        )
+    }
+    emit()
+  }
 }
 export function useStates(id: string, scope: string, items: Presentation[]) {
   useSyncExternalStore(subscribe, getRevision)
@@ -219,7 +247,8 @@ export function registerReader(panel: Presentation, read: () => object, patch: (
         version: f.version,
         json: JSON.stringify(read()),
         writable: true,
-        description: 'PDF reader: only page is writable (1-based file order); totalPages is read-only. Read the source PDF for page contents.',
+        description:
+          'PDF reader: only page is writable (1-based file order); totalPages is read-only. Read the source PDF for page contents.',
       }
     },
   }
@@ -280,7 +309,8 @@ export async function stageRefresh(m: ShowRequest, sync: () => Promise<Presentat
   let error = ''
   try {
     const f = Array.from(frames.values()).find((item) => item.resource === m.resource)
-    if (!f || f.native || f.launchID === m.intent) throw Error('No running web app to refresh in this browser.')
+    if (!f || f.native || f.launchID === m.intent)
+      throw Error('No running web app to refresh in this browser.')
     const panel = await sync()
     if (frames.get(f.instance) !== f || panel.id !== m.intent || !panel.refresh || Date.now() > m.deadline)
       throw Error('Refresh superseded or the original page was closed or reloaded.')
@@ -328,6 +358,42 @@ export async function showResource(m: ShowRequest, open: () => Promise<Presentat
     body: JSON.stringify({ page: page(), snapshot, error }),
   })
   if (res.ok && snapshot) consume(m.session, [snapshot])
+}
+
+export async function inspectContext(m: {
+  id: string
+  session: string
+  resources: string[]
+  deadline: number
+}) {
+  if (Date.now() > m.deadline) return
+  const allowed = new Set(m.resources)
+  const targets = Array.from(frames.values())
+    .filter((f) => allowed.has(f.resource) && (f.native || f.registered))
+    .slice(0, 64)
+  const results = await Promise.allSettled(targets.map(readState))
+  const snapshots: { resource: string; state: Snapshot }[] = []
+  let remaining = 20 << 20
+  for (const [i, result] of results.entries()) {
+    if (result.status !== 'fulfilled' || frames.get(result.value.instance) !== targets[i]) continue
+    const entry = { resource: targets[i].resource, state: result.value }
+    const bytes = new TextEncoder().encode(JSON.stringify(entry)).length
+    if (bytes > remaining) continue
+    remaining -= bytes
+    snapshots.push(entry)
+  }
+  if (Date.now() > m.deadline) return
+  const response = await fetch('/api/chat/state/' + m.id, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ page: page(), snapshots }),
+  })
+  if (!response.ok) return
+  const accepted = new Set<string>(await response.json())
+  consume(
+    m.session,
+    snapshots.map((x) => x.state).filter((s) => accepted.has(s.instance)),
+  )
 }
 
 export async function applyPatch(m: {

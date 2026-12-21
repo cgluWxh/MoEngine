@@ -11,6 +11,7 @@ import {
 import { X, Quote, Reply } from 'lucide-react'
 import { pastedPart, pasteStats, pasteSize, pasteLimit, type Attachment } from './attachments'
 import { Code } from './Code'
+import { isSendKey } from './sendKey'
 import { quoteMarkdown, copyChatSelection } from './selectionMarkdown'
 import './composer.css'
 
@@ -44,7 +45,7 @@ function deliver(slots: Slots, a: Attachment) {
     slots.floating({ ...a, source: a.source || (slots.chatTitle ? `来自《${slots.chatTitle}》` : undefined) })
   else slots.chat?.(a)
 }
-export function QuoteLayer({ children }: { children: ReactNode }) {
+export function QuoteLayer({ children, enterSends, discuss }: { children: ReactNode; enterSends?: boolean; discuss?: Sink }) {
   const [slots] = useState<Slots>(() => ({ focus: 'chat' }))
   const [selection, set] = useState<{
     text: string
@@ -63,6 +64,11 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
     const { x, top, bottom } = selection
     function place() {
       if (!el) return
+      if (editing && matchMedia('(max-width: 760px)').matches) {
+        el.style.removeProperty('left')
+        el.style.removeProperty('top')
+        return
+      }
       const gap = matchMedia('(pointer: coarse)').matches ? 24 : 6
       const { width, height } = el.getBoundingClientRect()
       const below = bottom + gap
@@ -88,7 +94,7 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
       const root = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(
         '.turn-text,.doc-editor[data-source],.pdf-sheet[data-source]',
       )
-      if (!s || !text || !s.rangeCount || !root?.contains(s.focusNode) || (!slots.chat && !slots.floating)) {
+      if (!s || !text || !s.rangeCount || !root?.contains(s.focusNode) || (!slots.chat && !slots.floating && !discuss)) {
         set(undefined)
         return
       }
@@ -134,12 +140,14 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
       document.removeEventListener('scroll', dismiss, true)
       document.removeEventListener('keydown', key)
     }
-  }, [editing, slots])
+  }, [editing, slots, discuss])
   function attach() {
     if (!selection) return
     const { text, source, reply } = selection
     const markdown = selection.range && quoteMarkdown(selection.range)
-    deliver(slots, { text: markdown || text, source, reply: reply?.trim() })
+    const part = { text: markdown || text, source, reply: reply?.trim() }
+    if (discuss && !slots.chat && !slots.floating) discuss(part)
+    else deliver(slots, part)
     set(undefined)
     window.getSelection()?.removeAllRanges()
   }
@@ -147,7 +155,7 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
     <Quotes.Provider value={slots}>
       {children}
       {selection && (
-        <div className="quote-popup" ref={popup}>
+        <div className="quote-popup" data-editing={editing || undefined} ref={popup}>
           {editing ? (
             <div>
               <small>{selection.text.slice(0, 70)}</small>
@@ -163,9 +171,9 @@ export function QuoteLayer({ children }: { children: ReactNode }) {
                   set({ ...selection, reply: el.value })
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && e.ctrlKey && !e.nativeEvent.isComposing) {
+                  if (isSendKey(e, enterSends)) {
                     e.preventDefault()
-                    attach()
+                    if (!e.repeat) attach()
                   }
                 }}
               />

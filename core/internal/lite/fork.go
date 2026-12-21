@@ -1,0 +1,180 @@
+package lite
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"moengine/core/internal/lite/claude"
+)
+
+// A shutdown between CLI persistence and cleanup must not replay --fork-session.
+func (c *chat) reconcileForks() {
+	rows, err := c.db.Query(`SELECT session,boundary FROM pending_forks`)
+	if err != nil {
+		return
+	}
+	var completed []string
+	for rows.Next() {
+		var id string
+		var p claude.ForkPoint
+		if rows.Scan(&id, &p.Boundary) == nil && p.Materialized(c.index.Find(id).Path) {
+			completed = append(completed, id)
+		}
+	}
+	rows.Close()
+	for _, id := range completed {
+		_, _ = c.db.Exec(`DELETE FROM pending_forks WHERE session=?`, id)
+	}
+}
+
+func (c *chat) pendingFork(id string) (*claude.ForkPoint, error) {
+	var p claude.ForkPoint
+	err := c.db.QueryRow(`SELECT parent,boundary,history_end FROM pending_forks WHERE session=?`, id).Scan(&p.Parent, &p.Boundary, &p.End)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (c *chat) forkSource(p *claude.ForkPoint) (claude.Session, error) {
+	s := c.index.Find(p.Parent)
+	point, err := claude.LastTurn(s, p.End)
+	if err != nil || point != *p {
+		return s, errors.New("原始分叉点已不可用，不能改为继承最新历史")
+	}
+	return s, nil
+}
+
+func (c *chat) fork(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var q struct {
+		Child string
+		Rev   int
+	}
+	if !decode(w, r, &q) {
+		return
+	}
+	if !validID.MatchString(id) || !validID.MatchString(q.Child) || id == q.Child || c.index.Find(q.Child).Path != "" {
+		http.Error(w, "无效的分支会话", 400)
+		return
+	}
+	// Snapshot the cut under the run lock. Never wait for an active turn or
+	// copy its partial record, even if it finishes while scanning the file.
+	c.mu.Lock()
+	end := int64(-1)
+	if run := c.sessions[id]; run != nil && run.ID != "" {
+		end = run.Cut
+	}
+	point, err := c.pendingFork(id)
+	s := c.index.Find(id)
+	if err == nil && point == nil && end < 0 && s.Path != "" {
+		var st os.FileInfo
+		if st, err = os.Stat(s.Path); err == nil {
+			end = st.Size()
+		}
+	}
+	c.mu.Unlock()
+	if err == nil && point != nil {
+		s, err = c.forkSource(point)
+	} else if err == nil {
+		if s.Path == "" {
+			err = errors.New("还没有已完成的对话轮次，暂时不能分叉")
+		} else {
+			var p claude.ForkPoint
+			p, err = claude.LastTurn(s, end)
+			point = &p
+		}
+	}
+	if err != nil {
+		http.Error(w, err.Error(), 409)
+		return
+	}
+	if _, err = c.directory(s.Cwd); err != nil {
+		http.Error(w, "工作目录不可用", 409)
+		return
+	}
+	if err = c.createFork(id, q.Child, q.Rev, s.Cwd, *point); err != nil {
+		http.Error(w, err.Error(), 409)
+		return
+	}
+	c.mu.Lock()
+	c.listVersion++
+	c.mu.Unlock()
+	if c.hosts != nil {
+		c.hosts.mu.Lock()
+		c.hosts.revision++
+		c.hosts.mu.Unlock()
+	}
+	w.WriteHeader(204)
+}
+
+func (c *chat) createFork(id, child string, rev int, cwd string, p claude.ForkPoint) error {
+	tx, err := c.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	scope, err := ensureScope(tx, id, filepath.Base(cwd), cwd)
+	if err != nil {
+		return err
+	}
+	if err = addMember(tx, scope, child, "fork", cwd, ""); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO pending_forks(session,parent,boundary,history_end) VALUES(?,?,?,?)`, child, p.Parent, p.Boundary, p.End); err != nil {
+		return err
+	}
+	var d draft
+	var raw string
+	err = tx.QueryRow(`SELECT body FROM drafts WHERE owner=1 AND id=?`, id).Scan(&raw)
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &d)
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if d.Rev != rev {
+		return errors.New("另一页面已更新草稿，请刷新后再分叉")
+	}
+	if strings.TrimSpace(d.Text) == "/fork" {
+		d.Text = ""
+	}
+	d.Cwd = cwd
+	if err = saveDraftCard(tx, id, d, "工作区 · 已创建分支", "A conversation was forked from here. Files and open resources are shared; subsequent messages are independent."); err != nil {
+		return err
+	}
+	if err = saveDraftCard(tx, child, draft{Cwd: cwd}, "工作区 · 来自分支", `This is a fork. Files and open resources are shared, not subsequent messages. Use "$MOE_CLI" context for current state.`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func saveDraftCard(tx *sql.Tx, id string, d draft, source, text string) error {
+	var parts struct {
+		Quotes []json.RawMessage `json:"quotes"`
+	}
+	if d.Quote != "" && (json.Unmarshal([]byte(d.Quote), &parts) != nil || parts.Quotes == nil) {
+		legacy, _ := json.Marshal(map[string]string{"text": d.Quote})
+		parts.Quotes = []json.RawMessage{legacy}
+	}
+	card, _ := json.Marshal(map[string]string{"source": source, "text": text})
+	parts.Quotes = append(parts.Quotes, card)
+	quote, _ := json.Marshal(parts)
+	d.Quote = string(quote)
+	d.Rev++
+	body, _ := json.Marshal(d)
+	if d.Rev == 1 {
+		_, err := tx.Exec(`INSERT INTO drafts VALUES(1,?,1,?)`, id, string(body))
+		return err
+	}
+	_, err := tx.Exec(`UPDATE drafts SET rev=?,body=? WHERE owner=1 AND id=?`, d.Rev, string(body), id)
+	return err
+}

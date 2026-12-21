@@ -6,7 +6,7 @@ import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
 import { StateCards } from './StateCards'
-import { consume, readState, useStates, type Snapshot } from './shared'
+import { consume, readState, stateBaseline, useStates, type Snapshot } from './shared'
 import { draftParts, pack, prepareParts, serialize } from './attachments'
 import { useDraft } from './useDraft'
 import { useConversation } from './useConversation'
@@ -25,6 +25,7 @@ interface Props {
   setImages: React.Dispatch<React.SetStateAction<string[]>>
   children: React.ReactNode
   create: () => void
+  openFork: (id: string) => void
   reveal: () => void
 }
 export function Conversation({
@@ -36,17 +37,19 @@ export function Conversation({
   report,
   children,
   create,
+  openFork,
   reveal,
   images,
   setImages,
 }: Props) {
   const { snapshot, history, error, offline, older } = useConversation(api, id, refresh)
-  const { draft, change, error: draftError, flush } = useDraft(api, id, refresh)
+  const { draft, change, error: draftError, flush, savedRevision } = useDraft(api, id, refresh)
   const [failure, fail] = useState(''),
     [sending, setSending] = useState(false)
   const parts = useMemo(() => draftParts(draft?.quote || ''), [draft?.quote])
   const [choice, setChoice] = useState(''),
     [effortChoice, setEffort] = useState('')
+  const [sent, setSent] = useState(0)
   const attempt = useRef<{ key: string; cid: string } | undefined>(undefined)
   const run = snapshot?.run,
     page = history?.page,
@@ -67,6 +70,26 @@ export function Conversation({
   const ready = !!draft && !!history && !offline && !sending
   async function send(value: string) {
     if (!ready || !draft) return
+    if (value.trim() === '/fork') {
+      setSending(true)
+      fail('')
+      const child = crypto.randomUUID()
+      const baseline = stateBaseline()
+      try {
+        // A menu selection may still have the partial command in the draft.
+        if (/^\/\w*$/.test(draft.text)) change({ text: '' })
+        const rev = await savedRevision()
+        await api.request<void>(`/fork/${id}`, 'POST', { child, rev })
+        consume(child, baseline)
+        refresh()
+        openFork(child)
+      } catch (e) {
+        fail('分叉失败：' + message(e))
+      } finally {
+        setSending(false)
+      }
+      return
+    }
     if (value.trimEnd() === '/new') {
       change({ text: '' }, true)
       create()
@@ -99,6 +122,7 @@ export function Conversation({
       ])
       if (attempt.current?.key !== key) attempt.current = { key, cid: crypto.randomUUID() }
       await api.send(id, { text, images: attachments, model, effort, cid: attempt.current.cid, states }, cwd)
+      setSent(n => n + 1)
       consume(id, states)
       reveal()
       attempt.current = undefined
@@ -135,6 +159,7 @@ export function Conversation({
         {children}
         <Messages
           id={id}
+          sent={sent}
           items={page?.items ?? []}
           live={active?.activeTool ? live.slice(0, -1) : live}
           before={page?.before ?? 0}
@@ -166,6 +191,7 @@ export function Conversation({
             </div>
           )}
           <Composer
+            enterSends={overview.defaults.enterSends}
             stateCards={liveStates.length > 0 && <StateCards session={id} items={liveStates} disabled={sending} />}
             session={id}
             title={title}

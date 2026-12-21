@@ -1,5 +1,7 @@
-import { useRef, useState } from 'react'
-import { ArrowUp, ChevronRight, Folder, FolderOpen, House, Search, X } from 'lucide-react'
+import { NodeUpload } from './NodeUpload'
+import { builtinApps } from './BuiltinApps'
+import { useEffect, useRef, useState } from 'react'
+import { Download, FileText, ArrowUp, ChevronRight, Folder, FolderOpen, House, Search, X } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ChatClient, displayPath, message, type Overview } from './client'
 
@@ -17,7 +19,9 @@ export function DirectoryPicker({
   overview,
   value,
   onChange,
+  files,
 }: {
+  files?: { handler: string; open: string[]; close: () => void; select: (id: string) => Promise<void> }
   api: ChatClient
   overview: Overview
   value: string
@@ -25,11 +29,16 @@ export function DirectoryPicker({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const cache = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const [browse, setBrowse] = useState(false)
+  const [open, setOpen] = useState(!!files)
+  const [browse, setBrowse] = useState(!!files)
+  const [selected, chooseFile] = useState('')
+  const [uploaded, highlight] = useState<string[]>([])
+  useEffect(() => {
+    if (files) ref.current?.showModal()
+  }, [])
   const [search, setSearch] = useState('')
   const [path, setPath] = useState(value)
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(displayPath(value, overview.home))
   const [busy, setBusy] = useState(false)
   const [failure, fail] = useState('')
   const { home, directory, dirs, items } = overview
@@ -40,20 +49,54 @@ export function DirectoryPicker({
   const matches = [directory, ...recent].filter((p) =>
     `${p} ${show(p)}`.toLowerCase().includes(search.trim().toLowerCase()),
   )
-  const { data, error, isFetching } = useQuery({
-    queryKey: [api.base, 'dirs', path],
-    queryFn: () => api.dirs(path),
+  const { data, error, isFetching, refetch } = useQuery({
+    queryKey: [api.base, files ? 'files' : 'dirs', path],
+    queryFn: () => api.dirs(path, !!files),
+    refetchOnWindowFocus: false,
     enabled: open && browse,
     retry: false,
     staleTime: 0,
   })
+  const list = data?.files?.filter((f) => !files?.handler || f.handler === files.handler) ?? []
+  const file = list.find((f) => f.name === selected)
+  const title = (handler: string) => builtinApps('').find((app) => app.id === handler)?.title
+  function full(name: string) {
+    const dir = data!.path
+    return dir + (/[\\/]$/.test(dir) ? '' : home.startsWith('/') ? '/' : '\\') + name
+  }
+  async function launch(name: string, handler: string) {
+    if (!files || !data?.instance) return
+    setBusy(true)
+    fail('')
+    try {
+      const result = await api.request<{ resource: string }>('/files/open', 'POST', {
+        path: full(name),
+        handler,
+        instance: data.instance,
+        open: files.open,
+      })
+      await files.select(result.resource)
+      ref.current?.close()
+    } catch (e) {
+      fail(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   function go(p: string) {
+    chooseFile('')
+    highlight([])
+    if (p === path) void refetch()
     setPath(p)
     setInput(show(p))
     fail('')
     setBrowse(true)
   }
   async function choose(p: string, remove = false) {
+    if (files && !remove) {
+      go(p)
+      return
+    }
     setBusy(true)
     fail('')
     try {
@@ -71,31 +114,42 @@ export function DirectoryPicker({
   }
   return (
     <>
-      <button
-        className="folder-label"
-        title={value}
-        onClick={() => {
-          go(value)
-          setBrowse(!recent.length)
-          setSearch('')
-          setOpen(true)
-          ref.current?.showModal()
-        }}
-      >
-        <FolderOpen size={15} />
-        <span>{show(value)}</span>
-      </button>
+      {!files && (
+        <button
+          className="folder-label"
+          title={value}
+          onClick={() => {
+            go(value)
+            setBrowse(!recent.length)
+            setSearch('')
+            setOpen(true)
+            ref.current?.showModal()
+          }}
+        >
+          <FolderOpen size={15} />
+          <span>{show(value)}</span>
+        </button>
+      )}
       <dialog
         ref={ref}
-        className="z-dialog"
-        aria-label="工作目录"
-        onClose={() => setOpen(false)}
+        className={'z-dialog' + (files ? ' node-picker' : '')}
+        aria-label={files ? '打开文件' : '工作目录'}
+        onClose={() => {
+          setOpen(false)
+          files?.close()
+        }}
         onCancel={(e) => {
           if (busy) e.preventDefault()
         }}
       >
         <header>
-          工作目录
+          {files ? (
+            <span>
+              {title(files.handler) || '打开文件'} · {data?.node || '当前节点'}
+            </span>
+          ) : (
+            '工作目录'
+          )}
           <button disabled={busy} aria-label="关闭" onClick={() => ref.current?.close()}>
             <X size={18} />
           </button>
@@ -147,8 +201,14 @@ export function DirectoryPicker({
                 </button>
                 {data?.drives?.length ? (
                   <select aria-label="驱动器" value="" onChange={(e) => go(e.target.value)}>
-                    <option value="" disabled>盘符</option>
-                    {data.drives.map((drive) => <option key={drive} value={drive}>{drive}</option>)}
+                    <option value="" disabled>
+                      盘符
+                    </option>
+                    {data.drives.map((drive) => (
+                      <option key={drive} value={drive}>
+                        {drive}
+                      </option>
+                    ))}
                   </select>
                 ) : null}
                 <input aria-label="目录路径" value={input} onChange={(e) => setInput(e.target.value)} />
@@ -173,24 +233,74 @@ export function DirectoryPicker({
                   <div className="z-error">{error.message}</div>
                 ) : isFetching ? (
                   '读取中…'
-                ) : data?.dirs.length ? (
-                  data.dirs.map((p) => (
-                    <button key={p} onClick={() => go(p)}>
-                      <Folder size={16} />
-                      {p.split(/[/\\]/).pop()}
-                    </button>
-                  ))
+                ) : data && (data.dirs.length || list.length) ? (
+                  <>
+                    {data.dirs.map((p) => (
+                      <button key={p} onClick={() => go(p)}>
+                        <Folder size={16} />
+                        {p.split(/[/\\]/).pop()}
+                      </button>
+                    ))}
+                    {list.map((f) => (
+                      <button
+                        key={f.name}
+                        className="node-file"
+                        aria-pressed={selected === f.name}
+                        onClick={() => (files?.handler ? void launch(f.name, f.handler) : chooseFile(f.name))}
+                      >
+                        <FileText size={16} />
+                        <span>{f.name}</span>
+                        <small>
+                          {uploaded.includes(f.name) ? '已上传 · ' : ''}
+                          {f.size < 1024
+                            ? f.size + ' B'
+                            : f.size < 1048576
+                              ? Math.ceil(f.size / 1024) + ' KB'
+                              : (f.size / 1048576).toFixed(1) + ' MB'}
+                        </small>
+                      </button>
+                    ))}
+                  </>
+                ) : files ? (
+                  '没有可列出的文件或目录'
                 ) : (
                   '没有子目录'
                 )}
               </div>
-              <button
-                className="z-primary"
-                disabled={!data || !!error || isFetching || input !== show(path)}
-                onClick={() => data && choose(data.path)}
-              >
-                使用此目录
-              </button>
+              {files ? (
+                file &&
+                data?.instance &&
+                !error &&
+                !isFetching && (
+                  <div className="node-actions">
+                    <span>{file.handler ? title(file.handler) : '暂无可用的打开方式'}</span>
+                    <a
+                      download={file.name}
+                      href={
+                        api.base +
+                        '/download?' +
+                        new URLSearchParams({ path: full(file.name), instance: data.instance })
+                      }
+                    >
+                      <Download size={15} />
+                      下载
+                    </a>
+                    {file.handler && (
+                      <button className="z-primary" onClick={() => void launch(file.name, file.handler)}>
+                        打开
+                      </button>
+                    )}
+                  </div>
+                )
+              ) : (
+                <button
+                  className="z-primary"
+                  disabled={!data || !!error || isFetching || input !== show(path)}
+                  onClick={() => data && choose(data.path)}
+                >
+                  使用此目录
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -234,6 +344,21 @@ export function DirectoryPicker({
             </>
           )}
         </fieldset>
+        {files && browse && data?.instance && !error && !isFetching && (
+          <NodeUpload
+            key={data.path}
+            path={data.path}
+            instance={data.instance}
+            dialog={ref}
+            busy={setBusy}
+            fail={fail}
+            refresh={(names) => {
+              highlight(names)
+              chooseFile('')
+              void refetch()
+            }}
+          />
+        )}
       </dialog>
     </>
   )

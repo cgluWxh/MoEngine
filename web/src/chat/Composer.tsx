@@ -4,6 +4,7 @@ import { ArrowUp, Paperclip, X } from 'lucide-react'
 import { client, message, type Overview } from './client'
 import { Select, type Option } from '@/ui/Select'
 import { Cards, useQuoteTarget } from './AttachmentCards'
+import { isSendKey, mobileInput } from './sendKey'
 import { usePrefixMenu } from './usePrefixMenu'
 import { longPaste, pastedPart, pasteLimit, pasteSize, type Attachment } from './attachments'
 
@@ -50,6 +51,7 @@ type Props = {
   sending: boolean
   busy?: boolean
   floating?: boolean
+  enterSends?: boolean
   children?: ReactNode
   stateCards?: ReactNode
   footer?: ReactNode
@@ -75,6 +77,7 @@ export function Composer({
   sending,
   busy,
   floating = false,
+  enterSends,
   children,
   stateCards,
   footer,
@@ -105,7 +108,7 @@ export function Composer({
       return
     }
     if (canSend) {
-      if (value.trim() !== '/new') requestChatPermission()
+      if (floating || !['/new', '/fork'].includes(value.trim())) requestChatPermission()
       submit(value)
     }
   }
@@ -238,16 +241,11 @@ export function Composer({
           change([...parts, pastedPart(value)])
         }}
         onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.ctrlKey && mobileInput()) return
           if (!floating) prefix.keyDown(e)
-          if (
-            !e.defaultPrevented &&
-            e.key === 'Enter' &&
-            e.ctrlKey &&
-            !e.nativeEvent.isComposing &&
-            e.keyCode !== 229
-          ) {
+          if (isSendKey(e, enterSends)) {
             e.preventDefault()
-            send(text)
+            if (!e.repeat) send(text)
           }
         }}
       />
@@ -285,7 +283,7 @@ export function Composer({
         {children}
         <button
           className="z-send"
-          title={busy ? '加入队列 (Ctrl+Enter)' : '发送 (Ctrl+Enter)'}
+          title={(busy ? '加入队列' : '发送') + (mobileInput() ? '' : enterSends ? ' (Enter)' : ' (Shift+Enter)')}
           disabled={!canSend}
           onClick={() => send(text)}
         >

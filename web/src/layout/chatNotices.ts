@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent } from 'react'
 
 import { notify } from '@/ui/Notices'
-import { applyPatch, page } from '@/chat/shared'
+import { applyPatch, inspectContext, page } from '@/chat/shared'
 const base = '/api/chat/notices'
 type Notice = { id: string; title: string; status: string; node: string }
 let requested = false
@@ -81,6 +81,7 @@ export function useChatNotices(
       const data = JSON.parse(e.data)
       if (data.op === 'show' || data.op === 'refresh')
         window.dispatchEvent(new CustomEvent('moe.show', { detail: data }))
+      else if (data.op === 'context') void inspectContext(data).catch(() => {})
       else void applyPatch(data).catch(() => {})
     })
     const claims = new Map<string, string>()

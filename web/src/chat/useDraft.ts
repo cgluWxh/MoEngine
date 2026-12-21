@@ -38,7 +38,7 @@ export function useDraft(api: ChatClient, id: string, onSave: () => void) {
       await pending.get(api.base + id)
       if (!active) return
       const d = await api.draft(id)
-      if (active) {
+      if (active && !state.current.dirty && !pending.has(api.base + id) && (!state.current.current || d.rev > state.current.rev)) {
         state.current.current = d
         state.current.rev = d.rev
         setDraft(d)
@@ -47,6 +47,7 @@ export function useDraft(api: ChatClient, id: string, onSave: () => void) {
     void load().catch((e) => setError(message(e)))
     const hide = () => {
       if (document.hidden) flush()
+      else if (!state.current.dirty) void load().catch((e) => setError(message(e)))
     }
     window.addEventListener('pagehide', flush)
     document.addEventListener('visibilitychange', hide)
@@ -67,5 +68,11 @@ export function useDraft(api: ChatClient, id: string, onSave: () => void) {
     if (now) flush()
     else s.timer = window.setTimeout(flush, 450)
   }
-  return { draft, change, error, flush }
+  async function savedRevision() {
+    flush()
+    await pending.get(api.base + id)
+    if (state.current.dirty) throw Error('草稿尚未保存，请重试')
+    return state.current.rev
+  }
+  return { draft, change, error, flush, savedRevision }
 }

@@ -39,7 +39,7 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
   const groups = new Map<string, Overview['items']>()
   for (const s of data.items) {
     if (Boolean(s.archived) !== archive) continue
-    const key = (s.group && s.scope) || s.id
+    const key = s.pendingFork ? 'pending:' + s.id : (s.group && s.scope) || s.id
     const group = groups.get(key) ?? []
     group.push(s)
     groups.set(key, group)
@@ -78,7 +78,7 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
           const first = group[0],
             key = first.scope || first.id
           const show = !!search || expanded[key]
-          const header = first.group
+          const header = first.group && !first.pendingFork
             ? [
                 <section className="workspace-group" key={'group:' + key}>
                   <button
@@ -95,11 +95,11 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
                 </section>,
               ]
             : []
-          if (first.group && !show) return header
+          if (header.length && !show) return header
           return [
             ...header,
             ...group.map((s) => (
-              <div key={s.id} className={(id === s.id ? 'current' : '') + (s.group ? ' member' : '')}>
+              <div key={s.id} className={(id === s.id ? 'current' : '') + (header.length ? ' member' : '')}>
                 <button onClick={() => pick(s.id)} title={s.title + '\n' + s.cwd}>
                   <strong>
                     {s.running ? <i /> : s.failed ? '! ' : s.pinned ? <Pin size={13} /> : null}
@@ -109,7 +109,7 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
                     {s.title || '新对话'}
                   </strong>
                   <small>
-                    {s.kind === 'development' ? '开发 · ' : s.kind === 'discussion' ? '讨论 · ' : ''}
+                    {s.pendingFork ? '待发送分支 · ' : s.kind === 'fork' ? '分支 · ' : s.kind === 'development' ? '开发 · ' : s.kind === 'discussion' ? '讨论 · ' : ''}
                     {s.draft ? '草稿 · ' : ''}
                     {displayPath(s.cwd || data.directory, data.home)}
                   </small>

@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { DropdownMenu } from 'radix-ui'
 import { useChatNotices } from '@/layout/chatNotices'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Star,
+  Download,
+  FolderOpen,
+  MoreHorizontal,
   EyeOff,
   CircleAlert,
   LoaderCircle,
@@ -19,12 +23,14 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '@/api/client'
-import { client, displayPath, type Overview, type Presentation, type Session } from './client'
+import { DirectoryPicker } from './DirectoryPicker'
+import { toast } from '@/ui/toast'
+import { client, downloadURL, displayPath, type Overview, type Presentation, type Session } from './client'
 import { AppPanel } from './AppPanel'
 import { Conversation } from './Conversation'
 import { QuoteLayer } from './AttachmentCards'
 import { builtinApps, BuiltinRows } from './BuiltinApps'
-import { showResource, stageRefresh, type ShowRequest } from './shared'
+import { beginDiscussion, showResource, stageRefresh, type ShowRequest } from './shared'
 import { WorkspaceWindow } from './WorkspaceWindow'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { RelatedActions } from './NewTask'
@@ -132,6 +138,7 @@ export function Workbench({ core, route, surface, list }: Props) {
   // Keep unsent images only in the page, independently of the mounted conversation.
   const [images, storeImages] = useState<Record<string, string[]>>({})
   const [popup, setPopup] = useState<Popup>()
+  const [picker, setPicker] = useState<string>()
   const [background, setBackground] = useState(false)
   const show = useCallback(
     (next?: Popup) => {
@@ -314,7 +321,7 @@ export function Workbench({ core, route, surface, list }: Props) {
     if (!core || !overview || !library.data) return
     const apps = items
       .filter((t) => t.standalone && !t.unavailable)
-      .map((t) => ({ id: t.resource, title: t.title, favorite: t.favorite }))
+      .map((t) => ({ id: t.resource, title: t.title, favorite: t.favorite, single: t.single }))
     parent.postMessage(
       {
         type: 'moe.scene',
@@ -338,10 +345,13 @@ export function Workbench({ core, route, surface, list }: Props) {
       const m = e.data
       if (m?.type === 'moe.defaults' && e.ports[0]) {
         const reply = e.ports[0]
-        void client.saveDefaults(m.defaults).then(() => {
-          refresh()
-          reply.postMessage(true)
-        }, () => reply.postMessage(false))
+        void client.saveDefaults(m.defaults).then(
+          () => {
+            refresh()
+            reply.postMessage(true)
+          },
+          () => reply.postMessage(false),
+        )
         return
       }
       if (m?.type === 'moe.visibility') {
@@ -353,18 +363,30 @@ export function Workbench({ core, route, surface, list }: Props) {
         return
       }
       if (m?.type === 'moe.dismiss') show(undefined)
+      if (m?.type === 'moe.files') {
+        show(undefined)
+        setPicker(m.id || '')
+        return
+      }
       if (m?.type === 'moe.history') {
         const history = displayRecords(items).map((t) => ({
           id: t.resource,
           title: t.title,
           at: t.lastShown,
           markdown: !!t.handler,
+          single: t.single,
         }))
         parent.postMessage({ type: 'moe.records', items: history }, e.origin)
       }
       const item = items.find((t) => t.resource === m?.id && !t.unavailable)
       if (!item) return
       if (m.type === 'moe.open') select(item.resource)
+      if (m.type === 'moe.download' && (item.handler || item.single)) {
+        const a = document.createElement('a')
+        a.href = downloadURL(item.resource)
+        a.download = ''
+        a.click()
+      }
       if (m.type === 'moe.pin' && item.standalone)
         void api('PUT', `/api/lite/apps/${encodeURIComponent(item.name)}/favorite`, {
           projectId: item.projectId,
@@ -481,7 +503,49 @@ export function Workbench({ core, route, surface, list }: Props) {
         setAnchor(right ? 'right' : 'left')
       }}
     >
-      <QuoteLayer>
+      {picker !== undefined && (
+        <DirectoryPicker
+          api={client}
+          overview={overview}
+          value={overview.directory}
+          onChange={() => {}}
+          files={{
+            handler: picker,
+            open: view.open,
+            close: () => setPicker(undefined),
+            select: async (resource) => {
+              const result = await library.refetch()
+              if (!result.data?.some((t) => t.resource === resource)) throw Error('节点文件不可用')
+              select(resource)
+            },
+          }}
+        />
+      )}
+      <QuoteLayer
+        enterSends={overview.defaults.enterSends}
+        discuss={
+          !id && active?.handler
+            ? async (selection) => {
+                const next = crypto.randomUUID(),
+                  initialize = beginDiscussion(active.resource)
+                try {
+                  await api('POST', `/api/lite/workspaces/${active.scope}/members`, {
+                    id: next,
+                    kind: 'discussion',
+                    resource: active.resource,
+                    selection,
+                  })
+                  initialize(next)
+                  refresh()
+                  sync()
+                  pick(next, true)
+                } catch (e) {
+                  toast(e instanceof Error ? e.message : '创建讨论失败')
+                }
+              }
+            : undefined
+        }
+      >
         <FloatingLayer host={ask}>
           {id && (
             <Conversation
@@ -493,6 +557,7 @@ export function Workbench({ core, route, surface, list }: Props) {
               refresh={refresh}
               report={report}
               reveal={() => pick(id)}
+              openFork={(next) => pick(next, true)}
               images={images[id] ?? []}
               setImages={(update) =>
                 storeImages((old) => ({
@@ -510,8 +575,8 @@ export function Workbench({ core, route, surface, list }: Props) {
                 pick={pick}
                 closeChat={closeChat}
                 expand={expand}
-                open={() => (hasResources ? workspace(scope) : show('apps'))}
-                label={hasWorkspace ? '查看工作区' : hasResources ? '相关资源' : '资源库'}
+                open={() => (hasResources || current ? workspace(scope) : show('apps'))}
+                label={hasWorkspace ? '查看工作区' : hasResources || current ? '相关资源' : '资源库'}
               />
             </Conversation>
           )}
@@ -566,6 +631,10 @@ export function Workbench({ core, route, surface, list }: Props) {
           ) : (
             <Library
               key={popup}
+              files={(handler) => {
+                show(undefined)
+                setPicker(handler)
+              }}
               popup={popup}
               show={show}
               overview={overview}
@@ -573,10 +642,11 @@ export function Workbench({ core, route, surface, list }: Props) {
               actions={
                 popup === 'relatedChats' &&
                 source &&
-                !source.handler && (
+                active && (
                   <RelatedActions
                     key={source.resource}
                     app={source}
+                    instanceResource={active.resource}
                     overview={overview}
                     directory={status?.cwd || current?.cwd || member?.cwd || overview.directory}
                     onCreated={(next) => {
@@ -621,7 +691,7 @@ function Home({
   const records = displayRecords(items).slice(0, 5)
   const recent = overview.items
     .filter((s) => !s.archived)
-    .sort((a, b) => b.at - a.at)
+    .sort((a, b) => Number(!!b.pendingFork) - Number(!!a.pendingFork) || b.at - a.at)
     .slice(0, 10)
   return (
     <div className="bench-home">
@@ -748,6 +818,7 @@ export function libraryChoices(items: Presentation[], hideHome: boolean) {
     )
 }
 function Library({
+  files,
   actions,
   popup,
   show,
@@ -756,7 +827,13 @@ function Library({
   items,
   select,
   pick,
-}: TabActions & { actions: ReactNode; popup: Popup; related: Overview['items']; items: Presentation[] }) {
+}: TabActions & {
+  files: (handler: string) => void
+  actions: ReactNode
+  popup: Popup
+  related: Overview['items']
+  items: Presentation[]
+}) {
   const [filter, search] = useState('')
   const [hideHome, setHideHome] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -800,6 +877,34 @@ function Library({
             </span>
           </button>
         </WorkspaceMenu>
+        {(t.handler || t.single) && (
+          <DropdownMenu.Root modal={false}>
+            <DropdownMenu.Trigger asChild>
+              <button title={`${t.title} 更多`}>
+                <MoreHorizontal size={16} />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="app-more" align="end" sideOffset={6}>
+                <DropdownMenu.Item onSelect={() => select(t.resource)}>打开</DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    select(t.resource)
+                    show('relatedChats')
+                  }}
+                >
+                  关联对话
+                </DropdownMenu.Item>
+                <DropdownMenu.Item asChild>
+                  <a title="下载已保存的文件" href={downloadURL(t.resource)} download>
+                    <Download size={16} />
+                    下载
+                  </a>
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        )}
         {t.standalone && (
           <button
             className="favorite-app"
@@ -817,6 +922,12 @@ function Library({
     <aside className="sessions library">
       <header>
         <strong>{popup === 'apps' ? '资源库' : '关联对话'}</strong>
+        {popup === 'apps' && (
+          <button onClick={() => files('')}>
+            <FolderOpen size={16} />
+            打开文件
+          </button>
+        )}
         <button title="关闭列表" onClick={() => show(undefined)}>
           <X size={16} />
         </button>
@@ -851,7 +962,9 @@ function Library({
                     </button>
                   ))
               : choices.map(appChoice)}
-            {popup === 'apps' && category !== '文件' && <BuiltinRows apps={builtinApps(filter)} />}
+            {popup === 'apps' && category !== '文件' && (
+              <BuiltinRows apps={builtinApps(filter)} open={files} />
+            )}
           </div>
         </>
       )}

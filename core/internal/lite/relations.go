@@ -17,6 +17,7 @@ import (
 // not an authority: membership, not the continued existence of that session,
 // determines access. Documents can use their source UUID without a workspace.
 const relationsSchema = `
+CREATE TABLE IF NOT EXISTS pending_forks(session TEXT PRIMARY KEY,parent TEXT NOT NULL,boundary TEXT NOT NULL,history_end INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,origin TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT NOT NULL,promoted INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS workspace_sessions(session TEXT PRIMARY KEY,workspace TEXT NOT NULL,kind TEXT NOT NULL,cwd TEXT NOT NULL,title TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS members ON workspace_sessions(workspace);
@@ -220,6 +221,7 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 			latest[t.ProjectID] = max(latest[t.ProjectID], t.LastShown)
 			if p, ok := h.projects[t.Name]; ok && !t.Unavailable {
 				items[i].Title = p.Title
+				items[i].Single = p.File != ""
 			}
 		}
 	}
@@ -231,6 +233,18 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 	respond(w, items)
 }
 func (h *hosts) resources(session string) ([]presentation, error) {
+	items, err := h.localResources(session)
+	for i := range items {
+		if items[i].Handler != "" && items[i].Origin == "" && !items[i].Unavailable {
+			items[i].DiscussionDir = h.discussionDir(items[i].Root)
+		}
+		items[i].Root = ""
+	}
+	return items, err
+}
+
+// Local CLI only. Browser catalogs must never expose task roots.
+func (h *hosts) localResources(session string) ([]presentation, error) {
 	scope := scopeFor(h.store.db, session)
 	rows, err := h.store.db.Query(resourceSQL+`WHERE (?='' OR r.scope=?) AND i.seq=(SELECT max(seq) FROM presentation_intents WHERE resource=r.id) ORDER BY i.seq`, scope, scope)
 	if err != nil {
@@ -244,7 +258,6 @@ func (h *hosts) resources(session string) ([]presentation, error) {
 			return nil, err
 		}
 		t.Unavailable = !h.matches(t)
-		t.Root = ""
 		if t.Handler == "" && !t.Unavailable {
 			t.ProjectID = h.projects[t.Name].id()
 			t.DefaultData = t.dataID == "" || t.dataID == t.ProjectID
@@ -299,20 +312,43 @@ func (h *hosts) workbench(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]any{"scope": scope, "title": title, "cwd": cwd, "promoted": promoted, "resources": tabs, "revision": h.revision})
 }
 func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
-	var q struct{ ID, Title, Resource, Kind, Cwd string }
+	var q struct {
+		ID, Title, Resource, Kind, Cwd string
+		Selection                      *struct {
+			Text   string `json:"text"`
+			Source string `json:"source"`
+			Reply  string `json:"reply,omitempty"`
+		}
+	}
 	if !decode(w, r, &q) {
 		return
+	}
+	session := r.PathValue("session")
+	var taskDir string
+	if session != "" {
+		if !validID.MatchString(session) {
+			commandError(w, "无效会话", 400)
+			return
+		}
+		if h.workspace != nil && r.Method == "POST" && q.Resource == "" {
+			taskDir = h.workspace(session)
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	db := h.store.db
-	session := r.PathValue("session")
 	scope := scopeFor(db, session)
-	var cwd string
+	var cwd, group, document string
 	standalone := r.PathValue("name") != ""
-	if !standalone && db.QueryRow(`SELECT cwd FROM workspaces WHERE id=?`, scope).Scan(&cwd) != nil {
-		commandError(w, "当前对话尚未关联应用", 409)
-		return
+	promote, picked := false, false
+	if !standalone {
+		err := db.QueryRow(`SELECT cwd,title FROM workspaces WHERE id=?`, scope).Scan(&cwd, &group)
+		if err == sql.ErrNoRows && r.Method == "POST" && q.Kind == "discussion" {
+			promote, cwd = true, taskDir
+		} else if err != nil {
+			commandError(w, "工作区不可用", 409)
+			return
+		}
 	}
 	if r.Method == "PATCH" {
 		title := strings.TrimSpace(q.Title)
@@ -355,11 +391,22 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if q.Resource != "" || q.Kind != "discussion" {
 		t, err := scanResource(db.QueryRow(resourceSQL+`WHERE r.scope=? AND r.id=? ORDER BY seq DESC LIMIT 1`, scope, q.Resource))
-		if err != nil || !h.matches(t) || t.Handler != "" {
-			commandError(w, "应用不可用", 409)
+		if err != nil || !h.matches(t) || (t.Handler != "" && q.Kind != "discussion") {
+			commandError(w, "资源不可用或不支持该操作", 409)
 			return
 		}
-		app = h.projects[t.Name]
+		if t.Handler != "" {
+			f, e := openLocal(t.Root, t.Name)
+			if e != nil {
+				commandError(w, "文档不可用", 409)
+				return
+			}
+			f.Close()
+			document = filepath.Join(t.Root, t.Name)
+			picked = t.Origin == ""
+		} else {
+			app = h.projects[t.Name]
+		}
 		sourceData = t.dataID
 		if q.Kind == "reuse" {
 			cwd = q.Cwd
@@ -369,6 +416,11 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 			}
 		} else if q.Kind == "development" {
 			cwd = h.projects[t.Name].Dir
+		} else if picked {
+			cwd = h.discussionDir(t.Root)
+			if q.Cwd != "" {
+				cwd = q.Cwd
+			}
 		} else if t.Root != "" {
 			cwd = t.Root
 		}
@@ -400,10 +452,32 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 				_, err = tx.Exec(`UPDATE workspace_sessions SET kind=?,title=? WHERE session=?`, q.Kind, q.Title, q.ID)
 			}
 		} else {
-			err = addMember(tx, scope, q.ID, q.Kind, cwd, q.Title)
+			if promote {
+				group = filepath.Base(cwd)
+				if picked {
+					_, err = tx.Exec(`INSERT INTO workspaces(id,origin,title,cwd) VALUES(?,?,?,?)`, scope, q.ID, group, cwd)
+				} else {
+					scope, err = ensureScope(tx, session, group, cwd)
+				}
+			}
+			if err == nil {
+				err = addMember(tx, scope, q.ID, q.Kind, cwd, q.Title)
+			}
 		}
-		if err == nil && app.Name != "" {
-			err = h.seedDraft(tx, app, q.ID, q.Kind, cwd)
+		if err == nil {
+			switch {
+			case app.Name != "":
+				err = h.seedDraft(tx, app, q.ID, q.Kind, cwd)
+			case document != "":
+				d := draft{Cwd: cwd}
+				if q.Selection != nil {
+					raw, _ := json.Marshal(map[string]any{"quotes": []any{q.Selection}})
+					d.Quote = string(raw)
+				}
+				err = saveDraftCard(tx, q.ID, d, "文档 · "+filepath.Base(document), "Document: "+document)
+			default:
+				err = saveDraftCard(tx, q.ID, draft{Cwd: cwd}, "工作区 · "+group, `Working directory: `+cwd+`. Use "$MOE_CLI" context to inspect workspace resources and live state.`)
+			}
 		}
 		if err == nil {
 			err = tx.Commit()

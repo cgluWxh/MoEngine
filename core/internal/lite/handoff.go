@@ -2,7 +2,6 @@ package lite
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -85,13 +84,10 @@ func (h *hosts) handoff(p project, kind, cwd string) string {
 	return text
 }
 func (h *hosts) seedDraft(tx *sql.Tx, p project, id, kind, cwd string) error {
-	quote, _ := json.Marshal(map[string]any{"quotes": []map[string]string{{"source": "App context: " + p.Title, "text": h.handoff(p, kind, cwd)}}})
-	body, _ := json.Marshal(draft{Rev: 1, Cwd: cwd, Quote: string(quote)})
-	_, err := tx.Exec(`INSERT INTO drafts VALUES(1,?,1,?)`, id, string(body))
-	return err
+	return saveDraftCard(tx, id, draft{Cwd: cwd}, "App context: "+p.Title, h.handoff(p, kind, cwd))
 }
 func (h *hosts) contextCommand(w http.ResponseWriter, r *http.Request) {
-	var q struct{ Session string }
+	var q struct{ Session, Page string }
 	if !decode(w, r, &q) {
 		return
 	}
@@ -103,47 +99,103 @@ func (h *hosts) contextCommand(w http.ResponseWriter, r *http.Request) {
 	if h.workspace != nil {
 		cwd = h.workspace(q.Session)
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	items, e := h.resources(q.Session)
-	if e != nil {
-		commandError(w, e.Error(), 500)
-		return
-	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "Working directory: %s", cwd)
-	rows, err := h.store.db.Query(`SELECT project FROM reuse_refs WHERE scope=?`, scopeFor(h.store.db, q.Session))
+	resources, err := h.contextResources(q.Session, &out)
 	if err != nil {
 		commandError(w, err.Error(), 500)
 		return
+	}
+	live := h.liveContext(r.Context(), q.Session, q.Page, resources)
+	for _, item := range resources {
+		fmt.Fprintf(&out, "\n%s", item.line)
+		found := false
+		for _, key := range item.keys {
+			if snapshot, ok := live[key]; ok {
+				fmt.Fprintf(&out, "\n%s", snapshot)
+				found = true
+			}
+		}
+		if !found {
+			out.WriteString("\nLive state unavailable on the originating page.")
+		}
+	}
+	respond(w, map[string]string{"text": out.String()})
+}
+
+type contextResource struct {
+	line, title string
+	keys        []string
+}
+
+func (h *hosts) contextResources(session string, out *strings.Builder) ([]contextResource, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	items, err := h.localResources(session)
+	if err != nil {
+		return nil, err
+	}
+	scope := scopeFor(h.store.db, session)
+	var title, root string
+	if err = h.store.db.QueryRow(`SELECT title,cwd FROM workspaces WHERE id=?`, scope).Scan(&title, &root); err == nil {
+		fmt.Fprintf(out, "\nWorkspace: %s (%s)", title, root)
+	} else if err != sql.ErrNoRows {
+		return nil, err
+	}
+	rows, err := h.store.db.Query(`SELECT project FROM reuse_refs WHERE scope=?`, scope)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var projectID string
 		if err = rows.Scan(&projectID); err != nil {
-			commandError(w, err.Error(), 500)
-			return
+			return nil, err
 		}
 		for _, p := range h.projects {
 			if p.id() == projectID {
-				fmt.Fprintf(&out, "\nReference only (read-only, not bound): %s: %s", p.Title, p.source())
+				fmt.Fprintf(out, "\nReference only (read-only, not bound): %s: %s", p.Title, p.source())
 			}
 		}
 	}
 	if err = rows.Err(); err != nil {
-		commandError(w, err.Error(), 500)
-		return
+		return nil, err
 	}
+	var result []contextResource
 	for _, t := range items {
-		if t.Unavailable {
-			continue
+		item := contextResource{title: t.Title, line: "Unavailable: " + t.Title}
+		if !t.Unavailable {
+			path, target := t.Name, t.Name
+			if t.Handler != "" {
+				path = filepath.Join(t.Root, t.Name)
+				target = path
+				f, e := openLocal(t.Root, t.Name)
+				if e != nil {
+					item.line += " (" + path + ")"
+					result = append(result, item)
+					continue
+				}
+				f.Close()
+			} else {
+				p := h.projects[t.Name]
+				path = p.source()
+				if _, e := os.Stat(path); e != nil {
+					item.line += " (" + path + ")"
+					result = append(result, item)
+					continue
+				}
+				if p.File != "" {
+					target = path
+				}
+				t.Title = "Bound: " + t.Title
+			}
+			item.line = fmt.Sprintf(`%s: %s | Open: "$MOE_CLI" show %s`, t.Title, path, shellPath(target))
+			item.keys = []string{t.Resource}
+			if t.DefaultData {
+				item.keys = append(item.keys, "app:"+t.ProjectID)
+			}
 		}
-		path := t.Name
-		if t.Handler == "" {
-			path = h.projects[t.Name].source()
-			t.Title = "Bound: " + t.Title
-		}
-		fmt.Fprintf(&out, "\n%s: %s", t.Title, path)
+		result = append(result, item)
 	}
-	respond(w, map[string]string{"text": out.String()})
+	return result, nil
 }

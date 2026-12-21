@@ -29,7 +29,13 @@ type stateRef struct {
 	version                 int64
 	until                   time.Time
 }
+type contextSnapshot struct {
+	Resource string
+	State    stateSnapshot
+}
 type patchReply struct {
+	Snapshots   []contextSnapshot
+	accepted    chan []string
 	Staged      bool
 	Snapshot    *stateSnapshot
 	Page, Error string
@@ -148,12 +154,25 @@ func (s *stateRouter) reply(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &q) {
 		return
 	}
+	if q.Snapshots != nil {
+		q.accepted = make(chan []string, 1)
+	}
 	s.mu.Lock()
 	ch := s.replies[q.Page+":"+r.PathValue("id")]
 	s.mu.Unlock()
 	select {
 	case ch <- q:
-		w.WriteHeader(204)
+		if q.accepted == nil {
+			w.WriteHeader(204)
+			return
+		}
+		select {
+		case ids := <-q.accepted:
+			respond(w, ids)
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			w.WriteHeader(410)
+		}
 	default:
 		w.WriteHeader(410)
 	}

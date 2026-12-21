@@ -16,15 +16,19 @@ export function builtinApps(search: string) {
   )
 }
 
-export function BuiltinRows({ apps }: { apps: typeof handlers }) {
+export function BuiltinRows({ apps, open }: { apps: typeof handlers; open: (id: string) => void }) {
   return apps.map((app) => (
-    <div key={app.id} className="flex items-center gap-3 p-3 text-sm">
+    <button
+      key={app.id}
+      onClick={() => open(app.id)}
+      className="flex w-full items-center gap-3 p-3 text-left text-sm"
+    >
       <FileText size={16} className="shrink-0" />
       <div>
         {app.title} <span className="rounded border border-line px-1 text-xs text-muted">Built-in Apps</span>
-        <div className="text-xs text-muted">仅通过 {app.formats} 文件打开</div>
+        <div className="text-xs text-muted">选择 {app.formats} 文件打开</div>
       </div>
-    </div>
+    </button>
   ))
 }
 

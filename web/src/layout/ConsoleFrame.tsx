@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Bell, Boxes, LogOut, Settings2, ShieldCheck, UserRound } from 'lucide-react'
 import { Brand, NavigationItem } from './Navigation'
@@ -25,7 +25,7 @@ export function ConsoleFrame({ children, notifications, admin, toolbar, account,
     query.addEventListener('change', resize)
     return () => query.removeEventListener('change', resize)
   }, [])
-  const [height, setHeight] = useState(0)
+  const [{ height, top }, setBounds] = useState({ height: 0, top: 0 })
   useEffect(() => {
     if (!mobile || !navigator.maxTouchPoints || window !== parent) return
     const viewport = window.visualViewport
@@ -44,17 +44,22 @@ export function ConsoleFrame({ children, notifications, admin, toolbar, account,
       const inset = keyboard?.boundingRect.height ?? 0
       const shrunk =
         baseline - h > Math.max(120, baseline * 0.18) && Math.abs((viewport?.scale ?? 1) - 1) < 0.05
-      setHeight(inset || shrunk ? Math.round(Math.min(h, inset ? baseline - inset : h)) : 0)
+      // Focusing a fixed input can pan the visual viewport independently of resize.
+      const height = inset || shrunk ? Math.round(Math.min(h, inset ? baseline - inset : h)) : 0
+      const top = height ? Math.max(0, Math.round(viewport?.offsetTop ?? 0)) : 0
+      setBounds(old => old.height === height && old.top === top ? old : { height, top })
     }
     resize()
     window.addEventListener('resize', resize)
     viewport?.addEventListener('resize', resize)
+    viewport?.addEventListener('scroll', resize)
     keyboard?.addEventListener('geometrychange', resize)
     return () => {
       window.removeEventListener('resize', resize)
       viewport?.removeEventListener('resize', resize)
+      viewport?.removeEventListener('scroll', resize)
       keyboard?.removeEventListener('geometrychange', resize)
-      setHeight(0)
+      setBounds({ height: 0, top: 0 })
     }
   }, [mobile])
   function toggle() {
@@ -64,7 +69,10 @@ export function ConsoleFrame({ children, notifications, admin, toolbar, account,
   return (
     <div
       className={workspace ? 'console-frame workspace' : 'console-frame'}
-      style={workspace && mobile && height ? { height, minHeight: 0 } : undefined}
+      style={workspace && mobile && height ? {
+        position: 'fixed', insetInline: 0, top, height, minHeight: 0,
+        '--work-top': `${top}px`, '--work-height': `${height}px`,
+      } as CSSProperties : undefined}
     >
       <nav
         style={mobile && height ? { display: 'none' } : undefined}

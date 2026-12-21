@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { readingPosition, trackReading } from './readingPosition'
 import { usePdfZoom } from './usePdfZoom'
 import { PdfThumbnails } from './PdfThumbnails'
 import { Hand, PanelLeft, ChevronLeft, ChevronRight, Minus, Plus, StretchHorizontal } from 'lucide-react'
@@ -117,17 +118,19 @@ export default function PdfReader({ panel, active }: { panel: Presentation; acti
 }
 
 function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentation; active: boolean }) {
+  const [memory] = useState(() => readingPosition(panel.resource, { page: 1, offset: 0, zoom: 1 }))
+  const first = Math.max(1, Math.min(pdf.numPages, Math.floor(memory.initial.page)))
   const scroller = useRef<HTMLDivElement>(null),
-    current = useRef(1),
+    current = useRef(first),
     connection = useRef<ReturnType<typeof registerReader> | null>(null)
-  const [page, setPage] = useState(1),
+  const [page, setPage] = useState(first),
     [draft, edit] = useState<string>(),
     [width, resize] = useState(0),
     [hand, setHand] = useState(false),
     [thumbs, setThumbs] = useState(false)
-  const { zoom, center: scale, restore } = usePdfZoom(scroller, hand)
-  const [range, visible] = useState([1, 2])
-  const position = useRef({ size: 0, target: 0, scrollTop: 0 })
+  const { zoom, center: scale, restore } = usePdfZoom(scroller, hand, Math.max(0.5, Math.min(4, memory.initial.zoom)))
+  const [range, visible] = useState([first - 1, first + 1])
+  const position = useRef({ size: 0, target: 0, scrollTop: 0, offset: memory.initial.offset })
   const total = pdf.numPages
   const size = Math.floor(Math.max(1, width - 24) * zoom)
   const [renderSize, settle] = useState(0)
@@ -143,16 +146,20 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
     edit(undefined)
     if (local) connection.current?.changed()
   }
-  function jump(n: number, local = true) {
+  function alignPage(el: HTMLElement, n: number) {
+    const sheet = el.children[n - 1] as HTMLElement
+    el.scrollTop = sheet.offsetTop - 8 + position.current.offset * sheet.offsetHeight
+    position.current.scrollTop = el.scrollTop
+  }
+  function jump(n: number, local = true, offset = 0) {
     if (!Number.isInteger(n) || n < 1 || n > total) return
     indicate(n, local)
     const el = scroller.current!
     const pos = position.current
     pos.target = n
-    if (el.clientHeight) {
-      el.scrollTop = (el.children[n - 1] as HTMLElement).offsetTop - 8
-      pos.scrollTop = el.scrollTop
-    } else pos.size = 0
+    pos.offset = offset
+    if (el.clientHeight) alignPage(el, n)
+    else pos.size = 0
     visible([n - 1, n + 1])
   }
   const previous = useRef(pdf)
@@ -161,7 +168,7 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
     previous.current = pdf
     if (replaced) {
       edit(undefined)
-      jump(Math.min(current.current, total), false)
+      jump(Math.min(current.current, total), false, position.current.offset)
     }
     const reader = registerReader(
       panel,
@@ -197,7 +204,7 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
     const el = scroller.current!
     const pos = position.current
     if (restore()) pos.target = 0
-    else if (pos.size !== size) jump(current.current, false)
+    else if (pos.size !== size) jump(current.current, false, pos.offset)
     pos.size = size
     // Measure only placeholders. Rendering and text extraction stay in the visible workset.
     function measure() {
@@ -227,20 +234,25 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
         last = i
       }
       if (Math.abs(top - pos.scrollTop) > 1) pos.target = 0
-      if (!pos.target) indicate(best + 1, true)
+      if (!pos.target) {
+        indicate(best + 1, true)
+        const sheet = el.children[best] as HTMLElement
+        pos.offset = (top + 8 - sheet.offsetTop) / Math.max(1, sheet.offsetHeight)
+      }
       visible((old) => (old[0] === lo && old[1] === last + 2 ? old : [lo, last + 2]))
     }
     function align() {
       if (pos.target && el.clientHeight) {
-        el.scrollTop = (el.children[pos.target - 1] as HTMLElement).offsetTop - 8
-        pos.scrollTop = el.scrollTop
+        alignPage(el, pos.target)
       }
       measure()
     }
+    const stop = trackReading(el, () => memory.save({ page: current.current, offset: pos.offset, zoom }))
     el.addEventListener('scroll', measure)
     el.addEventListener('pdf-resize', align)
     measure()
     return () => {
+      stop()
       el.removeEventListener('scroll', measure)
       el.removeEventListener('pdf-resize', align)
     }

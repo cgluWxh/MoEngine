@@ -67,28 +67,30 @@ func (p project) call(internal bool) *appctx.Call {
 }
 
 type presentation struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Title       string `json:"title"`
-	AppID       string `json:"appId"`
-	Markdown    bool   `json:"markdown,omitempty"`
-	Handler     string `json:"handler,omitempty"`
-	Directed    bool   `json:"directed,omitempty"`
-	Closed      bool   `json:"closed,omitempty"`
-	Root        string `json:"root,omitempty"`
-	Resource    string `json:"resource"`
-	Seq         int64  `json:"seq"`
-	Refresh     bool   `json:"refresh,omitempty"`
-	Unavailable bool   `json:"unavailable,omitempty"`
-	Scope       string `json:"scope,omitempty"`
-	Origin      string `json:"origin,omitempty"`
-	ProjectID   string `json:"projectId,omitempty"`
-	Standalone  bool   `json:"standalone,omitempty"`
-	Favorite    bool   `json:"favorite,omitempty"`
-	LastShown   int64  `json:"lastShown,omitempty"`
-	project     string
-	dataID      string
-	DefaultData bool `json:"defaultData,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Title         string `json:"title"`
+	AppID         string `json:"appId"`
+	Markdown      bool   `json:"markdown,omitempty"`
+	Handler       string `json:"handler,omitempty"`
+	DiscussionDir string `json:"discussionDir,omitempty"`
+	Single        bool   `json:"single,omitempty"`
+	Directed      bool   `json:"directed,omitempty"`
+	Closed        bool   `json:"closed,omitempty"`
+	Root          string `json:"root,omitempty"`
+	Resource      string `json:"resource"`
+	Seq           int64  `json:"seq"`
+	Refresh       bool   `json:"refresh,omitempty"`
+	Unavailable   bool   `json:"unavailable,omitempty"`
+	Scope         string `json:"scope,omitempty"`
+	Origin        string `json:"origin,omitempty"`
+	ProjectID     string `json:"projectId,omitempty"`
+	Standalone    bool   `json:"standalone,omitempty"`
+	Favorite      bool   `json:"favorite,omitempty"`
+	LastShown     int64  `json:"lastShown,omitempty"`
+	project       string
+	dataID        string
+	DefaultData   bool `json:"defaultData,omitempty"`
 }
 
 type grant struct {
@@ -99,20 +101,21 @@ type grant struct {
 	cancel             context.CancelFunc
 }
 type hosts struct {
-	states    *stateRouter
-	directed  map[string]string // resource -> latest directed invitation, no browser identity
-	bridge    *hosted
-	username  string
-	store     metadata
-	stores    *moeapi.Stores
-	api       *moeapi.Handler
-	console   *loginGate
-	secret    string
-	mu        sync.Mutex
-	projects  map[string]project
-	grants    map[string]*grant
-	workspace func(string) string
-	revision  uint64
+	states       *stateRouter
+	directed     map[string]string // resource -> latest directed invitation, no browser identity
+	bridge       *hosted
+	username     string
+	store        metadata
+	stores       *moeapi.Stores
+	api          *moeapi.Handler
+	console      *loginGate
+	fileInstance string
+	secret       string
+	mu           sync.Mutex
+	projects     map[string]project
+	grants       map[string]*grant
+	workspace    func(string) string
+	revision     uint64
 }
 
 func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.Stores) *hosts {
@@ -133,6 +136,11 @@ func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.St
 			slog.Warn("初始化应用收藏失败", "error", err)
 		}
 	}
+	h.fileInstance = rand.Text()
+	mux.HandleFunc("GET /api/chat/files", h.nodeFiles)
+	mux.HandleFunc("POST /api/chat/files/open", h.openNode)
+	mux.HandleFunc("POST /api/chat/files/upload", h.nodeUpload)
+	mux.HandleFunc("GET /api/chat/download", h.nodeDownload)
 	mux.HandleFunc("GET /api/lite/workspaces/{session}", h.workbench)
 	mux.HandleFunc("POST /api/lite/workspaces/{session}/members", h.member)
 	mux.HandleFunc("POST /api/lite/apps/{name}/members", h.member)

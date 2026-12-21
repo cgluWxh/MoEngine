@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { File, Folder, Plus, Minimize2 } from 'lucide-react'
 import type { ChatClient } from './client'
 
-const commands = ['/compact', '/new', '/pwd']
+const commands = ['/compact', '/new', '/fork', '/pwd']
 
 export function usePrefixMenu(
   api: ChatClient,
@@ -18,7 +18,8 @@ export function usePrefixMenu(
   const selected = useRef<HTMLButtonElement>(null)
   const caret = useRef<number | null>(null)
   const before = cursor < 0 ? '' : text.slice(0, cursor)
-  const query = /(?:^|\s)@([^\s]*)$/.exec(before)?.[1]
+  const mention = /(?:^|\s)@("[^"\r\n]*|[^\s"]*)$/.exec(before)?.[1]
+  const query = mention?.replace(/^"/, '')
   const slash = /^\/\w*$/.test(before) && cursor === text.length
   const items = slash ? commands.filter((c) => c.startsWith(before)) : query !== undefined ? paths : []
   const active = index < items.length ? index : 0
@@ -58,8 +59,12 @@ export function usePrefixMenu(
       command(value)
       return
     }
-    if (query === undefined) return
-    const prefix = before.slice(0, cursor - query.length) + value + (value.endsWith('/') ? '' : ' ')
+    if (mention === undefined) return
+    const directory = value.endsWith('/')
+    const quoted = /\s/.test(value) || mention.startsWith('"')
+    // Keep the quote open while drilling into a directory.
+    const path = quoted ? `"${value}${directory ? '' : '"'}` : value
+    const prefix = before.slice(0, cursor - mention.length) + path + (directory ? '' : ' ')
     caret.current = prefix.length
     replace(prefix + text.slice(cursor))
   }
@@ -104,7 +109,7 @@ export function usePrefixMenu(
             <Icon size={16} />
             <span>{value}</span>
             {slash && (
-              <small>{value === '/new' ? '新对话' : value === '/pwd' ? '显示工作目录' : '压缩上下文'}</small>
+              <small>{value === '/new' ? '新对话' : value === '/fork' ? '从最后一个已完成轮次分叉' : value === '/pwd' ? '显示工作目录' : '压缩上下文'}</small>
             )}
           </button>
         )

@@ -29,6 +29,10 @@ func TestMachineDefaults(t *testing.T) {
 	request("PUT", "defaults", `{"model":"other","effort":"low"}`, 400)
 	request("PUT", "defaults", `{"autoCompact":123}`, 400)
 	check(updated)
+	request("PUT", "defaults", `{"enterSends":true}`, 204)
+	check(`{"model":"opus","effort":"high","autoCompact":0,"enterSends":true}`)
+	request("PUT", "defaults", `{"enterSends":false}`, 204)
+	check(updated)
 }
 
 func TestProjectTitle(t *testing.T) {

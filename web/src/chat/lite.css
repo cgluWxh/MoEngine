@@ -401,10 +401,12 @@
 .message-body > div {
   display: flow-root;
 }
-.message-body.clipped {
-  max-height: calc(var(--preview-lines) * 1lh);
-  overflow: clip;
-  mask-image: linear-gradient(black calc(100% - 1.5lh), transparent);
+.compact-line { align-items: center; gap: 12px; }
+.compact-line::before, .compact-line::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: var(--line);
 }
 .zergit .turn .message-toggle {
   padding: 5px 7px;
@@ -936,6 +938,14 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
+.node-picker .node-file small { margin-left: auto; color: var(--muted); white-space: nowrap; }
+.node-picker .node-file[aria-pressed=true] { background: var(--bg); color: var(--brand-strong); }
+.node-picker svg { flex-shrink: 0; }
+.node-upload, .node-actions, .node-actions a { display: flex; align-items: center; gap: 8px; }
+.node-upload, .node-actions { border-top: 1px solid var(--line); padding-top: 8px; }
+.node-actions span, .node-upload span { flex: 1; color: var(--ink-soft); overflow-wrap: anywhere; }
+.node-actions a { padding: 9px; color: var(--brand-strong); }
+.node-picker .dir-list { scrollbar-gutter: stable; }
 .dir-row span {
   flex: 1;
   min-width: 0;

@@ -25,9 +25,9 @@ function fingers(t: TouchList) {
     distance: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
   }
 }
-export function usePdfZoom(ref: RefObject<HTMLDivElement | null>, hand: boolean) {
-  const [zoom, set] = useState(1),
-    value = useRef(1),
+export function usePdfZoom(ref: RefObject<HTMLDivElement | null>, hand: boolean, initial = 1) {
+  const [zoom, set] = useState(initial),
+    value = useRef(initial),
     anchor = useRef<Anchor | null>(null)
   function apply(n: number, point: Anchor) {
     const next = Math.min(4, Math.max(0.5, n))

@@ -16,6 +16,7 @@ import (
 )
 
 type Block struct {
+	Offset int64    `json:"offset"`
 	ToolID string   `json:"toolId,omitempty"`
 	Failed bool     `json:"failed,omitempty"`
 	Kind   string   `json:"kind"`
@@ -36,6 +37,7 @@ type Session struct {
 type Page struct {
 	Items  []Block `json:"items"`
 	Before int64   `json:"before"`
+	End    int64   `json:"end"`
 	Used   int     `json:"used"`
 	Model  string  `json:"model"`
 }
@@ -208,6 +210,7 @@ func Read(path string, end int64) (Page, error) {
 		return page, err
 	}
 	page.Before = start
+	page.End = end
 	failed := map[string]bool{}
 	haveUsage := false
 	for len(data) > 0 {
@@ -242,6 +245,7 @@ func Read(path string, end int64) (Page, error) {
 		}
 		blocks := r.blocks(true)
 		for i := range blocks {
+			blocks[i].Offset = start + int64(pos)
 			blocks[i].Failed = failed[blocks[i].ToolID]
 		}
 		slices.Reverse(blocks)

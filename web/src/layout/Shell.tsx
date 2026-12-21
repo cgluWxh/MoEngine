@@ -335,8 +335,9 @@ export function Shell() {
             </header>
             <input placeholder={view === 2 ? '搜索展示记录' : '搜索应用'} value={term} onChange={(e) => search(e.target.value)} />
             <div className="overflow-auto">
-              <Entries items={entries} open={open} pin={view === 2 ? undefined : pin} />
-              <BuiltinRows apps={builtins} />
+              {view!==0&&<button className="w-full p-3 text-left text-sm" onClick={()=>act({type:'files'})}>打开文件</button>}
+              <Entries items={entries} open={open} pin={view === 2 ? undefined : pin} download={item=>act({type:'download',id:item.id},item.node)} />
+              <BuiltinRows apps={builtins} open={id=>act({type:'files',id})} />
               {error || cloud.error?.message}
               {!entries.length && !builtins.length && (
                 <p>

@@ -1,4 +1,4 @@
-import { Star, Boxes, Cloud, FileText } from 'lucide-react'
+import { Download, Star, Boxes, Cloud, FileText } from 'lucide-react'
 import type { Overview } from '@/chat/client'
 export type Entry = {
   id: string
@@ -8,6 +8,7 @@ export type Entry = {
   source?: string
   favorite?: boolean
   markdown?: boolean
+  single?: boolean
   at?: number
 }
 export type Scene = {
@@ -23,7 +24,9 @@ export function Entries({
   items,
   open,
   pin,
+  download,
 }: {
+  download?: (item: Entry) => void
   items: Entry[]
   open: (id: string, node?: string) => void
   pin?: (item: Entry) => void
@@ -49,6 +52,11 @@ export function Entries({
               </a>
             ) : (
               <button onClick={() => open(item.id, item.node)}>{content}</button>
+            )}
+            {download && (item.markdown || item.single) && (
+              <button title="下载已保存文件" onClick={() => download(item)}>
+                <Download size={16} />
+              </button>
             )}
             {pin && (
               <button title={item.favorite ? '取消固定' : '固定到首页'} onClick={() => pin(item)}>

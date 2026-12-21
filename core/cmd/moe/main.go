@@ -73,7 +73,7 @@ Local
   moe use <app|path> --fresh|--share|--copy   bind and show a referenced Lite app
   moe migrate <source> <destination> move a Lite registration, not source files
   moe state set <ref> '<json>'    patch a shared state from this conversation
-  moe context [--session UUID]    show the current Lite session and applications
+  moe context [--session UUID]    inspect workspace resources and live state on the sending page
   --current-user                  private scope for local kv, files and invalidate
   moe unhost <app>                remove a project from Lite without deleting data
   moe invalidate <topic> [--user U] [--app name] [--local]

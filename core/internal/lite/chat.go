@@ -62,6 +62,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	m := metadata{db, home}
 	m.routes(mux)
 	c := &chat{metadata: m, hosts: gateway, ctx: ctx, index: claude.NewIndex(m.home), sessions: map[string]*run{}, seen: map[string]time.Time{}}
+	c.reconcileForks()
 	c.states = newStateRouter()
 	mux.HandleFunc("POST /api/chat/state/{id}", c.states.reply)
 	c.notices = &notices{store: m, states: c.states}
@@ -90,21 +91,23 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	mux.HandleFunc("GET /api/chat/events/{id}", c.events)
 	mux.HandleFunc("POST /api/chat/upload/{id}", m.upload)
 	mux.HandleFunc("POST /api/chat/send/{id}", c.send)
+	mux.HandleFunc("POST /api/chat/fork/{id}", c.fork)
 	mux.HandleFunc("POST /api/chat/control/{id}", c.control)
 	return c.wg.Wait
 }
 
 type summary struct {
 	claude.Session
-	Running   bool   `json:"running"`
-	Failed    bool   `json:"failed"`
-	Draft     bool   `json:"draft"`
-	Pinned    bool   `json:"pinned"`
-	Archived  bool   `json:"archived"`
-	Scope     string `json:"scope,omitempty"`
-	Group     string `json:"group,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	Resources string `json:"resources,omitempty"`
+	Running     bool   `json:"running"`
+	Failed      bool   `json:"failed"`
+	Draft       bool   `json:"draft"`
+	PendingFork bool   `json:"pendingFork,omitempty"`
+	Pinned      bool   `json:"pinned"`
+	Archived    bool   `json:"archived"`
+	Scope       string `json:"scope,omitempty"`
+	Group       string `json:"group,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Resources   string `json:"resources,omitempty"`
 }
 
 type inference struct {
@@ -114,11 +117,12 @@ type inference struct {
 
 type machineDefaults struct {
 	inference
-	AutoCompact int `json:"autoCompact"` // Zero inherits Claude Code's settings.
+	AutoCompact int  `json:"autoCompact"` // Zero inherits Claude Code's settings.
+	EnterSends  bool `json:"enterSends,omitempty"`
 }
 
 func (c *chat) defaults() machineDefaults {
-	d := machineDefaults{inference{"sonnet", "medium"}, 400_000}
+	d := machineDefaults{inference: inference{"sonnet", "medium"}, AutoCompact: 400_000}
 	c.get("inference", &d)
 	return d
 }
@@ -189,7 +193,7 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	rows, err = c.db.Query(`SELECT s.session,s.workspace,s.kind,s.cwd,s.title,s.created,CASE WHEN w.promoted THEN w.title ELSE '' END,coalesce(a.names,'') FROM workspace_sessions s JOIN workspaces w ON s.workspace=w.id LEFT JOIN (SELECT scope,group_concat(title || ' ' || name,' ') names FROM workspace_resources GROUP BY scope) a ON a.scope=w.id`)
+	rows, err = c.db.Query(`SELECT s.session,s.workspace,s.kind,s.cwd,s.title,s.created,EXISTS(SELECT 1 FROM pending_forks f WHERE f.session=s.session),CASE WHEN w.promoted THEN w.title ELSE '' END,coalesce(a.names,'') FROM workspace_sessions s JOIN workspaces w ON s.workspace=w.id LEFT JOIN (SELECT scope,group_concat(title || ' ' || name,' ') names FROM workspace_resources GROUP BY scope) a ON a.scope=w.id`)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -197,12 +201,20 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 	for rows.Next() {
 		var id, scope, kind, cwd, title, group, names string
 		var created int64
-		if err = rows.Scan(&id, &scope, &kind, &cwd, &title, &created, &group, &names); err != nil {
+		var pending bool
+		if err = rows.Scan(&id, &scope, &kind, &cwd, &title, &created, &pending, &group, &names); err != nil {
 			rows.Close()
 			http.Error(w, err.Error(), 500)
 			return
 		}
 		s := byID[id]
+		s.PendingFork = pending
+		if pending {
+			s.At = created
+			if s.Title == "" || s.Title == "引用草稿" {
+				s.Title = "新分支"
+			}
+		}
 		s.Scope = scope
 		s.Group = group
 		s.Kind = kind
@@ -229,6 +241,12 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		items = append(items, s)
 	}
 	slices.SortFunc(items, func(a, b summary) int {
+		if a.PendingFork != b.PendingFork {
+			if a.PendingFork {
+				return -1
+			}
+			return 1
+		}
 		if a.Pinned != b.Pinned {
 			if a.Pinned {
 				return -1
@@ -258,7 +276,19 @@ func (c *chat) tool(w http.ResponseWriter, r *http.Request) {
 	}
 	s := c.index.Find(id)
 	image := r.URL.Query().Has("image")
-	detail, err := claude.ReadTool(r.Context(), s.Path, call, image || r.URL.Query().Get("full") == "1")
+	end := int64(-1)
+	if point, err := c.pendingFork(id); err != nil {
+		http.NotFound(w, r)
+		return
+	} else if point != nil {
+		s, err = c.forkSource(point)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		end = point.End
+	}
+	detail, err := claude.ReadToolAt(r.Context(), s.Path, call, image || r.URL.Query().Get("full") == "1", end)
 	if err != nil {
 		http.Error(w, "暂无工具记录，请稍后重试", 404)
 		return
@@ -300,9 +330,25 @@ func (c *chat) history(w http.ResponseWriter, r *http.Request) {
 		_ = c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&s.Cwd)
 	}
 	p := claude.Page{Items: []claude.Block{}}
-	if s.Path != "" && end != 0 {
-		var err error
-		p, err = claude.Read(s.Path, end)
+	path := s.Path
+	point, err := c.pendingFork(id)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if point != nil {
+		source, err := c.forkSource(point)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		path = source.Path
+		if end < 0 || end > point.End {
+			end = point.End
+		}
+	}
+	if path != "" && end != 0 {
+		p, err = claude.Read(path, end)
 		if err != nil {
 			http.Error(w, err.Error(), 409)
 			return
@@ -312,7 +358,7 @@ func (c *chat) history(w http.ResponseWriter, r *http.Request) {
 	c.get("window:"+p.Model, &win)
 	var last *inference
 	c.get("inference:"+id, &last)
-	respond(w, map[string]any{"last": last, "page": p, "window": win, "session": s})
+	respond(w, map[string]any{"last": last, "page": p, "window": win, "session": s, "pendingFork": point != nil})
 }
 func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
@@ -377,6 +423,15 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 			delete(c.seen, k)
 		}
 	}
+	if point, err := c.pendingFork(id); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	} else if point != nil {
+		if _, err = c.forkSource(point); err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+	}
 	// Capture the user text before state and application context are prepended.
 	first := p.Text
 	if commit != nil {
@@ -420,6 +475,11 @@ func (c *chat) start(r *run, p claude.Prompt) {
 			r.Cut = st.Size()
 		}
 	}
+	point, forkErr := c.pendingFork(s.ID)
+	if point != nil {
+		p.Fork = point
+		r.Cut = point.End
+	}
 	ctx, cancel := context.WithCancel(c.ctx)
 	r.cancel = cancel
 	r.Session = s
@@ -431,17 +491,21 @@ func (c *chat) start(r *run, p claude.Prompt) {
 	c.listVersion++
 	c.wg.Go(func() {
 		defer cancel()
-		err := claude.Run(ctx, s, p, func(progress claude.Progress) {
-			c.mu.Lock()
-			r.Live = progress
-			r.seq++
-			c.mu.Unlock()
-		}, func(q claude.Windows) {
-			_ = c.put("quota", q)
-			c.mu.Lock()
-			c.listVersion++
-			c.mu.Unlock()
-		}, func(m string, n int) { _ = c.put("window:"+m, n) })
+		err := forkErr
+		if err == nil {
+			err = claude.Run(ctx, s, p, func(progress claude.Progress) {
+				c.mu.Lock()
+				r.Live = progress
+				r.seq++
+				c.mu.Unlock()
+			}, func(q claude.Windows) {
+				_ = c.put("quota", q)
+				c.mu.Lock()
+				c.listVersion++
+				c.mu.Unlock()
+			}, func(m string, n int) { _ = c.put("window:"+m, n) })
+		}
+		materialized := point != nil && point.Materialized(c.index.Find(s.ID).Path)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		r.ID = ""
@@ -457,7 +521,16 @@ func (c *chat) start(r *run, p claude.Prompt) {
 		r.Stopping = false
 		// Keep in-memory output if the CLI failed before writing any transcript.
 		f := c.index.Find(s.ID)
-		if f.Path != "" {
+		if point != nil {
+			if materialized {
+				r.Live = claude.Progress{}
+				if _, e := c.db.Exec(`DELETE FROM pending_forks WHERE session=?`, s.ID); e != nil {
+					r.Error = e.Error()
+				}
+			} else if r.Error == "" {
+				r.Error = "未确认分支历史，已暂停后续任务"
+			}
+		} else if f.Path != "" {
 			if st, e := os.Stat(f.Path); e == nil && st.Size() > r.Cut {
 				r.Live = claude.Progress{}
 			}

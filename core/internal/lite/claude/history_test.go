@@ -31,6 +31,9 @@ func TestHistoryPages(t *testing.T) {
 	if err != nil || first.Before != 0 {
 		t.Fatal(err, first.Before)
 	}
+	if last.End != int64(b.Len()) || first.End != last.Before || last.Items[0].Offset != last.Before || first.Items[0].Offset != 0 {
+		t.Fatal("record offsets must stay absolute across pages")
+	}
 	all := append(first.Items, last.Items...)
 	if len(all) != 159 {
 		t.Fatal(len(all))

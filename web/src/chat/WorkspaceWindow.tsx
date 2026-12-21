@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Boxes, FileText, MessageSquare, PencilLine, Plus, X } from 'lucide-react'
 import { api } from '@/api/client'
+import { beginDiscussion } from './shared'
 import { displayPath, type Overview, type Presentation } from './client'
 
 type Props = {
@@ -43,7 +44,9 @@ export function WorkspaceWindow({ scope, overview, items, pick, select, refresh,
         refresh()
       } else {
         const id = crypto.randomUUID()
+        const initialize = beginDiscussion()
         await api('POST', path + '/members', { id, kind: 'discussion' })
+        initialize(id)
         refresh()
         pick(id)
       }
@@ -120,12 +123,10 @@ export function WorkspaceWindow({ scope, overview, items, pick, select, refresh,
           </button>
         ))}
       </div>
-      {title && (
-        <button className="z-primary" disabled={!workspace.data || busy} onClick={() => void save()}>
-          <Plus size={16} />
-          新建相关讨论
-        </button>
-      )}
+      <button className="z-primary" disabled={!workspace.data || busy} onClick={() => void save()}>
+        <Plus size={16} />
+        新建对话
+      </button>
       <button onClick={back}>全部对话</button>
     </aside>
   )

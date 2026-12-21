@@ -57,14 +57,24 @@ export function MachinePanel({ name, connection, quota, defaults, save, close, s
               onChange={model => void update({ ...value, model })}
             />
           </label>
-          <label>推理强度<select value={value.effort} onChange={e => void update({ ...value, effort: e.target.value })}>
-            {['low', 'medium', 'high', 'xhigh', 'max'].map(v => <option key={v} value={v}>{v[0].toUpperCase() + v.slice(1)}</option>)}
-          </select></label>
-          <label>自动压缩窗口<select value={value.autoCompact ?? 400000}
-            onChange={e => void update({ ...value, autoCompact: Number(e.target.value) })}>
-            <option value={0}>跟随 Claude Code</option>
-            {[200, 400, 600, 1000].map(k => <option key={k} value={k * 1000}>{k}k</option>)}
-          </select></label>
+          <label>推理强度
+            <Select label="推理强度" value={value.effort} disabled={pending}
+              options={['low', 'medium', 'high', 'xhigh', 'max'].map(v => ({ value: v, label: v[0].toUpperCase() + v.slice(1) }))}
+              onChange={effort => void update({ ...value, effort })} />
+          </label>
+          <label>自动压缩窗口
+            <Select label="自动压缩窗口" value={String(value.autoCompact ?? 400000)} disabled={pending}
+              options={[
+                { value: '0', label: '跟随 Claude Code' },
+                ...[200, 400, 600, 1000].map(k => ({ value: String(k * 1000), label: `${k}k` })),
+              ]}
+              onChange={v => void update({ ...value, autoCompact: Number(v) })} />
+          </label>
+          <label>电脑上按 Enter 发送
+            <input type="checkbox" role="switch" className="send-key-switch" checked={!!value.enterSends}
+              onChange={e => void update({ ...value, enterSends: e.target.checked })} />
+          </label>
+          <small>{value.enterSends ? 'Shift+Enter 换行' : 'Shift+Enter 发送'}，手机回车始终换行。</small>
           {failed && <p role="alert">无法保存，请重试</p>}
         </fieldset>}
         {children}

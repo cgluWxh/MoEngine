@@ -79,7 +79,11 @@ func (c *Client) Use(ctx context.Context, source, session, mode string) error {
 }
 func (c *Client) LocalContext(ctx context.Context, session string) error {
 	var out struct{ Text string }
-	if err := c.call(ctx, "POST", "/api/lite/context", map[string]string{"session": session}, &out); err != nil {
+	q := map[string]string{"session": session}
+	if session == os.Getenv("MOE_CHAT_SESSION") {
+		q["page"] = os.Getenv("MOE_CHAT_PAGE")
+	}
+	if err := c.call(ctx, "POST", "/api/lite/context", q, &out); err != nil {
 		return err
 	}
 	fmt.Fprintln(c.Out, out.Text)

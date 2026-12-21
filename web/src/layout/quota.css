@@ -28,11 +28,24 @@
   color: var(--muted);
   font-size: 12px;
 }
-.machine-panel :is(button, select) { cursor: pointer; padding: 8px; border-radius: 9px; }
-.machine-panel :is(button, select):hover, .machine-switch button[aria-pressed=true] { background: var(--brand-soft); }
+.machine-panel button { cursor: pointer; padding: 8px; border-radius: 9px; }
+.machine-panel button:hover, .machine-switch button[aria-pressed=true] { background: var(--brand-soft); }
 .machine-panel fieldset { margin-top: 16px; }
 .machine-panel label { justify-content: space-between; min-height: 42px; }
-.machine-panel :is(select, .moe-select) { color: var(--brand-strong); background: var(--surface); }
+.machine-panel .moe-select { color: var(--brand-strong); background: var(--surface); }
+.machine-panel .send-key-switch {
+  appearance: none;
+  cursor: pointer;
+  width: 36px;
+  height: 21px;
+  margin-right: 8px;
+  padding: 3px;
+  border-radius: 20px;
+  background: var(--muted);
+}
+.send-key-switch:checked { background: var(--brand-strong); }
+.send-key-switch::before { content: ''; display: block; width: 15px; height: 15px; border-radius: 50%; background: white; }
+.send-key-switch:checked::before { transform: translateX(15px); }
 .machine-switch { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
 .machine-switch button { width: 100%; min-height: 42px; margin-top: 4px; }
 @media (max-width: 760px) {
@@ -53,7 +66,6 @@
     background: var(--line);
     border-radius: 4px;
   }
-  .machine-panel select { font-size: 16px; }
 }
 .quota-ring {
   position: relative;

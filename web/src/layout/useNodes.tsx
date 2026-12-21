@@ -18,7 +18,7 @@ const local = 'http://hosted.localhost:4533'
 const base = '/api/v1/workbench/'
 type NodeInfo = { id: string; origin: string; name: string; apps: Entry[] | null }
 type Command = {
-  type: 'open' | 'pin' | 'chat' | 'preferences' | 'noticeOpen'
+  type: 'open' | 'pin' | 'chat' | 'preferences' | 'noticeOpen' | 'files' | 'download'
   id?: string
   favorite?: boolean
 }

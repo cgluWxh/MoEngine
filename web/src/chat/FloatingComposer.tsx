@@ -385,6 +385,7 @@ function FloatingComposer({
       </header>
       {request.stateError && <p role="alert">{request.stateError}，将不带状态发送</p>}
       <Composer
+        enterSends={host.overview.defaults.enterSends}
         stateCards={shared && (
           <StateCards
             session={target}

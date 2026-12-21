@@ -9,6 +9,7 @@ export interface Session {
   failed?: boolean
   draft?: boolean
   pinned?: boolean
+  pendingFork?: boolean
   archived?: boolean
   scope?: string
   group?: string
@@ -16,6 +17,8 @@ export interface Session {
   resources?: string
 }
 export interface Block {
+  offset?: number
+  preview?: boolean
   toolId?: string
   failed?: boolean
   kind: 'user' | 'assistant' | 'tool' | 'compact' | 'error'
@@ -39,13 +42,16 @@ export interface Prompt {
 }
 export type Inference = { model: string; effort: string }
 export interface History {
+  pendingFork?: boolean
   last?: Inference | null
   session: Session
-  page: { before: number; items: Block[]; used: number; model: string }
+  page: { before: number; end: number; items: Block[]; used: number; model: string }
   window: number
 }
 export interface Presentation {
   handler?: string
+  single?: boolean
+  discussionDir?: string
   directed?: boolean
   markdown?: boolean
   resource: string
@@ -93,7 +99,7 @@ export interface QuotaWindow {
   resetsAt: number | null
 }
 export interface Overview {
-  defaults: Inference & { autoCompact: number }
+  defaults: Inference & { autoCompact: number; enterSends?: boolean }
   directory: string
   dirs: { recent: string[] | null; hidden: string[] | null }
   home: string
@@ -105,6 +111,9 @@ export interface Directory {
   parent: string
   dirs: string[]
   drives?: string[]
+  files?: { name:string;size:number;handler:string }[]
+  node?: string
+  instance?:string
 }
 
 export class ChatClient {
@@ -132,7 +141,7 @@ export class ChatClient {
   save = (id: string, d: Draft) =>
     this.request<Draft>(`/draft/${id}`, 'PUT', d, JSON.stringify(d).length < 15000)
   paths = (cwd: string, q: string) => this.request<string[]>(`/paths?${new URLSearchParams({ cwd, q })}`)
-  dirs = (path: string) => this.request<Directory>(`/dirs?path=${encodeURIComponent(path)}`)
+  dirs = (path: string, files=false) => this.request<Directory>(`/${files?'files':'dirs'}?path=${encodeURIComponent(path)}`)
   recentDir = (path: string, remove = false) =>
     this.request<string>('/recent-directory', 'PUT', { path, remove })
   setDir = (path: string) => this.request<string>('/directory', 'PUT', { path })

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { captureDocument, readingPosition, restoreDocument, topOfDocument, trackReading } from './readingPosition'
 import { message, type Presentation } from './client'
 
 type Editor = Awaited<ReturnType<typeof import('./milkdown').createEditor>>
@@ -24,6 +25,19 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
     editor = useRef<Editor | null>(null)
   const resource = panel.resource,
     endpoint = `/api/lite/document/${resource}`
+  const [memory] = useState(() => readingPosition(resource, topOfDocument))
+  const align = useRef<(() => void) | undefined>(undefined)
+  const restored = useRef(false)
+  useLayoutEffect(() => {
+    if (!ready || !active) return
+    const el = mount.current!.parentElement!
+    if (!restored.current) {
+      restored.current = true
+      align.current = restoreDocument(el, memory.initial)
+    }
+    const stop = trackReading(el, () => memory.save(captureDocument(el)))
+    return () => { align.current?.(); stop() }
+  }, [ready, active, memory])
   function mark(value: boolean) {
     if (value) unsaved.add(resource)
     else unsaved.delete(resource)
@@ -81,9 +95,10 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
           editor.current = instance
         } else {
           const scroller = mount.current.parentElement!,
-            top = scroller.scrollTop
+            position = captureDocument(scroller)
+          align.current?.()
           editor.current.load(text)
-          scroller.scrollTop = top
+          align.current = restoreDocument(scroller, position)
         }
         source.current = { text, tag: response.headers.get('ETag') || '' }
         setReady(true)
@@ -103,6 +118,7 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
   function toggle() {
     const instance = editor.current
     if (!instance || saving || !canCloseDocument(resource)) return
+    align.current?.()
     instance.readonly(editing)
     if (dirty) {
       instance.load(source.current.text)

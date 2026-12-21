@@ -120,6 +120,18 @@ func (c *chat) download(w http.ResponseWriter, r *http.Request) {
 	} else if c.hosts != nil {
 		c.hosts.mu.Lock()
 		t, ok := c.hosts.findTab(id)
+		if !ok && strings.HasPrefix(id, "app:") {
+			for _, p := range c.hosts.projects {
+				if id == "app:"+p.id() && p.File != "" {
+					root, name, _ = c.hosts.nodePath(p.File)
+					break
+				}
+			}
+		} else if ok && t.Handler == "" {
+			if p := c.hosts.projects[t.Name]; p.File != "" {
+				root, name, _ = c.hosts.nodePath(p.File)
+			}
+		}
 		c.hosts.mu.Unlock()
 		if ok && (t.Handler == pdfReader || t.Handler == markdownEditor) {
 			root, name = t.Root, t.Name
@@ -146,26 +158,15 @@ func (h *hosts) serveReadImage(w http.ResponseWriter, r *http.Request, cwd, path
 	if !filepath.IsAbs(path) && filepath.IsAbs(cwd) {
 		path = filepath.Join(cwd, path)
 	}
-	if imagePath(path) && filepath.IsAbs(path) && filepath.Clean(path) == path {
-		for _, root := range []string{cwd, "/tmp"} {
-			if !filepath.IsAbs(root) {
-				continue
-			}
-			// Only resolve the grant root (e.g. /tmp on macOS). openLocal
-			// must still inspect every component of the relative path.
-			real, err := filepath.EvalSymlinks(root)
-			if err != nil || !h.readableRoot(real) {
-				continue
-			}
-			name, err := filepath.Rel(root, path)
-			if err != nil || !filepath.IsLocal(name) {
-				name, err = filepath.Rel(real, path)
-			}
-			if err == nil && filepath.IsLocal(name) {
-				serveLocal(w, r, real, filepath.ToSlash(name), false)
-				return
-			}
+	// Native transcripts may use a directory alias (e.g. the OS temp root).
+	if filepath.IsAbs(path) && filepath.Clean(path) == path {
+		if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+			path = filepath.Join(dir, filepath.Base(path))
 		}
+	}
+	if root, name, ok := h.nodePath(path); ok && imagePath(name) {
+		serveLocal(w, r, root, name, false)
+		return
 	}
 	http.NotFound(w, r)
 }

@@ -1,10 +1,11 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ChevronRight, Copy, Quote, Terminal } from 'lucide-react'
 import DOMPurify from 'dompurify'
 import { sizeTables } from './tableWidth'
 import { protectMath, typeset } from './math'
 import { createMarkdown, esc } from './vendor/markdown.js'
 import { downloadURL, type Block } from './client'
+import { messagePreview } from './preview'
 import { colorCode } from './Code'
 import { ToolDialog } from './ToolDialog'
 import { Cards, useQuote } from './AttachmentCards'
@@ -142,24 +143,34 @@ const Message = memo(function Message({
   images?: string[]
 }) {
   const quote = useQuote()
-  const parsed = kind === 'user' ? parseMessage(text) : undefined
+  const parsed = useMemo(() => kind === 'user' ? parseMessage(text) : undefined, [kind, text])
   const markdown = useRef<HTMLDivElement>(null)
-  const [long, setLong] = useState(false)
-  const [opened, setOpened] = useState<string>()
-  const expanded = opened === text
-  const lines = kind === 'user' ? 10 : 30
+  const [expanded, setExpanded] = useState(false)
+  const body = parsed?.body ?? text
+  const preview = useMemo(() => foldable ? messagePreview(body, kind === 'user' ? 10 : 30) : body,
+    [body, foldable, kind])
+  const shown = expanded ? body : preview
+  const long = preview !== body
   useLayoutEffect(() => {
     if (!markdown.current) return
     if (kind === 'user') {
-      const math = protectMath(parsed?.body ?? text)
+      const math = protectMath(shown)
       const fragment = document.createDocumentFragment()
       fragment.append(math.source)
       typeset(fragment, math)
       markdown.current.replaceChildren(fragment)
     } else {
       const root = markdown.current
-      root.replaceChildren(render(text, undefined, session) ?? text)
+      root.replaceChildren(render(shown, undefined, session) ?? shown)
       if (!root.querySelector('section pre code')) return
+      // A synthetic closing fence makes a partial command look complete.
+      if (shown.endsWith('\n```') && !body.startsWith(shown)) {
+        const button = root.lastElementChild?.querySelector('header button')
+        if (button instanceof HTMLButtonElement) {
+          button.disabled = true
+          button.textContent = '展开全文后复制'
+        }
+      }
       const timer = window.setTimeout(() => {
         for (const section of root.querySelectorAll('section')) {
           const code = section.querySelector('pre code')
@@ -169,28 +180,14 @@ const Message = memo(function Message({
       }, 100)
       return () => clearTimeout(timer)
     }
-  }, [text, kind, session])
-  useLayoutEffect(() => {
-    const body = markdown.current
-    if (!foldable || !body) return
-    function measure() {
-      if (!body?.clientWidth) return
-      const height = parseFloat(getComputedStyle(body.parentElement!).lineHeight)
-      setLong(body.offsetHeight > (lines + 1) * height)
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(body)
-    return () => observer.disconnect()
-  }, [text, foldable, lines])
+  }, [shown, body, kind, session])
   if (kind === 'compact') return <div className="compact-line">{text}</div>
   if (kind === 'error') return <div className="z-error">{text}</div>
   return (
     <article className={'turn ' + kind}>
       <div className="turn-text">
         {parsed && <Cards parts={parsed.parts} images={images} />}
-        <div className={foldable && long && !expanded ? 'message-body clipped' : 'message-body'}
-          style={{ '--preview-lines': lines } as React.CSSProperties}>
+        <div className="message-body">
         {kind === 'user' ? (
           <div ref={markdown} />
         ) : (
@@ -209,7 +206,7 @@ const Message = memo(function Message({
         <button className="message-toggle" aria-expanded={expanded} onClick={(e) => {
           stopFollow()
           const turn = e.currentTarget.closest('article')!
-          setOpened(expanded ? undefined : text)
+          setExpanded(!expanded)
           if (expanded) requestAnimationFrame(() => turn.scrollIntoView({block:'nearest'}))
         }}>
           <ChevronRight size={14} />{expanded ? '收起' : '展开全文'}
@@ -229,6 +226,7 @@ const Message = memo(function Message({
 const positions = new Map<string, number>()
 interface Props {
   id: string
+  sent: number
   items: Block[]
   live: Block[]
   before: number
@@ -236,16 +234,14 @@ interface Props {
   status: string
   ready: boolean
 }
-export function Messages({ id, items, live, before, older, status, ready }: Props) {
+export function Messages({ id, sent, items, live, before, older, status, ready }: Props) {
   const box = useRef<HTMLDivElement>(null),
     content = useRef<HTMLDivElement>(null)
   const follow = useRef(true),
     restore = useRef(false),
-    anchor = useRef<{ row: Element; top: number; scroll: number } | null>(null)
+    anchor = useRef<{ row: Element; top: number; index: number } | null>(null)
   const [away, setAway] = useState(false),
-    [expanded, setExpanded] = useState(false),
     [busy, setBusy] = useState(false)
-  const split = items.map((b) => b.kind).lastIndexOf('compact')
   const syncScroll = useCallback(() => {
     const el = box.current
     if (!el?.clientHeight) return
@@ -255,25 +251,26 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
       follow.current = saved === undefined
       el.scrollTop = saved ?? el.scrollHeight
     }
-    // Folding, fonts and images can change prepended rows after the first layout.
-    // Keep the original row fixed until the reader scrolls away.
-    const a = anchor.current
-    if (a && el.contains(a.row)) {
-      const delta = a.row.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top
-      if (Math.abs(delta) > 0.5) el.scrollTop += delta
-      a.scroll = el.scrollTop
-    } else {
-      anchor.current = null
-      if (follow.current) el.scrollTop = el.scrollHeight
+    if (follow.current) {
+      el.scrollTop = el.scrollHeight
+      return
     }
+    const a = anchor.current
+    if (!a) return
+    // Live rows are replaced by their transcript counterparts at turn end.
+    const row = el.contains(a.row) ? a.row : content.current?.children[a.index]
+    if (!row) return
+    a.row = row
+    const delta = row.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top
+    if (Math.abs(delta) > 0.5) el.scrollTop += delta
   }, [id, ready])
   useLayoutEffect(() => {
-    if (!anchor.current) return syncScroll()
-    // Child layout effects still have to collapse newly mounted messages.
-    // Measuring full text here can briefly scroll beyond the final list height.
-    const frame = requestAnimationFrame(syncScroll)
-    return () => cancelAnimationFrame(frame)
-  }, [syncScroll, items, live, expanded])
+    if (sent) {
+      follow.current = true
+      anchor.current = null
+    }
+  }, [sent])
+  useLayoutEffect(syncScroll, [syncScroll, items, live, status, sent])
   useEffect(() => {
     const el = box.current!,
       body = content.current!
@@ -282,28 +279,32 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
     observer.observe(el)
     return () => observer.disconnect()
   }, [syncScroll])
-  function remember(collapse = false) {
+  const remember = useCallback(() => {
     const el = box.current!
-    const root = content.current!
-    const row = collapse
-      ? Array.from(root.querySelectorAll(':scope > .compact-line')).at(-1)
-      : root.querySelector(':scope > :not(.earlier)')
-    if (!row || !el.clientHeight) return
-    const top = row.getBoundingClientRect().top - el.getBoundingClientRect().top
-    anchor.current = { row, top, scroll: el.scrollTop }
+    if (!el.clientHeight) return
+    const children = content.current!.children
+    const top = el.getBoundingClientRect().top
+    let index = children[0]?.classList.contains('earlier') ? 1 : 0
+    let high = children.length
+    while (index < high) {
+      const mid = (index + high) >>> 1
+      if (children[mid].getBoundingClientRect().bottom <= top) index = mid + 1
+      else high = mid
+    }
+    const row = children[index]
+    if (!row) return
+    anchor.current = { row, top: row.getBoundingClientRect().top - top, index }
     follow.current = false
-  }
-  const history = expanded || split < 1 ? items : items.slice(split)
-  const blocks = history.concat(live)
+  }, [])
+  const blocks = items.concat(live)
   const [tool, setTool] = useState<Block>()
-  const latestUser = blocks.map(b => b.kind).lastIndexOf('user')
-  const stopFollow = useCallback(() => { follow.current = false }, [])
+  let part = 0
   const rows = blocks.map((b, i) => {
-    // History grows at the front, live output grows at the end.
-    const key = i < history.length ? `h${history.length - i}` : `l${i - history.length}`
+    part = i && blocks[i - 1].offset === b.offset ? part + 1 : 0
+    const key = i < items.length ? `h${b.offset}:${part}` : `l${i - items.length}`
     if (b.kind !== 'tool') return <Message key={key} session={id} kind={b.kind} images={b.images} text={b.text}
-      foldable={b.kind === 'user' || (b.kind === 'assistant' && i < latestUser && i < history.length)}
-      stopFollow={stopFollow} />
+      foldable={!!b.preview}
+      stopFollow={remember} />
     const [action, ...rest] = b.text.split(' ')
     return (
       <button key={key} className="tool-line" disabled={!b.toolId} onClick={() => setTool(b)}>
@@ -321,9 +322,10 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
       onScroll={(e) => {
         const el = e.currentTarget
         if (!el.clientHeight) return
-        if (anchor.current && Math.abs(el.scrollTop - anchor.current.scroll) > 0.5) anchor.current = null
         const distance = el.scrollHeight - el.clientHeight - el.scrollTop
         follow.current = distance < 48
+        if (follow.current) anchor.current = null
+        else remember()
         setAway(distance > 250)
         if (restore.current) {
           if (follow.current) positions.delete(id)
@@ -332,7 +334,7 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
       }}
     >
       <div className="z-column" ref={content}>
-        {before > 0 && (expanded || split < 1) && (
+        {before > 0 && (
           <button
             className="earlier"
             disabled={busy}
@@ -346,18 +348,6 @@ export function Messages({ id, items, live, before, older, status, ready }: Prop
             }}
           >
             {busy ? '读取中…' : '加载更早的消息'}
-          </button>
-        )}
-        {split > 0 && (
-          <button
-            className="earlier"
-            onClick={() => {
-              remember(expanded)
-              setExpanded(!expanded)
-            }}
-          >
-            <ChevronRight size={14} />
-            {expanded ? '收起' : '展开'}压缩前的消息
           </button>
         )}
         {rows}

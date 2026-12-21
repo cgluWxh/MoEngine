@@ -4,18 +4,22 @@ import { api } from '@/api/client'
 import { client, message, type Overview, type Presentation } from './client'
 import { DirectoryPicker } from './DirectoryPicker'
 
+import { beginDiscussion } from './shared'
+
 export function RelatedActions({
   app,
+  instanceResource,
   overview,
   directory,
   onCreated,
 }: {
   app: Presentation
+  instanceResource: string
   overview: Overview
   directory: string
   onCreated: (id: string) => void
 }) {
-  const [cwd, setDir] = useState(directory)
+  const [cwd, setDir] = useState(app.discussionDir || directory)
   const [reuse, setReuse] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState('')
@@ -23,15 +27,17 @@ export function RelatedActions({
     setBusy(true)
     fail('')
     const id = crypto.randomUUID()
+    const initialize = beginDiscussion(kind === 'discussion' ? instanceResource : undefined)
     const base = app.standalone ? `apps/${encodeURIComponent(app.name)}` : `workspaces/${app.scope}`
     try {
       await api('POST', `/api/lite/${base}/members`, {
         id,
         kind,
         resource: app.resource,
-        cwd: kind === 'reuse' ? cwd : undefined,
+        cwd: kind === 'reuse' || app.discussionDir ? cwd : undefined,
         title: kind === 'development' ? `修改 ${app.title}` : '',
       })
+      initialize(id)
       onCreated(id)
     } catch (e) {
       fail(message(e))
@@ -61,23 +67,30 @@ export function RelatedActions({
         </>
       ) : (
         <>
+          {app.discussionDir && (
+            <DirectoryPicker api={client} overview={overview} value={cwd} onChange={setDir} />
+          )}
           <button onClick={() => void start('discussion')}>
             <MessageSquarePlus size={16} />
             新建相关讨论
           </button>
-          <button onClick={() => void start('development')}>
-            <Wrench size={16} />
-            修改应用
-          </button>
-          <button
-            onClick={() => {
-              setReuse(true)
-              fail('')
-            }}
-          >
-            <FolderPlus size={16} />
-            在新任务中使用…
-          </button>
+          {!app.handler && (
+            <>
+              <button onClick={() => void start('development')}>
+                <Wrench size={16} />
+                修改应用
+              </button>
+              <button
+                onClick={() => {
+                  setReuse(true)
+                  fail('')
+                }}
+              >
+                <FolderPlus size={16} />
+                在新任务中使用…
+              </button>
+            </>
+          )}
         </>
       )}
       {error && (
