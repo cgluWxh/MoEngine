@@ -43,6 +43,12 @@ const markdownEditor = "builtin:markdown"
 const pdfReader = "builtin:pdf"
 
 func fileHandler(name string) string {
+	if imagePath(name) {
+		return imageViewer
+	}
+	if mediaTypes[strings.ToLower(filepath.Ext(name))] != "" {
+		return mediaPlayer
+	}
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".pdf":
 		return pdfReader
@@ -88,11 +94,17 @@ func (h *hosts) presentationWith(root, name, handler string) (presentation, erro
 	name = filepath.ToSlash(filepath.Clean(name))
 	f, err := openLocal(root, name)
 	if err != nil {
-		return t, errors.New("无法读取工作目录中的文件")
+		if errors.Is(err, fs.ErrNotExist) {
+			return t, errors.New("File not found in the working directory.")
+		}
+		return t, errors.New("File access denied or outside the working directory.")
 	}
 	defer f.Close()
 	if t.Handler == textEditor {
 		if _, err = readText(f); err != nil {
+			if handler == "" && (errors.Is(err, errTextEncoding) || errors.Is(err, errTextSize)) {
+				return t, unsupportedViewer(name, err)
+			}
 			return t, err
 		}
 	}
@@ -154,7 +166,7 @@ func (c *chat) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Has("inline") {
-		if !validID.MatchString(id) || !imagePath(name) {
+		if !validID.MatchString(id) || !imagePath(name) && fileHandler(name) != mediaPlayer {
 			http.NotFound(w, r)
 			return
 		}
@@ -195,8 +207,10 @@ func (h *hosts) document(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	t, ok := h.findTab(r.PathValue("id"))
 	h.mu.Unlock()
-	if ok && t.Handler == pdfReader && r.URL.RawQuery == "" {
-		w.Header().Set("Content-Type", "application/pdf")
+	if ok && binaryViewer(t.Handler) && (r.URL.RawQuery == "" || t.Handler == imageViewer && r.URL.Query().Has("v") && len(r.URL.Query()) == 1) {
+		if t.Handler == pdfReader {
+			w.Header().Set("Content-Type", "application/pdf")
+		}
 		serveLocal(w, r, t.Root, t.Name, false)
 		return
 	}
@@ -358,6 +372,9 @@ func openLocal(root, name string) (*os.File, error) {
 		}
 		path = filepath.Join(path, part)
 		st, err := dir.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fs.ErrNotExist
+		}
 		if err != nil || st.Mode()&os.ModeSymlink != 0 || (!st.IsDir() && !st.Mode().IsRegular()) {
 			return nil, fs.ErrPermission
 		}
@@ -403,7 +420,11 @@ func serveFile(w http.ResponseWriter, r *http.Request, root, name string, consol
 	header.Set("Cache-Control", "private, no-cache")
 	header.Set("ETag", fmt.Sprintf(`"%x-%x"`, st.ModTime().UnixNano(), st.Size()))
 	if header.Get("Content-Type") == "" {
-		kind := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+		ext := strings.ToLower(filepath.Ext(name))
+		kind := mediaTypes[ext]
+		if kind == "" {
+			kind = mime.TypeByExtension(ext)
+		}
 		if !strings.HasPrefix(kind, "image/") && !strings.HasPrefix(kind, "audio/") && !strings.HasPrefix(kind, "video/") && kind != "application/pdf" {
 			kind = "application/octet-stream"
 		}

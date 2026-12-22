@@ -427,6 +427,22 @@ export async function stageRefresh(m: ShowRequest, sync: () => Promise<Presentat
     body: JSON.stringify({ page: page(), staged: !error, error }),
   })
 }
+// A chat player transfers its position only after the target has loaded metadata.
+export async function handoffPlayback(resource: string, currentTime: number) {
+  const deadline = Date.now() + 6000
+  while (Date.now() < deadline) {
+    const f = Array.from(frames.values()).find(
+      (f) => f.resource === resource && f.handler === 'builtin:media' && f.native,
+    )
+    if (f) {
+      await call(f, 'patch', { patch: { currentTime }, version: f.version, deadline })
+      emit()
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  }
+  throw Error('播放器未就绪，未转移播放位置')
+}
 export async function showResource(m: ShowRequest, open: () => Promise<Presentation>) {
   let snapshot: Snapshot | undefined,
     error = ''
@@ -435,12 +451,18 @@ export async function showResource(m: ShowRequest, open: () => Promise<Presentat
     const panel = await open()
     if (
       !panel.handler ||
+      panel.handler === 'builtin:media' ||
       panel.handler === 'builtin:pdf' ||
       panel.handler === 'builtin:text' ||
       panel.handler === 'builtin:markdown'
     ) {
       while (true) {
-        if (Date.now() > m.deadline) throw Error('未及时连接应用')
+        if (Date.now() > m.deadline)
+          throw Error(
+            panel.handler === 'builtin:media'
+              ? 'Media metadata unavailable. No seek performed.'
+              : '未及时连接应用',
+          )
         const f = Array.from(frames.values()).find(
           (f) => f.resource === m.resource && (f.handler || '') === (panel.handler || ''),
         )

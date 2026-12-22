@@ -6,6 +6,18 @@ import { DocumentView } from './DocumentView'
 // These handlers have no standalone resource, launch URL, project or data space.
 const handlers = [
   {
+    id: 'builtin:image',
+    title: '图片查看器',
+    formats: 'PNG、JPEG、WebP、GIF、AVIF、SVG、BMP、ICO',
+    View: lazy(() => import('./ImageViewer')),
+  },
+  {
+    id: 'builtin:media',
+    title: '音视频播放器',
+    formats: 'MP3、WAV、M4A、MP4、WebM 等',
+    View: lazy(() => import('./MediaPlayer')),
+  },
+  {
     id: 'builtin:text',
     title: '文本编辑器',
     formats: 'UTF-8 纯文本',

@@ -288,6 +288,8 @@ func (r instanceRef) cliActions(key, handler string) string {
 				cmd += ` '{"find":"short phrase"}'`
 			case textEditor:
 				cmd += ` '{"line":N}'`
+			case mediaPlayer:
+				cmd += ` '{"currentTime":83.4}'`
 			case pdfReader:
 				cmd += ` '{"page":N}'`
 			default:

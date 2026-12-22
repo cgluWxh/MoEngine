@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -88,6 +89,21 @@ func TestRemoteDeviceBoundary(t *testing.T) {
 	b.confirm(pair.Code)
 	session := request(site, "/connect/poll", poll, nil, 200).Result().Cookies()[0]
 	request(site, "/api/v1/console", nil, session, 200)
+	// A paired remote browser can seek without receiving the whole media file.
+	dir := canonicalTempDir(t)
+	if err := os.WriteFile(filepath.Join(dir, "take.wav"), []byte("0123456789"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveLocal(w, r, dir, "take.wav", false) })
+	seek := httptest.NewRequest("GET", "/api/lite/document/test", nil)
+	seek.Host = site
+	seek.AddCookie(session)
+	seek.Header.Set("Range", "bytes=6-8")
+	part := httptest.NewRecorder()
+	h.serveRemote(part, seek)
+	if part.Code != 206 || part.Body.String() != "678" || part.Header().Get("Content-Range") != "bytes 6-8/10" || part.Header().Get("Content-Type") != "audio/wav" {
+		t.Fatal(part)
+	}
 	if len(verify().Result().Cookies()) != 1 {
 		t.Fatal("paired key not remembered")
 	}

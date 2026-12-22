@@ -84,7 +84,7 @@ func (b *hosted) remoteConsole(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
-	if (r.Method != "GET" || r.Header.Get("Origin") != "") && r.Header.Get("Origin") != relay.Origin(b.core, b.node) {
+	if (r.Method != "GET" && r.Method != "HEAD" || r.Header.Get("Origin") != "") && r.Header.Get("Origin") != relay.Origin(b.core, b.node) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
@@ -97,7 +97,7 @@ func (b *hosted) remoteConsole(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, strings.NewReplacer("NONCE", nonce, "CONFIG", string(data)).Replace(pairPage))
 		return
 	}
-	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src "+b.core.Scheme+"://*."+strings.TrimPrefix(b.core.Host, "app.")+"; frame-ancestors "+core+"; base-uri 'none'; object-src 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src "+b.core.Scheme+"://*."+strings.TrimPrefix(b.core.Host, "app.")+" "+downloadFrames(relay.Origin(b.core, b.node))+"; frame-ancestors "+core+"; base-uri 'none'; object-src 'none'")
 	if strings.HasPrefix(r.URL.Path, "/connect/") && r.Method == "POST" {
 		b.pair(w, r)
 		return

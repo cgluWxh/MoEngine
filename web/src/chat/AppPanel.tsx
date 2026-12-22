@@ -328,7 +328,9 @@ export function AppPanel({
         .sort((a, b) => a.resource.localeCompare(b.resource))
         .map((t) => {
           const first =
-            t.fileKey && t.handler !== 'builtin:pdf' && tabs.find((x) => x.fileKey === t.fileKey)
+            t.fileKey &&
+            (t.handler === 'builtin:text' || t.markdown) &&
+            tabs.find((x) => x.fileKey === t.fileKey)
           if (first && first.resource !== t.resource)
             return (
               <div key={t.resource} hidden={active.id !== t.id} className="tab-content">

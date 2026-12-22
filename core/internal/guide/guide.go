@@ -39,7 +39,7 @@ func Read(topic string) (string, error) {
 func persistentToolHint() string {
 	for _, tool := range []string{"tmux", "screen", "psmux"} {
 		if _, err := exec.LookPath(tool); err == nil {
-			return fmt.Sprintf("Your agent process may exit between turns. For ongoing work, consider a named, detached `%s` session on this node. For example, `typst watch` can rebuild the PDF whenever either of you saves the source. MoEngine does not clean up these sessions on exit. Tell the user what is running and how to stop it. Run one-off builds directly.\n\n", tool)
+			return fmt.Sprintf("Your process may exit between turns. For ongoing work like `typst watch`, consider a named, detached `%s` session. MoEngine won't clean it up; tell the user how to stop it.\n\n", tool)
 		}
 	}
 	return ""

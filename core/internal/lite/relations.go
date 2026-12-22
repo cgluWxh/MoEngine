@@ -64,15 +64,27 @@ func recordShow(tx *sql.Tx, session, projectID string, t presentation, refresh b
 			return err
 		}
 	}
-	// A picker file may later be shown from an ancestor Git root. Match its
-	// exact path within this scope without broadening the stored file root.
-	if t.Handler != "" && filepath.Dir(t.Name) != "." {
+	// Picker and conversation roots can differ. Reuse the exact path either
+	// way without changing the original file grant or crossing scopes.
+	if t.Handler != "" {
+		rows, e := tx.Query(`SELECT asset,root,name FROM workspace_resources WHERE scope=? AND markdown=1`, scope)
+		if e != nil {
+			return e
+		}
 		path := filepath.Join(t.Root, t.Name)
-		var asset string
-		e := tx.QueryRow(`SELECT asset FROM workspace_resources WHERE scope=? AND markdown=1 AND root=? AND name=?`, scope, filepath.Dir(path), filepath.Base(path)).Scan(&asset)
-		if e == nil {
-			t.AppID = asset
-		} else if e != sql.ErrNoRows {
+		for rows.Next() {
+			var asset, root, name string
+			if e = rows.Scan(&asset, &root, &name); e != nil {
+				rows.Close()
+				return e
+			}
+			if filepath.Join(root, name) == path {
+				t.AppID = asset
+				break
+			}
+		}
+		rows.Close()
+		if e = rows.Err(); e != nil {
 			return e
 		}
 	}

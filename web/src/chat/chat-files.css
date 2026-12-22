@@ -1,0 +1,58 @@
+.chat-picture {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.chat-picture img {
+  cursor: zoom-in;
+  display: block;
+}
+.z-md .chat-picture button[data-open-file] {
+  position: absolute;
+  right: 7px;
+  top: 10px;
+  background: var(--surface);
+  box-shadow: 0 1px 6px #0003;
+  opacity: 0;
+  pointer-events: none;
+}
+.z-md .chat-picture:is(:hover, :focus-within) button[data-open-file] {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none), (pointer: coarse) {
+  .z-md .chat-picture button[data-open-file] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.z-md button[data-open-file] {
+  display: inline-grid;
+  place-content: center;
+  width: 34px;
+  height: 34px;
+  font-size: 19px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+}
+.chat-file {
+  display: inline-grid;
+  vertical-align: middle;
+  max-width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+.chat-file:has(audio, video) {
+  width: min(100%, 520px);
+}
+.chat-file :is(audio, video) {
+  grid-column: 1/-1;
+  width: 100%;
+  min-width: 0;
+  max-height: 340px;
+}
+.chat-picture-preview img {
+  cursor: zoom-out;
+}

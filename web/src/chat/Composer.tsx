@@ -9,7 +9,7 @@ import { isSendKey, mobileInput } from './sendKey'
 import { usePrefixMenu } from './usePrefixMenu'
 import { longPaste, pastedPart, pasteLimit, pasteSize, type Attachment } from './attachments'
 
-export const ManageFiles = createContext<(cwd: string) => void>(() => {})
+export const ManageFiles = createContext<(cwd: string, session?: string) => void>(() => {})
 const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 // Preview URLs are local to this mounted composer. Only the File survives tab switches.
 function useImagePreviews(files: File[]) {
@@ -45,6 +45,7 @@ export async function uploadFile(
 }
 type Props = {
   session?: string
+  fileSession?: string
   text: string
   edit: (s: string) => void
   parts: Attachment[]
@@ -71,6 +72,7 @@ type Props = {
 }
 export function Composer({
   session,
+  fileSession = session,
   text,
   edit,
   parts,
@@ -316,7 +318,7 @@ export function Composer({
                 <ImagePlus size={16} />
                 上传图片
               </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => manageFiles(cwd)}>
+              <DropdownMenu.Item onSelect={() => manageFiles(cwd, fileSession)}>
                 <FolderOpen size={16} />
                 文件管理
               </DropdownMenu.Item>

@@ -29,16 +29,20 @@ func validText(b []byte) bool {
 	}
 	return true
 }
+
+var errTextEncoding = errors.New("Unsupported encoding or binary data. Expected UTF-8 text.")
+var errTextSize = errors.New("Text file exceeds 4 MiB.")
+
 func readText(f *os.File) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(f, documentLimit+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > documentLimit {
-		return nil, errors.New("文本文件超过 4 MiB")
+		return nil, errTextSize
 	}
 	if !validText(data) {
-		return nil, errors.New("不是支持的 UTF-8 纯文本")
+		return nil, errTextEncoding
 	}
 	return data, nil
 }
@@ -52,7 +56,7 @@ func (h *hosts) probeText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root, name, ok := h.nodePath(q.Path)
-	if !ok || q.Instance != h.fileInstance || h.fileInstance == "" {
+	if !ok || binaryViewer(fileHandler(name)) || q.Instance != h.fileInstance || h.fileInstance == "" {
 		http.Error(w, "节点或文件不可用，请重新选择", 409)
 		return
 	}
@@ -63,7 +67,7 @@ func (h *hosts) probeText(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	_, err = readText(f)
-	respond(w, map[string]bool{"text": err == nil && fileHandler(name) != pdfReader})
+	respond(w, map[string]bool{"text": err == nil})
 }
 func appSource(path string) bool {
 	if htmlSource(path) {

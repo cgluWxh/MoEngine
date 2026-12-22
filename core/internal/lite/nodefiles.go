@@ -173,8 +173,8 @@ func (h *hosts) discussionDir(root string) string {
 }
 func (h *hosts) openNode(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		Path, Instance, Handler string
-		Open                    []string
+		Path, Instance, Handler, Session string
+		Open                             []string
 	}
 	if !decode(w, r, &q) {
 		return
@@ -184,7 +184,7 @@ func (h *hosts) openNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root, name, ok := h.nodePath(q.Path)
-	if !ok || q.Handler == "" || fileHandler(name) != q.Handler && (q.Handler != textEditor || fileHandler(name) == pdfReader) {
+	if !ok || q.Handler == "" || fileHandler(name) != q.Handler && (q.Handler != textEditor || binaryViewer(fileHandler(name))) {
 		http.Error(w, "文件或打开方式不可用", 400)
 		return
 	}
@@ -193,6 +193,14 @@ func (h *hosts) openNode(w http.ResponseWriter, r *http.Request) {
 	t, err := h.presentationWith(root, filepath.Join(root, name), q.Handler)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
+		return
+	}
+	if q.Session != "" {
+		if !validID.MatchString(q.Session) {
+			http.Error(w, "无效会话", 400)
+			return
+		}
+		h.bindFile(w, q.Session, t)
 		return
 	}
 	// Reuse the exact running resource (including one originally shown by AI).

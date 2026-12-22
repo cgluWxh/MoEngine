@@ -35,6 +35,7 @@ export function DirectoryPicker({
 }: {
   files?: {
     manage?: boolean
+    session?: string
     handler: string
     open: string[]
     close: () => void
@@ -80,7 +81,7 @@ export function DirectoryPicker({
   const list =
     data?.files?.filter((f) =>
       textOnly
-        ? f.handler !== 'builtin:pdf' &&
+        ? (!f.handler || f.handler === 'builtin:markdown') &&
           f.size <= 4 << 20 &&
           !/\.(png|jpe?g|gif|webp|zip|gz|mp[34]|docx?|xlsx?|exe|woff2?)$/i.test(f.name)
         : !files?.handler || f.handler === files.handler,
@@ -89,7 +90,11 @@ export function DirectoryPicker({
   const [method, setMethod] = useState('')
   const probe = useQuery({
     queryKey: [api.base, 'file-type', data?.instance, path, selected],
-    enabled: !!file && file.handler !== 'builtin:pdf' && file.size <= 4 << 20 && !files?.handler,
+    enabled:
+      !!file &&
+      (!file.handler || file.handler === 'builtin:markdown') &&
+      file.size <= 4 << 20 &&
+      !files?.handler,
     retry: false,
     queryFn: () =>
       api.request<{ text: boolean }>('/files/probe', 'POST', {
@@ -114,6 +119,7 @@ export function DirectoryPicker({
         handler,
         instance: data.instance,
         open: files.open,
+        session: files.session,
       })
       await files.select(result.resource)
       ref.current?.close()

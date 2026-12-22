@@ -10,6 +10,7 @@ import { colorCode } from './Code'
 import { ToolDialog } from './ToolDialog'
 import { Cards, useQuote } from './AttachmentCards'
 import { parseMessage } from './attachments'
+import { enhanceFiles, PicturePreview, useOpenFile } from './ChatFiles'
 
 const hooks = {
   link: (label: string, url: string) =>
@@ -148,9 +149,11 @@ const Message = memo(function Message({
   text,
   images,
   foldable,
+  complete,
   stopFollow,
 }: {
   session: string
+  complete: boolean
   foldable: boolean
   stopFollow: () => void
   kind: Block['kind']
@@ -158,6 +161,8 @@ const Message = memo(function Message({
   images?: string[]
 }) {
   const quote = useQuote()
+  const openFile = useOpenFile(session)
+  const [picture, previewImage] = useState<HTMLImageElement>()
   const parsed = useMemo(() => (kind === 'user' ? parseMessage(text) : undefined), [kind, text])
   const markdown = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
@@ -199,6 +204,10 @@ const Message = memo(function Message({
       return () => clearTimeout(timer)
     }
   }, [shown, body, kind, session])
+  useLayoutEffect(() => {
+    if (complete && markdown.current && kind === 'assistant')
+      return enhanceFiles(markdown.current, session)
+  }, [shown, body, kind, session, complete])
   if (kind === 'compact') return <div className="compact-line">{text}</div>
   if (kind === 'error') return <div className="z-error">{text}</div>
   return (
@@ -211,8 +220,25 @@ const Message = memo(function Message({
           ) : (
             <div
               className="z-md"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && e.target instanceof HTMLImageElement)
+                  previewImage(e.target)
+              }}
               onClick={(e) => {
+                if (e.target instanceof HTMLImageElement && e.target.closest('.chat-picture')) {
+                  previewImage(e.target)
+                  return
+                }
                 const b = (e.target as HTMLElement).closest('button')
+                if (b?.dataset.openFile) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  void openFile(
+                    b.dataset.openFile,
+                    b.parentElement?.querySelector<HTMLMediaElement>('audio,video'),
+                  )
+                  return
+                }
                 if (b) void copy(b.closest('section')?.querySelector('code')?.textContent ?? '', b)
               }}
               ref={markdown}
@@ -220,6 +246,9 @@ const Message = memo(function Message({
           )}
         </div>
       </div>
+      {picture && (
+        <PicturePreview image={picture} session={session} close={() => previewImage(undefined)} />
+      )}
       {foldable && long && (
         <button
           className="message-toggle"
@@ -333,6 +362,7 @@ export function Messages({ id, sent, items, live, before, older, status, ready }
           kind={b.kind}
           images={b.images}
           text={b.text}
+          complete={i < items.length}
           foldable={!!b.preview}
           stopFollow={remember}
         />

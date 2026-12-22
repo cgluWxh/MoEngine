@@ -20,6 +20,10 @@ Build first if necessary. To move an existing app or upgrade a single file, prep
 
 For substantial projects, a short `APP_USAGE_CONTEXT.md` can explain workflows, data keys, scopes and scripts. Keep build and verification notes in project development instructions. Never include credentials or copies of private records.
 
+## Standalone display
+
+The workspace handles iOS input focus zoom. If your page also opens independently, append `, maximum-scale=1` to the viewport meta content on iOS only (including desktop-mode iPads). Don't cap zoom on other platforms or use `user-scalable=no`.
+
 ## Explicit questions or results
 
 Use Shared State for ordinary discussion. For a deliberate action such as submitting a completed exercise, call `compose` from a user gesture in the workspace. The SDK is served by Lite; import it in a module script.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { DropdownMenu } from 'radix-ui'
 import { useChatNotices } from '@/layout/chatNotices'
 import { useNavigate } from 'react-router'
@@ -23,6 +23,8 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '@/api/client'
+import { OpenChatFile } from './ChatFiles'
+import { handoffPlayback } from './shared'
 import { ManageFiles } from './Composer'
 import { DirectoryPicker } from './DirectoryPicker'
 import { toast } from '@/ui/toast'
@@ -155,6 +157,7 @@ type Props = {
   list: (p: ListProps) => ReactNode
 }
 export function Workbench({ core, route, surface, list }: Props) {
+  const downloadFrame = useRef<HTMLIFrameElement>(null)
   const navigate = useNavigate(),
     cache = useQueryClient()
   const [view, setView] = useState(() => initial(route))
@@ -162,7 +165,7 @@ export function Workbench({ core, route, surface, list }: Props) {
   // Keep unsent images only in the page, independently of the mounted conversation.
   const [images, storeImages] = useState<Record<string, File[]>>({})
   const [popup, setPopup] = useState<Popup>()
-  const [picker, setPicker] = useState<{ handler: string; cwd?: string }>()
+  const [picker, setPicker] = useState<{ handler: string; cwd?: string; session?: string }>()
   const [background, setBackground] = useState(false)
   const show = useCallback(
     (next?: Popup) => {
@@ -418,10 +421,7 @@ export function Workbench({ core, route, surface, list }: Props) {
       if (!item) return
       if (m.type === 'moe.open') select(item.resource)
       if (m.type === 'moe.download' && (item.handler || item.single)) {
-        const a = document.createElement('a')
-        a.href = downloadURL(item.resource)
-        a.download = ''
-        a.click()
+        if (downloadFrame.current) downloadFrame.current.src = downloadURL(item.resource)
       }
       if (m.type === 'moe.pin' && item.standalone)
         void api('PUT', `/api/lite/apps/${encodeURIComponent(item.name)}/favorite`, {
@@ -473,6 +473,13 @@ export function Workbench({ core, route, surface, list }: Props) {
       open: add(v.open, resource),
       mode: v.id && !mobile() && v.mode !== 'app' ? 'split' : 'app',
     }))
+  }
+  async function openFile(resource: string, time?: number) {
+    const result = await library.refetch()
+    const tab = result.data?.find((t) => t.resource === resource)
+    if (!tab || tab.unavailable) throw Error('节点文件不可用')
+    select(resource)
+    if (time !== undefined && tab.handler === 'builtin:media') await handoffPlayback(resource, time)
   }
   function close(resource: string) {
     const open = view.open.filter((k) => k !== resource)
@@ -533,6 +540,20 @@ export function Workbench({ core, route, surface, list }: Props) {
       style={{ '--panel-width': `${width}%` } as React.CSSProperties}
       onClickCapture={(event) => {
         const target = event.target as Element
+        // Chromium can omit the partitioned Lite cookie on <a download>.
+        // A subframe navigation keeps Core as the top-level site; the server's
+        // Content-Disposition still hands the stream to the native downloader.
+        const link = target.closest<HTMLAnchorElement>('a[download]')
+        if (
+          downloadFrame.current &&
+          link &&
+          link.origin === location.origin &&
+          /^\/api\/chat\/download(?:\/[^/]+)?$/.test(link.pathname)
+        ) {
+          event.preventDefault()
+          downloadFrame.current.src = link.href
+          return
+        }
         // Follow the resized divider in split mode. Nested lists keep their anchor.
         if (target.closest('.sessions') || !target.closest('.chat-tabs, .app-panel > header'))
           return
@@ -544,6 +565,7 @@ export function Workbench({ core, route, surface, list }: Props) {
         setAnchor(right ? 'right' : 'left')
       }}
     >
+      {core && <iframe ref={downloadFrame} hidden title="文件下载" />}
       {picker !== undefined && (
         <DirectoryPicker
           api={client}
@@ -553,13 +575,10 @@ export function Workbench({ core, route, surface, list }: Props) {
           files={{
             handler: picker.handler,
             manage: picker.cwd !== undefined,
+            session: picker.session,
             open: view.open,
             close: () => setPicker(undefined),
-            select: async (resource) => {
-              const result = await library.refetch()
-              if (!result.data?.some((t) => t.resource === resource)) throw Error('节点文件不可用')
-              select(resource)
-            },
+            select: openFile,
           }}
         />
       )}
@@ -588,42 +607,44 @@ export function Workbench({ core, route, surface, list }: Props) {
             : undefined
         }
       >
-        <ManageFiles.Provider value={(cwd) => setPicker({ handler: '', cwd })}>
+        <ManageFiles.Provider value={(cwd, session) => setPicker({ handler: '', cwd, session })}>
           <FloatingLayer host={ask}>
             {id && (
-              <Conversation
-                key={id}
-                id={id}
-                api={client}
-                items={items}
-                overview={overview}
-                refresh={refresh}
-                report={report}
-                reveal={() => pick(id)}
-                openFork={(next) => pick(next, true)}
-                images={images[id] ?? []}
-                setImages={(update) =>
-                  storeImages((old) => ({
-                    ...old,
-                    [id]: typeof update === 'function' ? update(old[id] ?? []) : update,
-                  }))
-                }
-                create={create}
-              >
-                <ChatTabs
-                  create={create}
-                  view={view}
+              <OpenChatFile.Provider value={openFile}>
+                <Conversation
+                  key={id}
+                  id={id}
+                  api={client}
+                  items={items}
                   overview={overview}
-                  status={status}
-                  pick={pick}
-                  closeChat={closeChat}
-                  expand={expand}
-                  open={() => (hasResources || current ? workspace(scope) : show('apps'))}
-                  label={
-                    hasWorkspace ? '查看工作区' : hasResources || current ? '相关资源' : '资源库'
+                  refresh={refresh}
+                  report={report}
+                  reveal={() => pick(id)}
+                  openFork={(next) => pick(next, true)}
+                  images={images[id] ?? []}
+                  setImages={(update) =>
+                    storeImages((old) => ({
+                      ...old,
+                      [id]: typeof update === 'function' ? update(old[id] ?? []) : update,
+                    }))
                   }
-                />
-              </Conversation>
+                  create={create}
+                >
+                  <ChatTabs
+                    create={create}
+                    view={view}
+                    overview={overview}
+                    status={status}
+                    pick={pick}
+                    closeChat={closeChat}
+                    expand={expand}
+                    open={() => (hasResources || current ? workspace(scope) : show('apps'))}
+                    label={
+                      hasWorkspace ? '查看工作区' : hasResources || current ? '相关资源' : '资源库'
+                    }
+                  />
+                </Conversation>
+              </OpenChatFile.Provider>
             )}
             {active && (
               <AppPanel

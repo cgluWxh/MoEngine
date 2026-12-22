@@ -418,6 +418,7 @@ function FloatingComposer({
           )
         }
         session={rec ? target : undefined}
+        fileSession={fresh ? route.current || '' : target}
         floating
         text={text}
         edit={edit}

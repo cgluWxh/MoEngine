@@ -180,7 +180,7 @@ func (g *loginGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// console path to the app host on the subsequent redirect.
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src http://*.app.localhost:4533; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
-	if r.Host != host || (r.Method != "GET" || r.Header.Get("Origin") != "") && r.Header.Get("Origin") != origin {
+	if r.Host != host || (r.Method != "GET" && r.Method != "HEAD" || r.Header.Get("Origin") != "") && r.Header.Get("Origin") != origin {
 		http.Error(w, "forbidden", 403)
 		return
 	}

@@ -23,6 +23,17 @@ type showTarget struct {
 
 func documentHint(handler string, refresh, positioned bool) string {
 	switch handler {
+	case imageViewer:
+		if refresh {
+			return "The visible image updates automatically."
+		}
+	case mediaPlayer:
+		if refresh {
+			return "Reopen the player to load a changed media file."
+		}
+		if positioned {
+			return "Playback position selected."
+		}
 	case textEditor:
 		if positioned {
 			return "Source line revealed. The cursor stays in place."

@@ -173,7 +173,10 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 	if name == markdownEditor {
 		return errors.New("内置 Markdown 编辑器不能单独启动，请打开 .md 或 .markdown 文件")
 	}
-	if name == textEditor || handler == textEditor && fileHandler(name) == pdfReader || handler != "" && handler != textEditor && handler != fileHandler(name) {
+	if name == imageViewer || name == mediaPlayer {
+		return errors.New("Open a supported media file, not the built-in viewer itself.")
+	}
+	if name == textEditor || handler == textEditor && binaryViewer(fileHandler(name)) || handler != "" && handler != textEditor && handler != fileHandler(name) {
 		return errors.New("所选打开方式不可用或不支持此文件")
 	}
 	if !validID.MatchString(session) {
@@ -219,7 +222,9 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 		target.tab = tab
 		if target.hasState {
 			switch tab.Handler {
-			case markdownEditor, pdfReader, textEditor:
+			case imageViewer:
+				return errors.New("Image Viewer has no writable state. Omit --state.")
+			case markdownEditor, pdfReader, textEditor, mediaPlayer:
 				refresh = false // Navigate the live document, not a replacement app.
 			default:
 				if refresh && target.stream == nil {

@@ -86,6 +86,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 			return m.defaultDir()
 		}
 		mux.HandleFunc("POST /api/lite/ask/{action}", c.ask)
+		mux.HandleFunc("POST /api/chat/files/link", c.openLink)
 	}
 	mux.HandleFunc("GET /api/chat/sessions", c.list)
 	mux.HandleFunc("PUT /api/chat/defaults", c.saveDefaults)

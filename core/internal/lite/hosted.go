@@ -203,6 +203,12 @@ func connect(ctx context.Context, m metadata, next http.Handler, lines *bufio.Sc
 	return b, name
 }
 
+// Only allow the two attachment routes to be navigated in the download frame.
+func downloadFrames(origin string) string {
+	base := origin + "/api/chat/download"
+	return base + " " + base + "/"
+}
+
 func partitionCookie(name, value string) *http.Cookie {
 	return &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: true, Partitioned: true, SameSite: http.SameSiteNoneMode}
 }
@@ -211,12 +217,12 @@ func (b *hosted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
-	if (r.Method != "GET" || r.Header.Get("Origin") != "") && r.Header.Get("Origin") != hostedOrigin {
+	if (r.Method != "GET" && r.Method != "HEAD" || r.Header.Get("Origin") != "") && r.Header.Get("Origin") != hostedOrigin {
 		http.Error(w, "forbidden", 403)
 		return
 	}
 	core := b.config.Server
-	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src http://*."+hostedHost+"; frame-ancestors "+core+"; base-uri 'none'; object-src 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src http://*."+hostedHost+" "+downloadFrames(hostedOrigin)+"; frame-ancestors "+core+"; base-uri 'none'; object-src 'none'")
 	if r.URL.Path == "/connect" && r.Method == "GET" {
 		nonce := rand.Text()
 		h.Set("Content-Type", "text/html; charset=utf-8")
