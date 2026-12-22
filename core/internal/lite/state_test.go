@@ -67,6 +67,36 @@ func resultTempDir(t *testing.T) string {
 	return dir
 }
 
+func TestAppReceiptOrder(t *testing.T) {
+	s := newStateRouter()
+	a := stateSnapshot{Page: testID, Instance: testID, Resource: "quiz", JSON: `{"current":"c15"}`, Writable: true, Fields: "current", Description: "Question ID"}
+	line, err := s.receipt(testID, a, "", "")
+	if err != nil || len(s.refs) != 1 {
+		t.Fatal(err, line)
+	}
+	for key := range s.refs {
+		want := `ref=` + key + ` | state={"current":"c15"} | Writable: current | Data: Question ID | Action: "$MOE_CLI" state get ` + key + ` | "$MOE_CLI" state set ` + key + ` '<json>'`
+		if line != want {
+			t.Fatal(line)
+		}
+	}
+}
+
+func TestReceiptCapabilities(t *testing.T) {
+	resultTempDir(t)
+	s := newStateRouter()
+	a := stateSnapshot{Page: testID, Instance: testID, Resource: "app", JSON: `{"x":"` + strings.Repeat("x", 17000) + `"}`}
+	line, err := s.receipt(testID, a, "", "")
+	if err != nil || strings.ContainsAny(line, "\n\r") || !strings.Contains(line, "Local attachment:") || !strings.Contains(line, "state get ") || strings.Contains(line, "state set") || strings.Contains(line, " js ") {
+		t.Fatal(line, err)
+	}
+	a.JSON, a.Document = "", testID
+	line, err = s.receipt(testID, a, "", "")
+	if err != nil || !strings.Contains(line, `"$MOE_CLI" js `) || strings.Contains(line, "state ") || strings.Contains(line, " REF") {
+		t.Fatal(line, err)
+	}
+}
+
 func TestSharedRoute(t *testing.T) {
 	s := newStateRouter()
 	dir := resultTempDir(t)

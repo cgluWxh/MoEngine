@@ -13,7 +13,7 @@ import (
 
 func TestScriptOutput(t *testing.T) {
 	dir := resultTempDir(t)
-	for raw, want := range map[string]string{`"foo\nbar"`: "foo\nbar", `""`: "Command Executed", `null`: "null", `false`: "false", `{"n":1}`: `{"n":1}`} {
+	for raw, want := range map[string]string{`"foo\nbar"`: `"foo\nbar"`, "[1,\n2]": "[1,2]", `""`: "Command Executed", `null`: "null", `false`: "false", `{"n":1}`: `{"n":1}`} {
 		if got, err := scriptOutput(raw); err != nil || got != want {
 			t.Fatal(raw, got, err)
 		}
@@ -24,7 +24,7 @@ func TestScriptOutput(t *testing.T) {
 			raw = "[" + raw + "]"
 		}
 		out, err := scriptOutput(raw)
-		if err != nil || !strings.HasSuffix(out, ext) || len(out) > 500 {
+		if err != nil || !strings.HasSuffix(out, ext) || strings.ContainsAny(out, "\r\n") || len(out) > 500 {
 			t.Fatal(err, out)
 		}
 		_, path, _ := strings.Cut(out, "bytes: ")

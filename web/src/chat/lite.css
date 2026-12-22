@@ -720,7 +720,9 @@
 :is(.z-md, .doc-editor .milkdown .ProseMirror) h3 {
   font-size: 1.15em;
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) > :first-child {
+/* Milkdown prepends a virtual cursor only when the selection is collapsed. */
+.z-md > :first-child,
+.doc-editor .milkdown .ProseMirror > :nth-child(1 of :not(.prosemirror-virtual-cursor)) {
   margin-top: 0;
 }
 :is(.z-md, .doc-editor .milkdown .ProseMirror) > :last-child {

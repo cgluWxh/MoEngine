@@ -44,13 +44,20 @@ func scriptOutput(raw string) (string, error) {
 		return "Command Executed", nil
 	}
 	if len(raw) <= 16<<10 {
+		if ext == ".json" {
+			return promptJSON(raw), nil
+		}
+		if strings.ContainsAny(raw, "\r\n") {
+			encoded, err := json.Marshal(raw)
+			return string(encoded), err
+		}
 		return raw, nil
 	}
 	path, err := temporaryResult("moe-js-*"+ext, raw)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Command Executed\n%d bytes: %s", len(raw), path), nil
+	return fmt.Sprintf("Command Executed | %d bytes: %s", len(raw), path), nil
 }
 
 func (h *hosts) javascript(w http.ResponseWriter, r *http.Request) {

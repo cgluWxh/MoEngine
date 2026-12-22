@@ -35,6 +35,9 @@ var (
 	uiAsset     = newAsset(append(bytes.Clone(themeSource), uiSource...))
 )
 
+// ClientModule returns the same ES module served at /_moe/client.mjs.
+func ClientModule() string { return string(moduleAsset.body) }
+
 // IsClientPath 报告 path 是否是浏览器客户端。客户端不需要登录也能下载。
 func IsClientPath(path string) bool {
 	switch path {

@@ -48,6 +48,14 @@ func runRemote(command string, args []string) error {
 		return cli.New(cfg, os.Stdout).JavaScript(ctx, args[0], code)
 	}
 	flags := flag.NewFlagSet("moe "+command, flag.ContinueOnError)
+	if command == "kv" || command == "files" {
+		usage := flags.Usage
+		flags.Usage = func() {
+			fmt.Fprintln(flags.Output(), "Workspace data: use --local, including over Remote. See moe guide storage.")
+			fmt.Fprintf(flags.Output(), "Browser SDK: /_moe/client.mjs is embedded. Inspect with moe sdk | grep -n -A 20 ' %s'\n", command)
+			usage()
+		}
+	}
 	var (
 		initial      = flags.String("state", "", "moe show: initial Shared State JSON object")
 		handler      = flags.String("with", "", "moe show: select file handler (builtin:text, builtin:markdown or builtin:pdf)")

@@ -17,32 +17,6 @@ import (
 	"moengine/core/internal/lite/claude"
 )
 
-type capabilities struct{ read, write, js bool }
-
-func (c *capabilities) include(a stateSnapshot) {
-	c.read = c.read || a.JSON != ""
-	c.write = c.write || a.JSON != "" && a.Writable
-	c.js = c.js || validID.MatchString(a.Document) && a.Resource != ""
-}
-func (c capabilities) footer() string {
-	var commands []string
-	if c.read {
-		commands = append(commands, "state get REF")
-	}
-	if c.write {
-		commands = append(commands, "state set REF '<json>'")
-	}
-	if c.js {
-		commands = append(commands, "js REF '<javascript>'")
-	}
-	if len(commands) == 0 {
-		return ""
-	}
-	return `
-Actions:
-"$MOE_CLI" ` + strings.Join(commands, "\n\"$MOE_CLI\" ")
-}
-
 // Snapshot values exist only during admission. A reference retains a route and
 // an optimistic version, never a second copy of application state.
 type stateSnapshot struct {
@@ -130,28 +104,76 @@ func temporaryResult(pattern, data string) (string, error) {
 	return f.Name(), nil
 }
 
+type snapshotBlock struct {
+	ref             instanceRef
+	key, meta, data string
+	file            bool
+}
+
+// CLI and chat share validation and reference binding, not presentation.
+func (s *stateRouter) receipt(session string, a stateSnapshot, handler, hint string) (string, error) {
+	blocks, err := s.admitSnapshots(session, []stateSnapshot{a}, &claude.Prompt{}, nil)
+	if err != nil {
+		return "", err
+	}
+	b := blocks[0]
+	line := "ref=" + b.key
+	if b.file {
+		line += " | " + b.data
+	} else if b.data != "" {
+		line += " | state=" + b.data
+	}
+	if hint != "" {
+		line += " | " + hint
+	}
+	return line + b.meta + " | Action: " + b.ref.cliActions(b.key, handler), nil
+}
+
 func (s *stateRouter) admit(session string, states []stateSnapshot, p *claude.Prompt, commit func(*claude.Prompt) error) error {
+	snapshots, err := s.admitSnapshots(session, states, p, commit)
+	if err != nil || len(snapshots) == 0 {
+		return err
+	}
+	var blocks []string
+	for _, b := range snapshots {
+		block := "[" + b.ref.title + " | Instance: " + b.key + " (" + strings.Join(b.ref.actions(), ", ") + ")" + b.meta + "]"
+		if b.file {
+			block += "\n" + b.data
+		} else if b.data != "" {
+			block += "\n```json\n" + b.data + "\n```"
+		}
+		blocks = append(blocks, block)
+	}
+	prefix := strings.Join(blocks, "\n\n") + "\n\n"
+	if !strings.Contains(p.Text, "\n\n---") || !(strings.HasPrefix(p.Text, ">") || strings.HasPrefix(p.Text, "[")) {
+		prefix += "---\n\n"
+	}
+	p.Text = prefix + p.Text
+	return nil
+}
+
+func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *claude.Prompt, commit func(*claude.Prompt) error) ([]snapshotBlock, error) {
 	if len(states) == 0 {
 		if commit != nil {
-			return commit(p)
+			return nil, commit(p)
 		}
-		return nil
+		return nil, nil
 	}
 	if s == nil || len(states) > 64 {
-		return errors.New("应用状态不可用或数量过多")
+		return nil, errors.New("应用状态不可用或数量过多")
 	}
-	var blocks, paths []string
+	blocks := make([]snapshotBlock, 0, len(states))
+	var paths []string
 	defer func() {
 		for _, path := range paths {
 			_ = os.Remove(path)
 		}
 	}()
-	refs := make([]instanceRef, 0, len(states))
 	for _, a := range states {
 		script := validID.MatchString(a.Document) && a.Resource != ""
 		readable := a.JSON != ""
 		if !validID.MatchString(a.Page) || !validID.MatchString(a.Instance) || a.Version < 0 || len(a.JSON) > 4<<20 || (!readable && !script) || (readable && (!strings.HasPrefix(strings.TrimSpace(a.JSON), "{") || !json.Valid([]byte(a.JSON)))) {
-			return errors.New("应用状态无效或超过 4 MiB")
+			return nil, errors.New("应用状态无效或超过 4 MiB")
 		}
 		name := claude.Short(strings.Join(strings.Fields(a.Title), " "), 110)
 		if !script {
@@ -161,21 +183,11 @@ func (s *stateRouter) admit(session string, states []stateSnapshot, p *claude.Pr
 		if a.ControlVersion != nil {
 			control = *a.ControlVersion
 			if control < 0 || control > a.Version {
-				return errors.New("无效的控制版本")
+				return nil, errors.New("无效的控制版本")
 			}
 		}
-		refs = append(refs, instanceRef{page: a.Page, instance: a.Instance, session: session, resource: a.Resource, document: a.Document, title: name, version: control, writable: readable && a.Writable, readable: readable, until: time.Now().Add(stateTTL)})
-		var actions []string
-		if readable {
-			actions = append(actions, "state get")
-		}
-		if readable && a.Writable {
-			actions = append(actions, "state set")
-		}
-		if script {
-			actions = append(actions, "js")
-		}
-		title := "(" + strings.Join(actions, ", ") + ")"
+		ref := instanceRef{page: a.Page, instance: a.Instance, session: session, resource: a.Resource, document: a.Document, title: name, version: control, writable: readable && a.Writable, readable: readable, until: time.Now().Add(stateTTL)}
+		title := ""
 		if a.Writable && a.Fields != "" {
 			title += " | Writable: " + claude.Short(strings.Join(strings.Fields(a.Fields), " "), 160)
 		}
@@ -190,36 +202,31 @@ func (s *stateRouter) admit(session string, states []stateSnapshot, p *claude.Pr
 		if a.Description != "" {
 			title += " | Data: " + claude.Short(strings.Join(strings.Fields(a.Description), " "), 300)
 		}
-		block := title + "]\n"
-		if len(a.JSON) > 16<<10 {
+		block := snapshotBlock{ref: ref, meta: title, file: len(a.JSON) > 16<<10}
+		if block.file {
 			path, err := temporaryResult("moe-state-*.json", a.JSON)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			paths = append(paths, path)
-			block += fmt.Sprintf("Local attachment: %q (temporary JSON snapshot, %d bytes)", path, len(a.JSON))
+			block.data = fmt.Sprintf("Local attachment: %q (temporary JSON snapshot, %d bytes)", path, len(a.JSON))
 		} else if readable {
-			block += "```json\n" + promptJSON(a.JSON) + "\n```"
+			block.data = promptJSON(a.JSON)
 		}
-		blocks = append(blocks, strings.TrimSpace(block))
+		blocks = append(blocks, block)
 	}
 	if commit != nil {
 		if err := commit(p); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	paths = nil
-	s.bind(refs, blocks, p)
-	prefix := strings.Join(blocks, "\n\n") + "\n\n"
-	if !strings.Contains(p.Text, "\n\n---") || !(strings.HasPrefix(p.Text, ">") || strings.HasPrefix(p.Text, "[")) {
-		prefix += "---\n\n"
-	}
-	p.Text = prefix + p.Text
-	return nil
+	s.bind(blocks, p)
+	return blocks, nil
 }
 
 // Bind only after successful admission. Concurrent reads of one document share a handle.
-func (s *stateRouter) bind(refs []instanceRef, blocks []string, p *claude.Prompt) {
+func (s *stateRouter) bind(blocks []snapshotBlock, p *claude.Prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, r := range s.refs {
@@ -227,7 +234,8 @@ func (s *stateRouter) bind(refs []instanceRef, blocks []string, p *claude.Prompt
 			delete(s.refs, key)
 		}
 	}
-	for i, r := range refs {
+	for i := range blocks {
+		r := blocks[i].ref
 		key := ""
 		baseline := int64(-1)
 		for id, old := range s.refs {
@@ -251,8 +259,46 @@ func (s *stateRouter) bind(refs []instanceRef, blocks []string, p *claude.Prompt
 			r.version = max(r.version, baseline)
 		}
 		s.refs[key] = r
-		blocks[i] = "[" + r.title + " | Instance: " + key + " " + blocks[i]
+		blocks[i].key = key
 	}
+}
+
+func (r instanceRef) actions() []string {
+	var actions []string
+	if r.readable {
+		actions = append(actions, "state get")
+	}
+	if r.writable {
+		actions = append(actions, "state set")
+	}
+	if r.document != "" {
+		actions = append(actions, "js")
+	}
+	return actions
+}
+
+func (r instanceRef) cliActions(key, handler string) string {
+	commands := r.actions()
+	for i, action := range commands {
+		cmd := `"$MOE_CLI" ` + action + " " + key
+		switch action {
+		case "state set":
+			switch handler {
+			case markdownEditor:
+				cmd += ` '{"find":"short phrase"}'`
+			case textEditor:
+				cmd += ` '{"line":N}'`
+			case pdfReader:
+				cmd += ` '{"page":N}'`
+			default:
+				cmd += ` '<json>'`
+			}
+		case "js":
+			cmd += ` '<javascript>'`
+		}
+		commands[i] = cmd
+	}
+	return strings.Join(commands, " | ")
 }
 
 func (s *stateRouter) activate(controls map[string]int64) {

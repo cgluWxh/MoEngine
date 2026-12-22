@@ -104,13 +104,21 @@ func TestDocumentContext(t *testing.T) {
 	r.SetPathValue("id", event.ID)
 	w := httptest.NewRecorder()
 	h.states.reply(w, r)
-	if out := <-done; !strings.Contains(out, a.JSON) || strings.Contains(out, b.JSON) || !strings.Contains(out, "state set") || !strings.Contains(w.Body.String(), review) {
+	out := <-done
+	if !strings.Contains(out, a.JSON) || strings.Contains(out, b.JSON) || !strings.Contains(out, "state set") || !strings.Contains(w.Body.String(), review) {
 		t.Fatal(out, w.Body.String())
 	}
 	if len(h.states.refs) != 1 {
 		t.Fatal(h.states.refs)
 	}
-	for _, ref := range h.states.refs {
+	for key, ref := range h.states.refs {
+		lines := strings.Split(out, "\n")
+		last := lines[len(lines)-1]
+		for _, want := range []string{"main.pdf", `"$MOE_CLI" show`, "state get " + key, "state set " + key + ` '{"page":N}'`, "state=" + a.JSON} {
+			if !strings.Contains(last, want) {
+				t.Fatalf("tail -1 missing %q: %s", want, out)
+			}
+		}
 		if ref.session != review || ref.page != blank || ref.version != 4 {
 			t.Fatal(ref)
 		}

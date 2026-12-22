@@ -13,6 +13,7 @@ import (
 	"moengine/core/internal/cli"
 	"moengine/core/internal/lite"
 	"moengine/core/internal/manifest"
+	"moengine/core/internal/moeapi"
 )
 
 const publishUsage = `moe — Publish and manage hosted apps
@@ -95,6 +96,7 @@ Workspace
   moe context [--session UUID]    inspect workspace resources and live state on the sending page
   moe unhost <app>                remove a project from Lite without deleting data
   moe guide [topic]               start with moe guide lite for shared work
+  moe sdk                         inspect the browser SDK: moe sdk | grep -n -A 20 'function kv('
 
 Local persistent data
   moe kv ls|get|set|rm [key [json]] --local [--app name]
@@ -148,6 +150,12 @@ func run(args []string) error {
 		return runCheck(args[1:])
 	case "guide":
 		return runGuide(args[1:])
+	case "sdk":
+		if len(args) != 1 {
+			return errors.New("usage: moe sdk | grep -n -A 20 'function kv('")
+		}
+		_, err := fmt.Print(moeapi.ClientModule())
+		return err
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil

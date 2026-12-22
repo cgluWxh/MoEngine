@@ -107,26 +107,30 @@ func (h *hosts) contextCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	live := h.liveContext(r.Context(), q.Session, q.Page, resources, nil)
+	escape := strings.NewReplacer("\n", `\n`, "\r", `\r`)
 	for _, item := range resources {
-		fmt.Fprintf(&out, "\n%s", item.line)
+		line, open := escape.Replace(item.line), escape.Replace(item.open)
 		found := false
-		for _, key := range item.keys {
+		for i, key := range item.keys {
 			if snapshot, ok := live[key]; ok {
-				fmt.Fprintf(&out, "\n%s", snapshot)
+				label := line
+				if i > 0 {
+					label += " (standalone)"
+				}
+				fmt.Fprintf(&out, "\n%s | %s%s", label, snapshot, open)
 				found = true
 			}
 		}
 		if !found {
-			out.WriteString("\nLive state unavailable on the originating page.")
+			fmt.Fprintf(&out, "\n%s | Live state unavailable on the originating page.%s", line, open)
 		}
 	}
-	out.WriteString(live[""])
 	respond(w, map[string]string{"text": out.String()})
 }
 
 type contextResource struct {
-	line, title string
-	keys        []string
+	line, title, handler, open string
+	keys                       []string
 }
 
 func (h *hosts) contextResources(session string, out *strings.Builder) ([]contextResource, error) {
@@ -164,7 +168,7 @@ func (h *hosts) contextResources(session string, out *strings.Builder) ([]contex
 	}
 	var result []contextResource
 	for _, t := range items {
-		item := contextResource{title: t.Title, line: "Unavailable: " + t.Title}
+		item := contextResource{title: t.Title, handler: t.Handler, line: "Unavailable: " + t.Title}
 		if !t.Unavailable {
 			path, target := t.Name, t.Name
 			if t.Handler != "" {
@@ -190,9 +194,10 @@ func (h *hosts) contextResources(session string, out *strings.Builder) ([]contex
 				}
 				t.Title = "Bound: " + t.Title
 			}
-			item.line = fmt.Sprintf(`%s: %s | Open: "$MOE_CLI" show %s`, t.Title, path, shellPath(target))
+			item.line = t.Title + ": " + path
+			item.open = ` | Open: "$MOE_CLI" show ` + shellPath(target)
 			if t.Handler == textEditor {
-				item.line += " --with builtin:text"
+				item.open += " --with builtin:text"
 			}
 			item.keys = []string{t.Resource}
 			if t.DefaultData {

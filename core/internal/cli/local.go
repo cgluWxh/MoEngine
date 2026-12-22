@@ -55,7 +55,7 @@ func (c *Client) SetState(ctx context.Context, session, ref, patch string) error
 	if err := c.call(ctx, "POST", "/api/lite/state", map[string]any{"session": session, "ref": ref, "page": os.Getenv("MOE_CHAT_PAGE"), "patch": json.RawMessage(patch)}, nil); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintln(c.Out, "Command Executed")
+	_, err := fmt.Fprintf(c.Out, "Applied | ref=%s\n", ref)
 	return err
 }
 func (c *Client) ResolveLocal(ctx context.Context, name string) (string, error) {

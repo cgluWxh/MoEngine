@@ -55,6 +55,60 @@ func TestDocumentShowHints(t *testing.T) {
 	}
 }
 
+func TestMarkdownShowSingleLine(t *testing.T) {
+	home := canonicalTempDir(t)
+	db, err := openDB(filepath.Join(home, "lite.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := os.WriteFile(filepath.Join(home, "复习计划.md"), []byte("# 复习"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := &hosts{store: metadata{db, home}, states: newStateRouter(), workspace: func(string) string { return home }}
+	stream, closePage := h.states.connect(testID)
+	defer closePage()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		body := `{"session":"` + testID + `","page":"` + testID + `","name":"复习计划.md"}`
+		h.showCommand(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		done <- w
+	}()
+	select {
+	case b := <-stream:
+		var event struct{ ID string }
+		if err := json.Unmarshal(b, &event); err != nil {
+			t.Fatal(err)
+		}
+		snap := stateSnapshot{Instance: testID, Document: testID, Description: "one\ntwo", Writable: true, JSON: "{\n  \"section\": [\"a  b\"]\n}"}
+		body, _ := json.Marshal(patchReply{Page: testID, Snapshot: &snap})
+		r := httptest.NewRequest("POST", "/", strings.NewReader(string(body)))
+		r.SetPathValue("id", event.ID)
+		h.states.reply(httptest.NewRecorder(), r)
+	case w := <-done:
+		t.Fatal(w.Body.String())
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing show event")
+	}
+	w := <-done
+	var result struct{ Message string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(h.states.refs) != 1 {
+		t.Fatal(w.Body.String())
+	}
+	line := result.Message
+	if strings.ContainsAny(line, "\r\n") || strings.Contains(line, " REF") || strings.Contains(line, `"$MOE_CLI" js`) {
+		t.Fatal(line)
+	}
+	for key := range h.states.refs {
+		for _, want := range []string{"Opened: 复习计划.md", "ref=" + key, "state get " + key, "state set " + key + ` '{"find":`, `state={"section":["a  b"]}`} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("missing %q in %s", want, line)
+			}
+		}
+	}
+}
+
 func TestRefreshStagesWithoutPatching(t *testing.T) {
 	home := t.TempDir()
 	db, err := openDB(filepath.Join(home, "lite.db"))

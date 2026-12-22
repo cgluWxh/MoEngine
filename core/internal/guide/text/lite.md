@@ -16,7 +16,9 @@ If the user asks “Why is this happening?”, look for a selection or state sna
 
 JavaScript operates the user's live app, even without Shared State. It can have lasting effects. Return only what you need; large results go to local files. Don't bypass a stale patch with JS or assume a timeout means nothing happened.
 
-Keep Shared State small: snapshots travel with messages and `context` can return many together. Share current choices and a few key results, not histories or datasets. Inspect details on demand. The SDK is served by Lite; import it in a module script, not from disk:
+Keep Shared State small: snapshots travel with messages and `context` can return many together. Share current choices and a few key results, not histories or datasets. Inspect details on demand.
+
+`/_moe/client.mjs` is a URL served from the embedded SDK, not a file to locate on disk. To inspect a method, filter the module source, e.g. `"$MOE_CLI" sdk | grep -n -A 20 'function kv('`. Import it in a module script:
 
 ```js
 import { createClient } from '/_moe/client.mjs'
@@ -72,7 +74,7 @@ Reading together is different from summarizing a document for someone. Give the 
 
 ## 4. Build a small tool
 
-Even single-file apps can use browser APIs directly, including Web Serial, WebUSB, Web Bluetooth, camera, microphone, clipboard and location. Check support and request device access from a user gesture. Devices belong to the browser, not the remote server. Trusted CDN scripts are allowed and run with the app's privileges.
+Unlike chat and Markdown, HTML apps must load their own math renderer if needed. Even single-file apps can use browser APIs directly, including Web Serial, WebUSB, Web Bluetooth, camera, microphone, clipboard and location. Check support and request device access from a user gesture. Devices belong to the browser, not the remote server. Trusted CDN scripts are allowed and run with the app's privileges.
 
 For a simulation, exercise, comparison, or visualization, prefer one self-contained HTML file with a descriptive, unused name. No manifest, server, or project setup is needed. Even a tool used once can be worthwhile.
 

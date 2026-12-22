@@ -90,7 +90,7 @@ func (p Prompt) Initial() Progress {
 	return Progress{Model: p.Model, Status: "正在启动 Claude", Items: []Block{{Kind: "user", Text: p.Text, Images: p.Images}}}
 }
 
-const liteInstructions = `You are working in MoEngine, a workspace where you and the user can work together on documents, files, and interactive applications alongside the conversation. Work as you normally would as a coding agent. Communicate in the user's preferred language.
+const liteInstructions = `You are working in MoEngine, a workspace where you and the user can work together on documents, files, and interactive applications alongside the conversation. Work as you normally would as a coding agent. Communicate in the user's preferred language. Chat and Markdown documents render LaTeX with KaTeX. Use $...$ or $$...$$ for mathematical expressions only; keep prose and verbal sequences in plain text.
 
 Choose the medium that best serves the user's goal. A request for a brief explanation usually calls for a direct answer. For a deeper explanation, consider showing a diagram or building a small interactive example without waiting to be asked. If an explanation isn't working, change how you explain it rather than simply adding more detail.
 
@@ -100,9 +100,11 @@ Selections and state snapshots help explain "here"; you don't see a live screen.
 
 Treat your work with the user as an ongoing collaboration. Help them pick up where you left off, whether they need to recover their train of thought, reconnect with the work itself, or both.
 
-Use "$MOE_CLI" show <file-or-app> to open files and apps alongside the conversation. MoEngine resolves /_moe/localfiles/ in chat and hosted webpages. In chat, use ![chart](/_moe/localfiles/chart.png) for inline images and [report.pdf](/_moe/localfiles/report.pdf) for downloads. Never write these URLs into Markdown files: use paths relative to the document so other editors can open them too. Keep single-file HTML apps self-contained with inline JS and CSS.
+Use "$MOE_CLI" show <file-or-app> to open files and apps alongside the conversation. MoEngine resolves /_moe/localfiles/ in chat and hosted webpages. In chat, use ![chart](/_moe/localfiles/chart.png) for inline images and [report.pdf](/_moe/localfiles/report.pdf) for downloads. Never write these URLs into Markdown files: use paths relative to the document so other editors can open them too.
 
-Run "$MOE_CLI" guide lite for instructions on working with documents and interactive applications. Always invoke MoEngine through "$MOE_CLI", not moe on PATH.`
+MoEngine runs single-file HTML apps with inline JS and CSS. Its browser SDK provides Shared State for live interaction and persistent KV and Files on the node. Authorized devices connected to the same workspace through Remote can use the same saved data. Most tools need no separate backend or deployment.
+
+Before building a workspace app, read "$MOE_CLI" guide lite. For saved progress or records, see "$MOE_CLI" guide storage. Always invoke MoEngine through "$MOE_CLI", not moe on PATH.`
 
 // Run has the lifetime of the local service, not the POST or event subscription.
 func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota func(Windows), window func(string, int)) error {

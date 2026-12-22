@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"moengine/core/internal/lite/claude"
 )
 
 func (h *hosts) getState(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +34,7 @@ func (h *hosts) getState(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]string{"text": text})
 }
 
-const replacementNotice = "Instance replaced. Command not executed. Review the current state; if still appropriate, use the new ref directly.\n"
+const replacementNotice = "Instance replaced. Command not executed. Review the current state; if still appropriate, use the new ref directly. | "
 
 // Resolve only the same authorized resource on the original page. Never forward the command.
 func (h *hosts) currentInstance(ctx context.Context, ref instanceRef) (string, bool) {
@@ -50,7 +48,7 @@ func (h *hosts) currentInstance(ctx context.Context, ref instanceRef) (string, b
 		if t.Unavailable || (t.Resource != ref.resource && !(t.DefaultData && "app:"+t.ProjectID == ref.resource)) {
 			continue
 		}
-		items := []contextResource{{title: t.Title, keys: []string{ref.resource}}}
+		items := []contextResource{{title: t.Title, handler: t.Handler, keys: []string{ref.resource}}}
 		target := instanceQuery{ref: ref}
 		text := h.liveContext(ctx, ref.session, ref.page, items, &target)[ref.resource]
 		return text, text != "" && target.replaced
@@ -78,14 +76,14 @@ func (h *hosts) liveContext(ctx context.Context, session, page string, items []c
 	if s == nil || !validID.MatchString(page) {
 		return nil
 	}
-	allowed := map[string]string{}
+	allowed := map[string]contextResource{}
 	for _, item := range items {
 		for i, key := range item.keys {
-			title := item.title
+			entry := item
 			if i > 0 {
-				title += " (standalone)"
+				entry.title += " (standalone)"
 			}
-			allowed[key] = title
+			allowed[key] = entry
 		}
 	}
 	if len(allowed) == 0 {
@@ -128,11 +126,10 @@ func (h *hosts) liveContext(ctx context.Context, session, page string, items []c
 	}
 	out := map[string]string{}
 	seen := map[string]bool{}
-	var actions capabilities
 	remaining := 12 << 20
 	for _, item := range result.Snapshots {
 		a := item.State
-		title, ok := allowed[item.Resource]
+		entry, ok := allowed[item.Resource]
 		if !ok || a.Page != page || seen[a.Instance] || out[item.Resource] != "" || len(a.JSON) > remaining || len(accepted) >= 64 {
 			continue
 		}
@@ -143,20 +140,22 @@ func (h *hosts) liveContext(ctx context.Context, session, page string, items []c
 			}
 			a.Reloaded = a.Reloaded || target.replaced
 		}
-		a.Title = title
+		a.Title = entry.title
 		a.Resource = item.Resource
-		var p claude.Prompt
-		if err := s.admit(session, []stateSnapshot{a}, &p, nil); err != nil {
+		if entry.handler != "" {
+			a.Document = ""
+		}
+		line, err := s.receipt(session, a, entry.handler, "")
+		if err != nil {
 			continue
 		}
-		actions.include(a)
 		remaining -= len(a.JSON)
 		seen[a.Instance] = true
 		accepted = append(accepted, a.Instance)
-		out[item.Resource] = strings.TrimSuffix(p.Text, "\n\n---\n\n")
-	}
-	if target == nil && len(out) > 0 {
-		out[""] = actions.footer()
+		if target != nil {
+			line = strings.Join(strings.Fields(entry.title), " ") + " | " + line
+		}
+		out[item.Resource] = line
 	}
 	return out
 }

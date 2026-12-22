@@ -138,7 +138,7 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 		timeout()
 	case result := <-replies:
 		if result.Error != "" {
-			commandError(w, "Request recorded; state unconfirmed. Browser report: "+claude.Short(result.Error, 200), 409)
+			commandError(w, "Request recorded; state unconfirmed. Browser report: "+claude.Short(strings.Join(strings.Fields(result.Error), " "), 200), 409)
 			return
 		}
 		if q.Refresh {
@@ -149,10 +149,8 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 			respond(w, map[string]string{"message": refreshNotice + " Initial values staged for this update only, subject to the new app's writable fields."})
 			return
 		}
-		msg := "Opened: " + target.tab.Title
-		if hint := documentHint(target.tab.Handler, false, target.hasState); hint != "" {
-			msg += "\n" + hint
-		}
+		msg := "Opened: " + strings.Join(strings.Fields(target.tab.Title), " ")
+		hint := documentHint(target.tab.Handler, false, target.hasState)
 		if a := result.Snapshot; a != nil {
 			a.Page = q.Page
 			a.Resource = target.tab.Resource
@@ -160,17 +158,17 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 				a.Document = ""
 			}
 			a.Title = target.tab.Title
-			var prompt claude.Prompt
-			if err := s.admit(q.Session, []stateSnapshot{*a}, &prompt, nil); err != nil {
+			line, err := s.receipt(q.Session, *a, target.tab.Handler, hint)
+			if err != nil {
 				commandError(w, err.Error(), 400)
 				return
 			}
-			var actions capabilities
-			actions.include(*a)
-			msg += "\n" + strings.TrimSuffix(prompt.Text, "\n\n---\n\n") + actions.footer()
+			msg += " | " + line
 		} else if len(q.State) > 0 {
 			commandError(w, "Opened, but the app did not confirm the initial state.", 409)
 			return
+		} else if hint != "" {
+			msg += " | " + hint
 		}
 		respond(w, map[string]string{"message": msg})
 	}
