@@ -18,7 +18,7 @@ func TestDocumentRefreshKeepsPresentation(t *testing.T) {
 	}
 	defer db.Close()
 	h := &hosts{store: metadata{db, home}, workspace: func(string) string { return home }}
-	for _, name := range []string{"report.pdf", "notes.md", "notes.markdown"} {
+	for _, name := range []string{"report.pdf", "notes.md", "notes.markdown", "results.typ", "no_extension"} {
 		if err := os.WriteFile(filepath.Join(home, name), []byte("draft"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -38,6 +38,20 @@ func TestDocumentRefreshKeepsPresentation(t *testing.T) {
 	h.showCommand(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
 	if tab := h.panel(testID); w.Code != 200 || tab.Refresh || tab.Name != "report.pdf" || !strings.Contains(w.Body.String(), "No originating browser") {
 		t.Fatal(tab, w.Code, w.Body.String())
+	}
+}
+
+func TestDocumentShowHints(t *testing.T) {
+	for handler, field := range map[string]string{textEditor: `"line"`, pdfReader: `"page"`} {
+		if hint := documentHint(handler, false, false); !strings.Contains(hint, "--state") || !strings.Contains(hint, field) {
+			t.Fatal(hint)
+		}
+		if hint := documentHint(handler, false, true); strings.Contains(hint, "--state") || hint == "" {
+			t.Fatal(hint)
+		}
+	}
+	if hint := documentHint(markdownEditor, false, false); !strings.Contains(hint, "Milkdown") || !strings.Contains(hint, `"find"`) {
+		t.Fatal(hint)
 	}
 }
 

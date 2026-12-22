@@ -30,7 +30,7 @@ import { AppPanel } from './AppPanel'
 import { Conversation } from './Conversation'
 import { QuoteLayer } from './AttachmentCards'
 import { builtinApps, BuiltinRows } from './BuiltinApps'
-import { beginDiscussion, showResource, stageRefresh, type ShowRequest } from './shared'
+import { useSelectedResource, beginDiscussion, showResource, stageRefresh, type ShowRequest } from './shared'
 import { WorkspaceWindow } from './WorkspaceWindow'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { RelatedActions } from './NewTask'
@@ -181,6 +181,7 @@ export function Workbench({ core, route, surface, list }: Props) {
   const current = overview?.items.find((s) => s.id === id)
   const scope = current?.scope || id
   const active = items.find((t) => t.resource === view.active && !t.unavailable)
+  useSelectedResource(active?.resource ?? '')
   const tabs = view.open.flatMap((k) => items.filter((t) => t.resource === k && !t.unavailable))
   const [windowScope, inspect] = useState('')
   function workspace(key: string) {

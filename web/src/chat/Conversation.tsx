@@ -6,7 +6,7 @@ import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
 import { StateCards } from './StateCards'
-import { consume, readState, stateBaseline, useStates, type Snapshot } from './shared'
+import { consume, readResources, stateBaseline, useStates, type Snapshot } from './shared'
 import { draftParts, pack, prepareParts, serialize } from './attachments'
 import { useDraft } from './useDraft'
 import { useConversation } from './useConversation'
@@ -102,7 +102,7 @@ export function Conversation({
     try {
       const states: Snapshot[] = []
       if (!compact) {
-        const results = await Promise.allSettled(liveStates.map(readState))
+        const results = await readResources(liveStates, false, id)
         const errors: string[] = []
         results.forEach((r, i) => {
           if (r.status === 'fulfilled') states.push(r.value)

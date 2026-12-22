@@ -28,11 +28,31 @@
     state,
     callback,
     version = 0,
+    controlVersion = 0,
     announced = false
   const proxies = new WeakMap(),
     originals = new WeakMap()
-  function changed() {
+  // Track writable subtrees, including objects also reached via a read-only alias.
+  // Scalar simulation ticks never traverse or serialize the state.
+  let controls = new WeakSet()
+  function track(value) {
+    if (!value || typeof value !== 'object' || controls.has(value)) return
+    controls.add(value)
+    for (const child of Object.values(value)) track(child)
+  }
+  function indexControls() {
+    controls = new WeakSet()
+    if (callback && writable) for (const key of writable) track(raw[key])
+  }
+  function changed(target, key, old, value) {
     version++
+    if (callback && (!writable || (target === raw ? writable.includes(key) : controls.has(target)))) {
+      controlVersion++
+      if (writable) {
+        if (old && typeof old === 'object') indexControls()
+        else track(value)
+      }
+    }
     if (!announced) {
       announced = true
       post('dirty', { version })
@@ -48,15 +68,16 @@
       },
       set(target, key, value) {
         value = originals.get(value) ?? value
-        const different = !Object.hasOwn(target, key) || !Object.is(target[key], value)
+        const old = target[key]
+        const different = !Object.hasOwn(target, key) || !Object.is(old, value)
         const ok = Reflect.set(target, key, value)
-        if (ok && different) changed()
+        if (ok && different) changed(target, key, old, value)
         return ok
       },
       deleteProperty(target, key) {
-        const had = Object.hasOwn(target, key)
+        const had = Object.hasOwn(target, key), old = target[key]
         const ok = Reflect.deleteProperty(target, key)
-        if (ok && had) changed()
+        if (ok && had) changed(target, key, old)
         return ok
       },
     })
@@ -73,8 +94,10 @@
       return {
         instance,
         version,
+        controlVersion,
         json,
         description,
+        fields: callback && writable ? writable.join(', ').slice(0,160) : undefined,
         writable: !!callback && (!writable || writable.length > 0),
       }
     } catch {
@@ -101,6 +124,7 @@
         Object.assign(raw, launch.patch)
         launch.applied = true
       }
+      indexControls()
       state = wrap(raw)
       post('registered', { applied: launch?.applied, refresh: launch?.refresh })
       return state
@@ -125,8 +149,8 @@
     if (m.op !== 'patch') return
     if (!callback) return reply({ error: 'The running page exposes read-only state.' })
     if (Date.now() > m.deadline) return reply({ error: 'Patch delivery timed out before application.' })
-    if (m.version !== version)
-      return reply({ error: 'State changed since the snapshot. Do not retry the stale patch.' })
+    if (m.version !== controlVersion)
+      return reply({ error: 'Writable state changed. Use state get before deciding whether to edit.' })
     const patch = m.patch
     if (!allowed(patch)) {
       const unsupported = Object.keys(patch ?? {}).filter((key) => !writable?.includes(key))
@@ -134,20 +158,49 @@
     }
     try {
       Object.assign(raw, patch)
+      indexControls()
+      const appliedControl = ++controlVersion
       version++
       announced = false
       const applied = version
       callback(state)
-      reply({ version: applied })
+      reply({ version: applied, controlVersion: appliedControl })
     } catch (err) {
       post('dirty', { version: ++version })
       reply({ error: 'State updated but the app callback failed. Check the app before further changes.' })
       throw err
     }
   })
-  post('ready')
+  // A private port lives only for this document. Never accept code on window.message.
+  const bridge = new MessageChannel()
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
+  bridge.port1.onmessage = async ({ data, ports }) => {
+    const reply = ports[0]
+    if (!reply) return
+    try {
+      if (Date.now() >= data.deadline) throw Error('Request expired before execution.')
+      let run
+      try {
+        run = new AsyncFunction(`"use strict"; return (\n${data.code.trimEnd().replace(/;$/, '')}\n)`)
+      } catch (error) {
+        // Retry compilation only. Never retry a script after it has started.
+        if (!(error instanceof SyntaxError)) throw error
+        run = new AsyncFunction(`"use strict";\n${data.code}\n`)
+      }
+      const value = await run.call(window)
+      const result = JSON.stringify(value === undefined ? 'Command Executed' : value)
+      if (typeof result !== 'string') throw Error('Result is not JSON serializable.')
+      if (new TextEncoder().encode(result).length > 4194304) throw Error('Executed; result exceeds 4 MiB.')
+      reply.postMessage({ result })
+    } catch (error) {
+      reply.postMessage({ error: String(error).slice(0, 1200) })
+    } finally {
+      reply.close()
+    }
+  }
+  parent.postMessage({ type: 'moe.state.v1', instance, op: 'ready' }, host, [bridge.port2])
   addEventListener('load', () => post('loaded'))
-  addEventListener('pagehide', () => post('closed'))
+  addEventListener('pagehide', () => { bridge.port1.close(); post('closed') })
   // Explicit selection is local until the person clicks the action. No DOM or
   // application state is sent while the selection handles are moving.
   let popup

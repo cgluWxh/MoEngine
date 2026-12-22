@@ -179,20 +179,25 @@ func (h *hosts) openNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root, name, ok := h.nodePath(q.Path)
-	if !ok || q.Handler == "" || fileHandler(name) != q.Handler {
+	if !ok || q.Handler == "" || fileHandler(name) != q.Handler && (q.Handler != textEditor || fileHandler(name) == pdfReader) {
 		http.Error(w, "文件或打开方式不可用", 400)
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	t, err := h.presentation(root, filepath.Join(root, name))
-	if err != nil || t.Handler != q.Handler {
-		http.Error(w, "文件已移动或不可读", 404)
+	t, err := h.presentationWith(root, filepath.Join(root, name), q.Handler)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
 		return
 	}
 	// Reuse the exact running resource (including one originally shown by AI).
+	var original presentation
 	for _, id := range q.Open {
-		if old, ok := h.findTab(id); ok && old.Handler == q.Handler && filepath.Join(old.Root, old.Name) == filepath.Join(root, name) {
+		if old, ok := h.findTab(id); ok && old.Handler != "" && filepath.Join(old.Root, old.Name) == filepath.Join(root, name) {
+			if old.Handler != q.Handler {
+				original = old
+				break
+			}
 			respond(w, map[string]string{"resource": old.Resource})
 			return
 		}
@@ -204,10 +209,17 @@ func (h *hosts) openNode(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var scope, resource string
-	err = tx.QueryRow(`SELECT r.scope FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id WHERE r.asset=? AND i.origin='' ORDER BY i.seq DESC LIMIT 1`, t.AppID).Scan(&scope)
-	if err == sql.ErrNoRows {
-		scope = uuid.NewString()
-		err = nil
+	if original.Resource != "" {
+		scope = original.Scope
+		t.Root = original.Root
+		t.Name = original.Name
+		t.AppID = original.AppID
+	} else {
+		err = tx.QueryRow(`SELECT r.scope FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id WHERE r.asset=? AND i.origin='' ORDER BY i.seq DESC LIMIT 1`, t.AppID).Scan(&scope)
+		if err == sql.ErrNoRows {
+			scope = uuid.NewString()
+			err = nil
+		}
 	}
 	if err == nil {
 		err = recordShow(tx, scope, "", t, false)
@@ -215,7 +227,7 @@ func (h *hosts) openNode(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		// A reserved scope is not a conversation. Empty origin distinguishes a
 		// user-opened file until an actual discussion is created.
-		err = tx.QueryRow(`UPDATE presentation_intents SET origin='',source='' WHERE id=? RETURNING resource`, t.ID).Scan(&resource)
+		err = tx.QueryRow(`UPDATE presentation_intents SET origin=?,source=? WHERE id=? RETURNING resource`, original.Origin, original.Origin, t.ID).Scan(&resource)
 	}
 	if err == nil {
 		err = tx.Commit()

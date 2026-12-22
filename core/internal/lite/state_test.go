@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,36 +13,100 @@ import (
 	"moengine/core/internal/lite/claude"
 )
 
+func TestStableInstanceControl(t *testing.T) {
+	s := newStateRouter()
+	snap := stateSnapshot{Page: testID, Instance: testID, Resource: "game", JSON: `{"generation":90}`, Version: 90, Writable: true}
+	observe := func(session string, n int64, queued bool) (string, claude.Prompt) {
+		t.Helper()
+		snap.ControlVersion = &n
+		p := claude.Prompt{}
+		if queued {
+			p.CID = testID
+		}
+		if err := s.admit(session, []stateSnapshot{snap}, &p, nil); err != nil {
+			t.Fatal(err)
+		}
+		for id := range s.refs {
+			if strings.Contains(p.Text, "Instance: "+id) {
+				return id, p
+			}
+		}
+		t.Fatal(p.Text)
+		return "", p
+	}
+	id, _ := observe(testID, 0, false)
+	snap.Version = 120
+	same, q := observe(testID, 2, true)
+	if same != id || s.refs[id].version != 0 {
+		t.Fatal("queued snapshot changed active controls")
+	}
+	s.activate(q.Controls)
+	if s.refs[id].version != 2 {
+		t.Fatal("queued controls not activated")
+	}
+	same, _ = observe(testID, 1, false)
+	if same != id || s.refs[id].version != 2 {
+		t.Fatal("late read regressed controls")
+	}
+	other, _ := observe("another", 3, false)
+	if other == id {
+		t.Fatal("different session reused reference")
+	}
+	snap.Instance = "12345678-1234-4567-8000-123456789012"
+	fresh, _ := observe(testID, 0, false)
+	if fresh == id {
+		t.Fatal("reloaded document reused reference")
+	}
+}
+
+func resultTempDir(t *testing.T) string {
+	dir := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, dir)
+	}
+	return dir
+}
+
 func TestSharedRoute(t *testing.T) {
 	s := newStateRouter()
-	home := t.TempDir()
+	dir := resultTempDir(t)
 	snap := stateSnapshot{Page: testID, Instance: testID, Version: 3, JSON: `{"x":1}`, Title: "PID"}
 	p := claude.Prompt{Text: "question"}
-	if err := s.admit(home, testID, []stateSnapshot{snap}, &p, nil); err != nil || len(s.refs) != 0 || !strings.Contains(p.Text, snap.JSON) {
+	if err := s.admit(testID, []stateSnapshot{snap}, &p, nil); err != nil || len(s.refs) != 1 || !strings.Contains(p.Text, snap.JSON) {
 		t.Fatal(p, err)
+	}
+	for _, ref := range s.refs {
+		if !ref.readable || ref.writable {
+			t.Fatal(ref)
+		}
 	}
 	snap.Writable = true
 	snap.JSON = `{"large":"` + strings.Repeat("x", 17000) + `"}`
-	if err := s.admit(home, testID, []stateSnapshot{snap}, &p, nil); err != nil || len(s.refs) != 1 || len(p.Text) > 1000 {
+	if err := s.admit(testID, []stateSnapshot{snap}, &p, nil); err != nil || len(s.refs) != 1 || len(p.Text) > 1000 {
 		t.Fatal(err)
 	}
-	files, _ := filepath.Glob(filepath.Join(home, ".moe", "attachments", testID, "*.json"))
+	files, _ := filepath.Glob(filepath.Join(dir, "moe-state-*.json"))
 	if len(files) != 1 {
 		t.Fatal(files)
+	}
+	if st, err := os.Stat(files[0]); err != nil || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
+		t.Fatal(st, err)
 	}
 	if data, err := os.ReadFile(files[0]); err != nil || string(data) != snap.JSON {
 		t.Fatal(err)
 	}
 	var key string
-	for k := range s.refs {
-		key = k
+	for k, ref := range s.refs {
+		if ref.writable {
+			key = k
+		}
 	}
-	if !strings.Contains(p.Text, "state set "+key) {
+	if !strings.Contains(p.Text, "Instance: "+key+" (state get, state set)") {
 		t.Fatal(p.Text)
 	}
 	call := func(session string) int {
 		w := httptest.NewRecorder()
-		s.set(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"session":"`+session+`","ref":"`+key+`","patch":{"x":2}}`)))
+		(&hosts{states: s}).setState(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"session":"`+session+`","page":"`+testID+`","ref":"`+key+`","patch":{"x":2}}`)))
 		return w.Code
 	}
 	stream, closePage := s.connect(testID)

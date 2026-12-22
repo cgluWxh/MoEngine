@@ -23,7 +23,7 @@ import { toast } from '@/ui/toast'
 import { acceptRefresh, hasInitial } from './shared'
 import { browserPermissions } from '@/layout/browserPermissions'
 import { BuiltinView } from './BuiltinApps'
-import { canCloseDocument } from './DocumentView'
+import { canCloseDocument, unsaved } from './DocumentView'
 import { api } from '@/api/client'
 import { downloadURL, message, type Presentation } from './client'
 import './panel.css'
@@ -44,7 +44,12 @@ interface Props {
 
 // Keep the same iframe across text deltas, KV writes and repeated presentations.
 // A new one-use grant is only needed when the frame itself is mounted or refreshed.
-function AppFrame({ panel, ask, notices }: Pick<Props, 'panel' | 'ask'> & { notices: AppNotices }) {
+function AppFrame({
+  panel,
+  ask,
+  notices,
+  reloaded,
+}: Pick<Props, 'panel' | 'ask'> & { notices: AppNotices; reloaded: boolean }) {
   const { name, title, appId } = panel
   const frame = useRef<HTMLIFrameElement>(null)
   const [launchID] = useState(panel.id)
@@ -66,14 +71,14 @@ function AppFrame({ panel, ask, notices }: Pick<Props, 'panel' | 'ask'> & { noti
   if (!src) return <p className="z-loading">{error || '正在打开应用…'}</p>
   return (
     <>
-      <ComposerBridge frame={frame} origin={new URL(src).origin} host={ask} panel={panel} />
-      <iframe
-        ref={frame}
-        title={title}
-        src={src}
-        referrerPolicy="no-referrer"
-        allow={browserPermissions}
+      <ComposerBridge
+        reloaded={reloaded}
+        frame={frame}
+        origin={new URL(src).origin}
+        host={ask}
+        panel={panel}
       />
+      <iframe ref={frame} title={title} src={src} referrerPolicy="no-referrer" allow={browserPermissions} />
     </>
   )
 }
@@ -90,10 +95,15 @@ function TabContent({
   const [loaded, setLoaded] = useState(active ? panel.id : '')
   const [reload, setReload] = useState(0)
   const previous = useRef(refreshID)
+  const [opened, setOpened] = useState(panel)
+  useEffect(() => {
+    if (panel.handler !== opened.handler && !unsaved.has(panel.resource)) setOpened(panel)
+  }, [panel, opened.handler])
   useEffect(() => {
     if (previous.current !== refreshID) {
       previous.current = refreshID
       setLoaded(panel.id)
+      setOpened(panel)
       setReload((n) => n + 1)
     }
   }, [refreshID, panel.id])
@@ -104,9 +114,24 @@ function TabContent({
   return (
     <div className="tab-content" hidden={!active}>
       {panel.handler || panel.markdown ? (
-        <BuiltinView key={reload} panel={panel} active={active} />
+        <>
+          {opened.handler !== panel.handler && unsaved.has(panel.resource) && (
+            <button
+              onClick={() => {
+                if (canCloseDocument(panel.resource)) setOpened(panel)
+              }}
+            >
+              当前文件有未保存修改，放弃并切换打开方式…
+            </button>
+          )}
+          <BuiltinView
+            key={reload}
+            panel={opened.handler === panel.handler ? panel : opened}
+            active={active}
+          />
+        </>
       ) : (
-        <AppFrame key={reload} panel={panel} ask={ask} notices={notices} />
+        <AppFrame key={reload} reloaded={reload > 0} panel={panel} ask={ask} notices={notices} />
       )}
     </div>
   )
@@ -137,6 +162,12 @@ export function AppPanel({
       toast.error(e)
     }
   }
+  const [, setRevision] = useState(0)
+  useEffect(() => {
+    const update = () => setRevision((n) => n + 1)
+    window.addEventListener('moe.documentDirty', update)
+    return () => window.removeEventListener('moe.documentDirty', update)
+  }, [])
   const [refreshes, setRefreshes] = useState<Record<string, number>>({})
   function refresh(t: Presentation) {
     if (!canCloseDocument(t.resource)) return
@@ -197,6 +228,7 @@ export function AppPanel({
                   {t.projectId && tabs.some((other) => other !== t && other.projectId === t.projectId)
                     ? `${t.standalone ? '默认' : t.scope?.slice(0, 8)} · ${t.title}`
                     : t.title}
+                  {unsaved.has(t.resource) ? ' *' : ''}
                 </span>
               </button>
               {notices.failed(t) && (
@@ -276,16 +308,25 @@ export function AppPanel({
       {tabs
         .slice()
         .sort((a, b) => a.resource.localeCompare(b.resource))
-        .map((t) => (
-          <TabContent
-            key={t.resource}
-            panel={t}
-            ask={askFor(t)}
-            notices={notices}
-            active={visible && active.id === t.id}
-            refreshID={refreshes[t.resource] ?? 0}
-          />
-        ))}
+        .map((t) => {
+          const first = t.fileKey && t.handler !== 'builtin:pdf' && tabs.find((x) => x.fileKey === t.fileKey)
+          if (first && first.resource !== t.resource)
+            return (
+              <div key={t.resource} hidden={active.id !== t.id} className="tab-content">
+                <button onClick={() => select(first.resource)}>该文件已在其他任务中打开，切换到原标签</button>
+              </div>
+            )
+          return (
+            <TabContent
+              key={t.resource}
+              panel={t}
+              ask={askFor(t)}
+              notices={notices}
+              active={visible && active.id === t.id}
+              refreshID={refreshes[t.resource] ?? 0}
+            />
+          )
+        })}
     </aside>
   )
 }

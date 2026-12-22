@@ -50,7 +50,9 @@ export async function createEditor(
     timer = window.setTimeout(() => {
       timer = undefined
       if (!width) return
-      for (const image of view.dom.querySelectorAll<HTMLImageElement>('.milkdown-image-block .image-wrapper > img')) {
+      for (const image of view.dom.querySelectorAll<HTMLImageElement>(
+        '.milkdown-image-block .image-wrapper > img',
+      )) {
         if (image.complete && image.naturalWidth) image.dispatchEvent(new Event('load'))
       }
     }, 80)
@@ -67,8 +69,68 @@ export async function createEditor(
       if (!editor.readonly && previous !== view.state.doc) changed(!view.state.doc.eq(saved))
     },
   })
+  const scroller = root.closest<HTMLElement>('.panel-doc')!
+  // Index immutable document versions once, not the entire DOM on every scroll.
+  let indexed: typeof saved | undefined
+  const headings: { pos: number; path: string[] }[] = []
+  function section(cursor = false) {
+    const { doc, selection } = view.state
+    if (indexed !== doc) {
+      headings.length = 0
+      const path: string[] = []
+      doc.descendants((node, pos) => {
+        if (node.type.name === 'heading') {
+          path.length = Number(node.attrs.level) - 1
+          path.push(node.textContent.trim())
+          headings.push({ pos, path: path.filter(Boolean) })
+        }
+        return !node.isTextblock
+      })
+      indexed = doc
+    }
+    const limit = scroller.getBoundingClientRect().top + Math.min(90, scroller.clientHeight * 0.2)
+    let low = 0,
+      high = headings.length
+    while (low < high) {
+      const mid = (low + high) >>> 1,
+        pos = headings[mid].pos
+      if (cursor ? pos <= selection.head : view.coordsAtPos(pos + 1).top <= limit) low = mid + 1
+      else high = mid
+    }
+    return headings[low - 1]?.path ?? []
+  }
+  let flash: Animation | undefined
   return {
+    section,
+    locate(patch: unknown) {
+      const find = (patch as { find?: unknown })?.find
+      if (typeof find !== 'string' || !find.trim() || Object.keys(patch as object).length !== 1)
+        throw Error('Expected {"find":"heading or phrase"}')
+      const needle = find.trim().replace(/\s+/g, ' ')
+      let found: HTMLElement | undefined
+      view.state.doc.descendants((node, pos) => {
+        if (found) return false
+        if (!node.isTextblock) return true
+        if (node.textContent.replace(/\s+/g, ' ').includes(needle)) {
+          const el = view.nodeDOM(pos)
+          if (el instanceof HTMLElement) found = el
+        }
+        return false
+      })
+      if (!found) throw Error('Phrase not found in the open Markdown document.')
+      const rect = found.getBoundingClientRect()
+      scroller.scrollTop +=
+        rect.top -
+        scroller.getBoundingClientRect().top -
+        Math.max(48, (scroller.clientHeight - rect.height) / 2)
+      flash?.cancel()
+      flash = found.animate(
+        [{ backgroundColor: 'rgba(240,185,40,.42)' }, { backgroundColor: 'transparent' }],
+        1900,
+      )
+    },
     destroy() {
+      flash?.cancel()
       documentViews.delete(view.dom)
       observer.disconnect()
       tables.disconnect()

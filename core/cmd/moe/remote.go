@@ -27,10 +27,30 @@ func (l *list) Set(v string) error { *l = append(*l, v); return nil }
 func runRemote(command string, args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if command == "js" {
+		if len(args) < 1 || len(args) > 2 {
+			return errors.New("usage: moe js <instance> [javascript]")
+		}
+		var code string
+		if len(args) == 1 || args[1] == "-" {
+			data, err := io.ReadAll(io.LimitReader(os.Stdin, (256<<10)+1))
+			if err != nil {
+				return err
+			}
+			code = string(data)
+		} else {
+			code = args[1]
+		}
+		cfg, err := cli.LocalConfig()
+		if err != nil {
+			return err
+		}
+		return cli.New(cfg, os.Stdout).JavaScript(ctx, args[0], code)
+	}
 	flags := flag.NewFlagSet("moe "+command, flag.ContinueOnError)
 	var (
 		initial      = flags.String("state", "", "moe show: initial Shared State JSON object")
-		handler      = flags.String("with", "", "moe show: select file handler (builtin:markdown or builtin:pdf)")
+		handler      = flags.String("with", "", "moe show: select file handler (builtin:text, builtin:markdown or builtin:pdf)")
 		refresh      = flags.Bool("refresh", false, "moe show: offer a web app reload (apply --state on acceptance); visible documents update automatically")
 		show         = flags.Bool("show", false, "moe host: present beside this conversation")
 		fresh        = flags.Bool("fresh", false, "use: bind empty KV and Files")
@@ -119,8 +139,11 @@ func runRemote(command string, args []string) error {
 	}
 	client := cli.New(config, os.Stdout)
 	if command == "state" {
+		if len(rest) == 2 && rest[0] == "get" && *session == os.Getenv("MOE_CHAT_SESSION") {
+			return client.GetState(ctx, *session, rest[1])
+		}
 		if len(rest) != 3 || rest[0] != "set" || *session != os.Getenv("MOE_CHAT_SESSION") {
-			return errors.New("usage: moe state set <ref> '<json>'")
+			return errors.New("usage: moe state get <ref> | moe state set <ref> '<json>'")
 		}
 		return client.SetState(ctx, *session, rest[1], rest[2])
 	}
@@ -191,7 +214,7 @@ func runRemote(command string, args []string) error {
 		return client.LocalContext(ctx, *session)
 	case "show":
 		if len(rest) != 1 {
-			return errors.New("usage: moe show <app|file.html|file.md|file.pdf> [--with handler] [--refresh] [--state '<json>'] [--session UUID]")
+			return errors.New("usage: moe show <app|file> [--with handler] [--refresh] [--state '<json>'] [--session UUID]")
 		}
 		return client.Show(ctx, rest[0], *session, *refresh, *handler, *initial)
 	case "host", "unhost":
@@ -454,10 +477,14 @@ func runData(ctx context.Context, client *cli.Client, command string, rest []str
 		}
 		return nil
 	}
+	help := "moe help"
+	if command == "data" {
+		help = "moe help publish"
+	}
 	sub := ""
 	if command == "kv" || command == "files" || command == "data" {
 		if len(rest) == 0 {
-			return fmt.Errorf("usage: moe %s <ls|...>; see moe help", command)
+			return fmt.Errorf("usage: moe %s <ls|...>; see %s", command, help)
 		}
 		sub, rest = rest[0], rest[1:]
 	}
@@ -562,5 +589,5 @@ func runData(ctx context.Context, client *cli.Client, command string, rest []str
 		}
 		return client.Curl(ctx, app, opts)
 	}
-	return fmt.Errorf("unknown subcommand %q for moe %s; see moe help", sub, command)
+	return fmt.Errorf("unknown subcommand %q for moe %s; see %s", sub, command, help)
 }

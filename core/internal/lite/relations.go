@@ -17,6 +17,7 @@ import (
 // not an authority: membership, not the continued existence of that session,
 // determines access. Documents can use their source UUID without a workspace.
 const relationsSchema = `
+CREATE TABLE IF NOT EXISTS text_intents(id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pending_forks(session TEXT PRIMARY KEY,parent TEXT NOT NULL,boundary TEXT NOT NULL,history_end INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,origin TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT NOT NULL,promoted INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS workspace_sessions(session TEXT PRIMARY KEY,workspace TEXT NOT NULL,kind TEXT NOT NULL,cwd TEXT NOT NULL,title TEXT NOT NULL,created INTEGER NOT NULL);
@@ -63,6 +64,18 @@ func recordShow(tx *sql.Tx, session, projectID string, t presentation, refresh b
 			return err
 		}
 	}
+	// A picker file may later be shown from an ancestor Git root. Match its
+	// exact path within this scope without broadening the stored file root.
+	if t.Handler != "" && filepath.Dir(t.Name) != "." {
+		path := filepath.Join(t.Root, t.Name)
+		var asset string
+		e := tx.QueryRow(`SELECT asset FROM workspace_resources WHERE scope=? AND markdown=1 AND root=? AND name=?`, scope, filepath.Dir(path), filepath.Base(path)).Scan(&asset)
+		if e == nil {
+			t.AppID = asset
+		} else if e != sql.ErrNoRows {
+			return e
+		}
+	}
 	var resource, origin string
 	err := tx.QueryRow(`SELECT r.id,i.origin FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id WHERE r.scope=? AND r.asset=? ORDER BY i.seq DESC LIMIT 1`, scope, t.AppID).Scan(&resource, &origin)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -84,6 +97,9 @@ func recordShow(tx *sql.Tx, session, projectID string, t presentation, refresh b
 		origin = session
 	}
 	_, err = tx.Exec(`INSERT INTO presentation_intents(id,resource,source,origin,refresh,created) VALUES(?,?,?,?,?,?)`, t.ID, resource, session, origin, refresh, time.Now().UnixMilli())
+	if err == nil && t.Handler == textEditor {
+		_, err = tx.Exec(`INSERT INTO text_intents VALUES(?)`, t.ID)
+	}
 	return err
 }
 
@@ -152,16 +168,21 @@ func migrateRelations(db *sql.DB) error {
 	return tx.Commit()
 }
 
-const resourceSQL = `SELECT i.id,r.asset,r.name,r.title,r.markdown,r.root,r.id,i.seq,i.refresh,r.legacy_closed,r.project,r.scope,i.origin,i.created,r.data_id FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id `
+const resourceSQL = `SELECT i.id,r.asset,r.name,r.title,r.markdown,r.root,r.id,i.seq,i.refresh,r.legacy_closed,r.project,r.scope,i.origin,i.created,r.data_id,EXISTS(SELECT 1 FROM text_intents te WHERE te.id=i.id) FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id `
 
 type scanner interface{ Scan(...any) error }
 
 func scanResource(row scanner) (presentation, error) {
 	var t presentation
-	err := row.Scan(&t.ID, &t.AppID, &t.Name, &t.Title, &t.Markdown, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.Closed, &t.project, &t.Scope, &t.Origin, &t.LastShown, &t.dataID)
+	var text bool
+	err := row.Scan(&t.ID, &t.AppID, &t.Name, &t.Title, &t.Markdown, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.Closed, &t.project, &t.Scope, &t.Origin, &t.LastShown, &t.dataID, &text)
 	// Resolve the default on reopen; the resource identity belongs to the file.
 	if t.Markdown {
 		t.Handler = fileHandler(t.Name)
+		if text {
+			t.Handler = textEditor
+		}
+		t.FileKey = fileKey(t.Root, t.Name)
 		t.Markdown = t.Handler == markdownEditor
 	}
 	return t, err

@@ -15,7 +15,21 @@ import (
 	"moengine/core/internal/manifest"
 )
 
-const usage = `moe — MoEngine command line
+const publishUsage = `moe — Publish and manage hosted apps
+
+Run moe guide publish for the publishing workflow. Choose who can access the app
+before deploying. Local workspace data is not automatically uploaded.
+
+Develop and test locally before publishing
+  moe init [name] [--kind static|flask]
+                                  create a new project here (moe.yaml, example, AGENTS.md)
+  moe check                       validate the project and moe.yaml
+  moe dev [--port 3000] [--user owner|alice|bob|guest] [--no-build] [--reset] [--notify]
+                                  run the project locally, outside the Lite workbench
+  moe dev cron list               list the app's cron jobs
+  moe dev cron run <name|path>    run one cron job now
+  moe dev inbound [--user U] <text>
+                                  simulate an incoming message
 
 Server
   moe login <server>              sign in with a code confirmed in the browser
@@ -60,36 +74,39 @@ Data (owner and admins; for debugging live data)
   moe curl [-X M] [-d body] [-H 'N: v'] [-i] <path>
                                   call the app itself as yourself (an owner)
 
-moe itself
-  moe version                     this moe's version (and the server's, when logged in)
-  moe update [--check] [--force]  update moe from the latest GitHub release
+  moe invalidate <topic> [--user U] [--app name]
 
-Local
+[app] defaults to the name in moe.yaml. --dir points at another project directory.
+`
+
+const usage = `moe — MoEngine local workbench
+
+Workspace
   moe zergit [--local]              open workbench or force local only
   moe zergit --revoke-core          revoke Core access
   moe zergit --revoke-devices       forget all remote device pairings
   moe host [dir] [--show]         register a static project and optionally show it in Chat
-  moe show <app|file.html|file.md|file.pdf> [--with handler] [--refresh] [--state '<json>'] [--session UUID] present in Lite
+  moe show <app|file> [--with handler] [--refresh] [--state '<json>'] [--session UUID] present in Lite
   moe use <app|path> --fresh|--share|--copy   bind and show a referenced Lite app
   moe migrate <source> <destination> move a Lite registration, not source files
-  moe state set <ref> '<json>'    patch a shared state from this conversation
+  moe state get <ref>             read one live snapshot
+  moe state set <ref> '<json>'    adjust supported state
+  moe js <ref> [javascript]       run in a live workspace app (default: stdin)
   moe context [--session UUID]    inspect workspace resources and live state on the sending page
-  --current-user                  private scope for local kv, files and invalidate
   moe unhost <app>                remove a project from Lite without deleting data
-  moe invalidate <topic> [--user U] [--app name] [--local]
-  moe kv ... --local | moe files ... --local   use Lite instead of Core
-  moe init [name] [--kind static|flask]
-                                  create a new project here (moe.yaml, example, AGENTS.md)
-  moe check                       check moe.yaml and common deploy problems locally
-  moe guide [topic]               workspace guide; start with moe guide lite for shared work
-  moe dev [--port 3000] [--user owner|alice|bob|guest] [--no-build] [--reset] [--notify]
-                                  run the app in the current directory locally
-  moe dev cron list               list the app's cron jobs
-  moe dev cron run <name|path>    run one cron job now
-  moe dev inbound [--user U] <text>
-                                  simulate an incoming message
+  moe guide [topic]               start with moe guide lite for shared work
 
-[app] defaults to the name in moe.yaml. --dir points at another project directory.
+Local persistent data
+  moe kv ls|get|set|rm [key [json]] --local [--app name]
+  moe files ls|get|put|rm [id|file] --local [--app name]
+  moe invalidate <topic> --local [--user U] [--app name]
+  --current-user                  private scope for local kv, files and invalidate
+
+CLI
+  moe version                     show version information
+  moe update [--check] [--force]  update moe from the latest GitHub release
+
+To publish a public app that stays available independently of this node, see moe help publish.
 `
 
 func main() {
@@ -107,6 +124,10 @@ func run(args []string) error {
 		fmt.Print(usage)
 		return nil
 	}
+	if len(args) == 2 && ((args[0] == "help" && args[1] == "publish") || (args[0] == "publish" && args[1] == "help")) {
+		fmt.Print(publishUsage)
+		return nil
+	}
 	switch args[0] {
 	case "zergit":
 		if len(args) > 2 || len(args) == 2 && args[1] != "--local" && args[1] != "--revoke-core" && args[1] != "--revoke-devices" {
@@ -117,7 +138,7 @@ func run(args []string) error {
 		return lite.Serve(ctx, cli.OpenBrowser, args[1:]...)
 	case "dev":
 		return runDev(args[1:])
-	case "state", "host", "show", "use", "migrate", "context", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
+	case "js", "state", "host", "show", "use", "migrate", "context", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":
 		return runRemote(args[0], args[1:])
 	case "version", "update":
 		return runSelf(args[0], args[1:])

@@ -26,6 +26,12 @@
   color: var(--ink);
   margin-bottom: 10px;
 }
+.remote-fallback h2 button {
+  color: var(--brand-strong);
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+}
 .remote-fallback > button,
 .remote-list p button {
   margin: 16px 12px 16px 0;

@@ -11,6 +11,7 @@ import {
   type RenderTask,
 } from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { usePdfSearch } from './usePdfSearch'
 import { registerReader } from './shared'
 import { message, type Presentation } from './client'
 import './pdf.css'
@@ -162,6 +163,7 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
     else pos.size = 0
     visible([n - 1, n + 1])
   }
+  const search = usePdfSearch(pdf,active,scroller,current,jump)
   const previous = useRef(pdf)
   useLayoutEffect(() => {
     const replaced = previous.current !== pdf
@@ -182,9 +184,12 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
           n > total ||
           Object.keys(patch as object).length !== 1
         )
-          throw Error(`仅支持 page，范围 1–${total}`)
+          throw Error(`请指定 page（1–${total}）或 find 短语`)
+        search.clear()
         jump(n, false)
       },
+      undefined,
+      search.find,
     )
     connection.current = reader
     if (replaced) reader.changed()
@@ -282,6 +287,7 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
         >
           <Hand size={16} />
         </button>
+        {search.button}
         <button title="上一页" disabled={page === 1} onClick={() => jump(page - 1)}>
           <ChevronLeft size={16} />
         </button>
@@ -315,6 +321,7 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
           <Plus size={15} />
         </button>
       </div>
+      {search.bar}
       <div className="pdf-body">
         {thumbs && (
           <PdfThumbnails

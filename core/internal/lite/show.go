@@ -3,6 +3,7 @@ package lite
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -10,11 +11,44 @@ import (
 	"moengine/core/internal/lite/claude"
 )
 
-const refreshNotice = "Refresh requested, not applied. The user must accept the update in the workspace. Reloading invalidates old state references. Do not chain state set, poll, or wait for approval."
+const refreshNotice = "Refresh requested. The user must accept it first. The current instance remains active until reload; then use the new ref. No need to wait or poll."
+
+var errOfflineRefresh = errors.New("Refresh with initial state requires a connected originating workspace. No update offered.")
 
 type showTarget struct {
-	tab    presentation
-	stream chan []byte
+	tab      presentation
+	stream   chan []byte
+	hasState bool
+}
+
+func documentHint(handler string, refresh, positioned bool) string {
+	switch handler {
+	case textEditor:
+		if positioned {
+			return "Source line revealed. The cursor stays in place."
+		}
+		if refresh {
+			return "Visible text updates automatically unless there are unsaved edits. No approval needed."
+		}
+		return `To point out a specific line, use show with --state '{"line":N}' (1-based).`
+	case pdfReader:
+		if positioned {
+			return "PDF location selected."
+		}
+		if refresh {
+			return `Visible PDFs update automatically. No approval needed. To navigate, use show with --state '{"page":N}' instead.`
+		}
+		return `Navigate with --state '{"page":N}' (1-based file order) or --state '{"find":"short phrase"}'.`
+	case markdownEditor:
+		if positioned {
+			return "Matching Markdown block revealed."
+		}
+		if refresh {
+			return "Markdown updates automatically while reading. Editing pauses updates. No approval needed."
+		}
+		return `Milkdown: reveal a heading or phrase with --state '{"find":"short phrase"}'.`
+	}
+	return ""
 }
 
 func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
@@ -26,45 +60,36 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &q) {
 		return
 	}
-	handler := fileHandler(q.Name)
-	if len(q.State) > 0 {
-		// PDF navigation is independent of the reader's automatic file updates.
-		if handler == pdfReader {
-			q.Refresh = false
-		}
+	target := showTarget{hasState: len(q.State) > 0}
+	if target.hasState {
 		var fields map[string]json.RawMessage
-		if handler == markdownEditor || len(q.State) > 4<<20 || json.Unmarshal(q.State, &fields) != nil || fields == nil || fields["__proto__"] != nil || fields["constructor"] != nil || fields["prototype"] != nil {
-			commandError(w, "--state requires a safe JSON object and a compatible web app or PDF reader.", 400)
+		if len(q.State) > 4<<20 || json.Unmarshal(q.State, &fields) != nil || fields == nil || fields["__proto__"] != nil || fields["constructor"] != nil || fields["prototype"] != nil {
+			commandError(w, "--state requires a safe JSON object and a compatible web app or document.", 400)
 			return
 		}
 	}
-	var target *showTarget
 	s := h.states
-	if s != nil && (!q.Refresh || len(q.State) > 0) && validID.MatchString(q.Page) {
+	if s != nil && (!q.Refresh || target.hasState) && validID.MatchString(q.Page) {
 		s.mu.Lock()
-		stream := s.pages[q.Page]
+		target.stream = s.pages[q.Page]
 		s.mu.Unlock()
-		if stream != nil {
-			target = &showTarget{stream: stream}
+	}
+	if err := h.presentRequest(q.Session, q.Name, q.Refresh, q.With, &target); err != nil {
+		status := 400
+		if errors.Is(err, errOfflineRefresh) {
+			status = 409
 		}
-	}
-	if q.Refresh && len(q.State) > 0 && target == nil {
-		commandError(w, "Refresh with initial state requires a connected originating workspace. No update offered.", 409)
+		commandError(w, err.Error(), status)
 		return
 	}
-	if err := h.presentRequest(q.Session, q.Name, q.Refresh, q.With, target); err != nil {
-		commandError(w, err.Error(), 400)
-		return
-	}
-	if target == nil {
-		if q.Refresh && handler != "" {
-			msg := "Markdown updates automatically while visible in reading mode. Editing pauses updates. No approval needed."
-			if handler == pdfReader {
-				msg = `Visible PDFs update automatically. No approval needed. To direct the user to a page, use show with --state '{"page":N}' instead of --refresh.`
-			}
-			respond(w, map[string]string{"message": msg})
+	if target.tab.Handler != "" && q.Refresh {
+		if !target.hasState {
+			respond(w, map[string]string{"message": documentHint(target.tab.Handler, true, false)})
 			return
 		}
+		q.Refresh = false
+	}
+	if target.stream == nil {
 		if q.Page == "" && len(q.State) == 0 {
 			w.WriteHeader(204)
 			return
@@ -125,15 +150,24 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		msg := "Opened: " + target.tab.Title
+		if hint := documentHint(target.tab.Handler, false, target.hasState); hint != "" {
+			msg += "\n" + hint
+		}
 		if a := result.Snapshot; a != nil {
 			a.Page = q.Page
+			a.Resource = target.tab.Resource
+			if target.tab.Handler != "" {
+				a.Document = ""
+			}
 			a.Title = target.tab.Title
 			var prompt claude.Prompt
-			if err := s.admit(h.store.home, q.Session, []stateSnapshot{*a}, &prompt, nil); err != nil {
+			if err := s.admit(q.Session, []stateSnapshot{*a}, &prompt, nil); err != nil {
 				commandError(w, err.Error(), 400)
 				return
 			}
-			msg += "\n" + strings.TrimSuffix(prompt.Text, "\n\n---\n\n")
+			var actions capabilities
+			actions.include(*a)
+			msg += "\n" + strings.TrimSuffix(prompt.Text, "\n\n---\n\n") + actions.footer()
 		} else if len(q.State) > 0 {
 			commandError(w, "Opened, but the app did not confirm the initial state.", 409)
 			return

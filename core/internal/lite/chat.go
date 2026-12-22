@@ -371,7 +371,7 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	q.Prompt.Page = q.Page
-	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(c.home, id, q.States, p, nil) })
+	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(id, q.States, p, nil) })
 }
 func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, commit func(*claude.Prompt) error) {
 	if p.Page != "" && !validID.MatchString(p.Page) || !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !validInference(p.Model, p.Effort) {
@@ -465,6 +465,7 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 // start is called under mu; only the previous worker may hand off to a queued turn.
 func (c *chat) start(r *run, p claude.Prompt) {
 	s := r.Session
+	c.states.activate(p.Controls)
 	p.AutoCompact = c.defaults().AutoCompact
 	_ = c.put("inference:"+s.ID, inference{p.Model, p.Effort})
 	s.At = time.Now().UnixMilli()

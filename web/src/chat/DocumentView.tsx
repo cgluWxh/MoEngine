@@ -1,11 +1,25 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { captureDocument, readingPosition, restoreDocument, topOfDocument, trackReading } from './readingPosition'
+import {
+  captureDocument,
+  readingPosition,
+  restoreDocument,
+  topOfDocument,
+  trackReading,
+} from './readingPosition'
 import { message, type Presentation } from './client'
+import { attention } from './attention'
+import { registerReader } from './shared'
 
 type Editor = Awaited<ReturnType<typeof import('./milkdown').createEditor>>
-const unsaved = new Set<string>()
+export const unsaved = new Set<string>()
+export function markDocument(id: string, dirty: boolean) {
+  if (unsaved.has(id) === dirty) return
+  if (dirty) unsaved.add(id)
+  else unsaved.delete(id)
+  window.dispatchEvent(new Event('moe.documentDirty'))
+}
 export function canCloseDocument(id: string) {
-  return !unsaved.has(id) || confirm('放弃尚未保存的 Markdown 修改？')
+  return !unsaved.has(id) || confirm('放弃尚未保存的文件修改？')
 }
 
 export function DocumentView({ panel, active }: { panel: Presentation; active: boolean }) {
@@ -23,8 +37,45 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
   const source = useRef({ text: '', tag: '' }),
     mount = useRef<HTMLDivElement>(null),
     editor = useRef<Editor | null>(null)
-  const resource = panel.resource,
-    endpoint = `/api/lite/document/${resource}`
+  const resource = panel.resource
+  const [launch] = useState(panel)
+  const endpoint = `/api/lite/document/${launch.id}`
+  const reader = useRef<ReturnType<typeof registerReader> | undefined>(undefined)
+  const saveCount = useRef(0)
+  const lastSave = useRef<{ section: string[] } | undefined>(undefined)
+  const position = useRef<ReturnType<typeof attention<string[]>> | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!ready) return
+    const instance = editor.current!
+    const tracker = (position.current = attention<string[]>(
+      mount.current!.parentElement!,
+      [],
+      () => instance.section(),
+      (a, b) => JSON.stringify(a) !== JSON.stringify(b),
+      () => reader.current?.changed(),
+    ))
+    reader.current = registerReader(
+      launch,
+      () => ({
+        section: tracker.read(),
+        lastSave: lastSave.current,
+        saveCount: saveCount.current,
+        dirty: unsaved.has(resource),
+      }),
+      (patch) => {
+        align.current?.()
+        instance.locate(patch)
+        restored.current = true
+        tracker.reset()
+      },
+      'Milkdown: section is the heading path near the viewport top. lastSave.section is the cursor at save, not an edit record. dirty means unsaved work. Patch only {"find":"heading or phrase"} to reveal the first matching block.',
+    )
+    return () => {
+      tracker.close()
+      reader.current?.close()
+      reader.current = undefined
+    }
+  }, [launch, ready, resource])
   const [memory] = useState(() => readingPosition(resource, topOfDocument))
   const align = useRef<(() => void) | undefined>(undefined)
   const restored = useRef(false)
@@ -35,12 +86,15 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
       restored.current = true
       align.current = restoreDocument(el, memory.initial)
     }
+    position.current?.reset()
     const stop = trackReading(el, () => memory.save(captureDocument(el)))
-    return () => { align.current?.(); stop() }
+    return () => {
+      align.current?.()
+      stop()
+    }
   }, [ready, active, memory])
   function mark(value: boolean) {
-    if (value) unsaved.add(resource)
-    else unsaved.delete(resource)
+    markDocument(resource, value)
     setDirty(value)
   }
   useEffect(() => {
@@ -53,7 +107,7 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
     window.addEventListener('beforeunload', warn)
     return () => {
       window.removeEventListener('beforeunload', warn)
-      unsaved.delete(resource)
+      markDocument(resource, false)
       void editor.current?.destroy()
       editor.current = null
     }
@@ -133,6 +187,7 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
     setSaving(true)
     setError('')
     try {
+      const section = instance.section(true)
       const snapshot = instance.snapshot()
       const response = await fetch(endpoint, {
         method: 'PUT',
@@ -150,6 +205,9 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
       if (editor.current !== instance) return
       source.current = { text: snapshot.text, tag: response.headers.get('ETag') || '' }
       snapshot.commit()
+      lastSave.current = { section }
+      saveCount.current++
+      reader.current?.changed()
     } catch (e) {
       setError(message(e))
     } finally {

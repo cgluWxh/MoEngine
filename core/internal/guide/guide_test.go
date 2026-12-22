@@ -6,11 +6,38 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
 	"moengine/core/internal/manifest"
 )
+
+func TestLitePersistentTool(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	tools := []string{"psmux", "screen", "tmux"}
+	for _, want := range append([]string{""}, tools...) {
+		if want != "" {
+			name := want
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), nil, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		text, err := Read("lite")
+		if err != nil || strings.Contains(text, "persistent-tool") || !strings.Contains(text, "state get") || !strings.Contains(text, "state set") {
+			t.Fatalf("unexpected lite guide: %v", err)
+		}
+		for _, tool := range tools {
+			if strings.Contains(text, "`"+tool+"`") != (tool == want) {
+				t.Fatalf("wanted only %q, unexpected recommendation for %q", want, tool)
+			}
+		}
+	}
+}
 
 // block 是 Markdown 里的一个围栏代码块。
 type block struct {
@@ -127,7 +154,7 @@ func TestFieldsDocumented(t *testing.T) {
 	check(reflect.TypeOf(manifest.External{}), "admin")
 }
 
-// 文字里的命令都存在：usage 里的每个命令都被讲到，示例里的 moe <命令> 都是真的命令。
+// 检查通用命令的文档覆盖，以及示例里的 moe <命令> 都是真的命令。
 func TestCommands(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join("..", "..", "cmd", "moe", "main.go"))
 	if err != nil {

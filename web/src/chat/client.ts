@@ -50,6 +50,7 @@ export interface History {
 }
 export interface Presentation {
   handler?: string
+  fileKey?: string
   single?: boolean
   discussionDir?: string
   directed?: boolean

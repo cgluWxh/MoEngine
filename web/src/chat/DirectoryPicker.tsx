@@ -58,8 +58,29 @@ export function DirectoryPicker({
     retry: false,
     staleTime: 0,
   })
-  const list = data?.files?.filter((f) => !files?.handler || f.handler === files.handler) ?? []
+  const textOnly = files?.handler === 'builtin:text'
+  const list =
+    data?.files?.filter((f) =>
+      textOnly
+        ? f.handler !== 'builtin:pdf' &&
+          f.size <= 4 << 20 &&
+          !/\.(png|jpe?g|gif|webp|zip|gz|mp[34]|docx?|xlsx?|exe|woff2?)$/i.test(f.name)
+        : !files?.handler || f.handler === files.handler,
+    ) ?? []
   const file = list.find((f) => f.name === selected)
+  const [method, setMethod] = useState('')
+  const probe = useQuery({
+    queryKey: [api.base, 'file-type', data?.instance, path, selected],
+    enabled: !!file && file.handler !== 'builtin:pdf' && file.size <= 4 << 20 && !files?.handler,
+    retry: false,
+    queryFn: () =>
+      api.request<{ text: boolean }>('/files/probe', 'POST', {
+        instance: data?.instance,
+        path: full(selected),
+      }),
+  })
+  const text = probe.data?.text && !/\.html?$/i.test(selected)
+  const handler = method || file?.handler || (text ? 'builtin:text' : '')
   const title = (handler: string) => builtinApps('').find((app) => app.id === handler)?.title
   function full(name: string) {
     const dir = data!.path
@@ -248,7 +269,12 @@ export function DirectoryPicker({
                         key={f.name}
                         className="node-file"
                         aria-pressed={selected === f.name}
-                        onClick={() => (files?.handler ? void launch(f.name, f.handler) : chooseFile(f.name))}
+                        onClick={() => {
+                          setMethod('')
+                          fail('')
+                          if (files?.handler) void launch(f.name, files.handler)
+                          else chooseFile(f.name)
+                        }}
                       >
                         <FileText size={16} />
                         <span>{f.name}</span>
@@ -275,7 +301,25 @@ export function DirectoryPicker({
                 !error &&
                 !isFetching && (
                   <div className="node-actions">
-                    <span>{file.handler ? title(file.handler) : '暂无可用的打开方式'}</span>
+                    <span>
+                      {text && file.handler ? (
+                        <select
+                          aria-label="打开方式"
+                          value={handler}
+                          onChange={(e) => setMethod(e.target.value)}
+                        >
+                          <option value={file.handler}>{title(file.handler)}</option>
+                          <option value="builtin:text">文本编辑器</option>
+                        </select>
+                      ) : handler ? (
+                        title(handler)
+                      ) : probe.isFetching ? (
+                        '正在识别…'
+                      ) : (
+                        probe.error?.message ||
+                        (/\.html?$/i.test(selected) ? '请从文本编辑器查看源码' : '暂无可用的打开方式')
+                      )}
+                    </span>
                     <a
                       download={file.name}
                       href={
@@ -287,8 +331,8 @@ export function DirectoryPicker({
                       <Download size={15} />
                       下载
                     </a>
-                    {file.handler && (
-                      <button className="z-primary" onClick={() => void launch(file.name, file.handler)}>
+                    {handler && (
+                      <button className="z-primary" onClick={() => void launch(file.name, handler)}>
                         打开
                       </button>
                     )}

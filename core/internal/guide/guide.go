@@ -5,6 +5,7 @@ package guide
 import (
 	"embed"
 	"fmt"
+	"os/exec"
 	"sort"
 	"strings"
 )
@@ -28,7 +29,20 @@ func Read(topic string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return string(data), nil
+	text := string(data)
+	if name == "lite" {
+		text = strings.Replace(text, "<!-- persistent-tool -->\n", persistentToolHint(), 1)
+	}
+	return text, nil
+}
+
+func persistentToolHint() string {
+	for _, tool := range []string{"tmux", "screen", "psmux"} {
+		if _, err := exec.LookPath(tool); err == nil {
+			return fmt.Sprintf("Your agent process may exit between turns. For ongoing work, consider a named, detached `%s` session on this node. For example, `typst watch` can rebuild the PDF whenever either of you saves the source. MoEngine does not clean up these sessions on exit. Tell the user what is running and how to stop it. Run one-off builds directly.\n\n", tool)
+		}
+	}
+	return ""
 }
 
 func valid(topic string) bool {

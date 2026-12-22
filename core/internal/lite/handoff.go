@@ -43,7 +43,7 @@ func developmentPrompt(p project) string {
 	}
 	return fmt.Sprintf(`The user wants to modify %q. %s Preserve compatibility with existing data.
 After verifying source changes, offer a reload: "$MOE_CLI" show %s --refresh
-The user must accept it. Include --state in that command for new launch values; do not follow it with state set.`, p.Title, form, shellPath(p.source()))
+The user must accept it. Include --state in that command for new launch values; do not patch the old instance afterward.`, p.Title, form, shellPath(p.source()))
 }
 
 func reusePrompt(p project) string {
@@ -106,7 +106,7 @@ func (h *hosts) contextCommand(w http.ResponseWriter, r *http.Request) {
 		commandError(w, err.Error(), 500)
 		return
 	}
-	live := h.liveContext(r.Context(), q.Session, q.Page, resources)
+	live := h.liveContext(r.Context(), q.Session, q.Page, resources, nil)
 	for _, item := range resources {
 		fmt.Fprintf(&out, "\n%s", item.line)
 		found := false
@@ -120,6 +120,7 @@ func (h *hosts) contextCommand(w http.ResponseWriter, r *http.Request) {
 			out.WriteString("\nLive state unavailable on the originating page.")
 		}
 	}
+	out.WriteString(live[""])
 	respond(w, map[string]string{"text": out.String()})
 }
 
@@ -190,6 +191,9 @@ func (h *hosts) contextResources(session string, out *strings.Builder) ([]contex
 				t.Title = "Bound: " + t.Title
 			}
 			item.line = fmt.Sprintf(`%s: %s | Open: "$MOE_CLI" show %s`, t.Title, path, shellPath(target))
+			if t.Handler == textEditor {
+				item.line += " --with builtin:text"
+			}
 			item.keys = []string{t.Resource}
 			if t.DefaultData {
 				item.keys = append(item.keys, "app:"+t.ProjectID)

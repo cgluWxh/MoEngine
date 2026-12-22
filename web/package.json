@@ -10,6 +10,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.2.4",
+    "@codemirror/search": "^6.0.0",
+    "@codemirror/state": "^6.7.0",
+    "@codemirror/view": "^6.42.0",
     "@codemirror/language": "^6.10.1",
     "@codemirror/language-data": "^6.3.1",
     "@lezer/highlight": "^1.2.0",

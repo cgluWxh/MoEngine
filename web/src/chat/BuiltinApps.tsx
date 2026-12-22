@@ -5,6 +5,7 @@ import { DocumentView } from './DocumentView'
 
 // These handlers have no standalone resource, launch URL, project or data space.
 const handlers = [
+  { id: 'builtin:text', title: '文本编辑器', formats: 'UTF-8 纯文本', View: lazy(() => import('./TextEditor')) },
   { id: 'builtin:pdf', title: 'PDF 阅读器', formats: '.pdf', View: lazy(() => import('./PdfReader')) },
   { id: 'builtin:markdown', title: 'Markdown 编辑器', formats: '.md、.markdown', View: DocumentView },
 ]

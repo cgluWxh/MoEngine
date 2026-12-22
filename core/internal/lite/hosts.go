@@ -73,6 +73,7 @@ type presentation struct {
 	AppID         string `json:"appId"`
 	Markdown      bool   `json:"markdown,omitempty"`
 	Handler       string `json:"handler,omitempty"`
+	FileKey       string `json:"fileKey,omitempty"`
 	DiscussionDir string `json:"discussionDir,omitempty"`
 	Single        bool   `json:"single,omitempty"`
 	Directed      bool   `json:"directed,omitempty"`
@@ -138,6 +139,7 @@ func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.St
 	}
 	h.fileInstance = rand.Text()
 	mux.HandleFunc("GET /api/chat/files", h.nodeFiles)
+	mux.HandleFunc("POST /api/chat/files/probe", h.probeText)
 	mux.HandleFunc("POST /api/chat/files/open", h.openNode)
 	mux.HandleFunc("POST /api/chat/files/upload", h.nodeUpload)
 	mux.HandleFunc("GET /api/chat/download", h.nodeDownload)
@@ -171,7 +173,7 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 	if name == markdownEditor {
 		return errors.New("内置 Markdown 编辑器不能单独启动，请打开 .md 或 .markdown 文件")
 	}
-	if handler != "" && handler != fileHandler(name) {
+	if name == textEditor || handler == textEditor && fileHandler(name) == pdfReader || handler != "" && handler != textEditor && handler != fileHandler(name) {
 		return errors.New("所选打开方式不可用或不支持此文件")
 	}
 	if !validID.MatchString(session) {
@@ -184,7 +186,7 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	db := h.store.db
-	if filepath.IsAbs(name) && fileHandler(name) == "" {
+	if filepath.IsAbs(name) && handler == "" && appSource(name) {
 		var err error
 		name, err = h.showSource(name)
 		if err != nil {
@@ -192,7 +194,7 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 		}
 	}
 	var data string
-	if p, ok := h.projects[name]; ok {
+	if p, ok := h.projects[name]; ok && handler == "" {
 		route, e := h.route(session, p)
 		if e != nil {
 			return e
@@ -205,13 +207,29 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 		}
 		data = route.data
 	}
-	tab, err := h.presentation(root, name)
+	tab, err := h.presentationWith(root, name, handler)
 	if err == nil && data != "" {
 		tab.dataID = data
 		tab.AppID = dataSite(h.projects[name], tab.Root, data)
 	}
 	if err != nil {
 		return err
+	}
+	if target != nil {
+		target.tab = tab
+		if target.hasState {
+			switch tab.Handler {
+			case markdownEditor, pdfReader, textEditor:
+				refresh = false // Navigate the live document, not a replacement app.
+			default:
+				if refresh && target.stream == nil {
+					return errOfflineRefresh
+				}
+			}
+		}
+		if target.stream == nil {
+			target = nil // Record an undirected presentation for offline callers.
+		}
 	}
 	// Readers revalidate visible documents themselves. Don't replace the
 	// presentation or create an invitation just to acknowledge a rebuild.
@@ -567,8 +585,16 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
+	if r.Method == "POST" && r.URL.Path == "/api/lite/js" && h.states != nil {
+		h.javascript(w, r)
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/lite/state/get" && h.states != nil {
+		h.getState(w, r)
+		return
+	}
 	if r.Method == "POST" && r.URL.Path == "/api/lite/state" && h.states != nil {
-		h.states.set(w, r)
+		h.setState(w, r)
 		return
 	}
 	if r.Method == "POST" && r.URL.Path == "/api/lite/use" {

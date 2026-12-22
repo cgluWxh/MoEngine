@@ -17,7 +17,7 @@ import { quoteMarkdown, copyChatSelection } from './selectionMarkdown'
 import './composer.css'
 
 type Sink = (a: Attachment) => void
-type Slots = { chat?: Sink; floating?: Sink; focus: 'chat' | 'floating'; chatTitle?: string }
+type Slots = { discuss?: Sink; chat?: Sink; floating?: Sink; focus: 'chat' | 'floating'; chatTitle?: string }
 const Quotes = createContext<Slots>({ focus: 'chat' })
 export function useQuoteTarget(floating: boolean, receive?: Sink, title?: string) {
   const slots = useContext(Quotes),
@@ -38,13 +38,13 @@ export function useQuoteTarget(floating: boolean, receive?: Sink, title?: string
 }
 export function useQuote() {
   const slots = useContext(Quotes)
-  return (text: string) => deliver(slots, { text })
+  return (text: string, source?: string) => deliver(slots, { text, source })
 }
 function deliver(slots: Slots, a: Attachment) {
   const floating = slots.floating && (slots.focus === 'floating' || !slots.chat)
   if (floating && slots.floating)
     slots.floating({ ...a, source: a.source || (slots.chatTitle ? `来自《${slots.chatTitle}》` : undefined) })
-  else slots.chat?.(a)
+  else (slots.chat ?? slots.discuss)?.(a)
 }
 export function QuoteLayer({
   children,
@@ -56,6 +56,7 @@ export function QuoteLayer({
   discuss?: Sink
 }) {
   const [slots] = useState<Slots>(() => ({ focus: 'chat' }))
+  useLayoutEffect(() => { slots.discuss = discuss }, [slots, discuss])
   const [selection, set] = useState<{
     text: string
     range?: Range

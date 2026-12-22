@@ -28,11 +28,35 @@ func localSource(name string) (string, error) {
 	}
 	return name, nil
 }
+func (c *Client) JavaScript(ctx context.Context, ref, code string) error {
+	if len(code) > 256<<10 || strings.TrimSpace(code) == "" {
+		return fmt.Errorf("expected JavaScript up to 256 KiB")
+	}
+	var out struct{ Result string }
+	q := map[string]string{"session": os.Getenv("MOE_CHAT_SESSION"), "page": os.Getenv("MOE_CHAT_PAGE"), "turn": os.Getenv("MOE_CHAT_TURN"), "ref": ref, "code": code}
+	if err := c.call(ctx, "POST", "/api/lite/js", q, &out); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(c.Out, out.Result)
+	return err
+}
+func (c *Client) GetState(ctx context.Context, session, ref string) error {
+	var out struct{ Text string }
+	if err := c.call(ctx, "POST", "/api/lite/state/get", map[string]string{"session": session, "page": os.Getenv("MOE_CHAT_PAGE"), "ref": ref}, &out); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(c.Out, out.Text)
+	return err
+}
 func (c *Client) SetState(ctx context.Context, session, ref, patch string) error {
 	if session == "" || !json.Valid([]byte(patch)) {
 		return fmt.Errorf("A Lite conversation and a valid JSON patch are required.")
 	}
-	return c.call(ctx, "POST", "/api/lite/state", map[string]any{"session": session, "ref": ref, "patch": json.RawMessage(patch)}, nil)
+	if err := c.call(ctx, "POST", "/api/lite/state", map[string]any{"session": session, "ref": ref, "page": os.Getenv("MOE_CHAT_PAGE"), "patch": json.RawMessage(patch)}, nil); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(c.Out, "Command Executed")
+	return err
 }
 func (c *Client) ResolveLocal(ctx context.Context, name string) (string, error) {
 	path, err := localSource(name)
@@ -115,7 +139,7 @@ func (c *Client) Show(ctx context.Context, name, session string, refresh bool, h
 		return err
 	}
 	if refresh && result.Message == "" {
-		result.Message = "Refresh requested. The user must accept it; a reload expires old state references. Do not chain state set."
+		result.Message = "Refresh requested. The user must accept it; a reload expires old state references. Do not patch the old instance."
 	}
 	if result.Message != "" {
 		fmt.Fprintln(c.Out, result.Message)

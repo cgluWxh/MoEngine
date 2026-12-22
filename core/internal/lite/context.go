@@ -4,15 +4,76 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
 
 	"moengine/core/internal/lite/claude"
 )
 
+func (h *hosts) getState(w http.ResponseWriter, r *http.Request) {
+	var q struct{ Session, Page, Ref string }
+	if !decode(w, r, &q) {
+		return
+	}
+	s := h.states
+	s.mu.Lock()
+	ref, ok := s.refs[q.Ref]
+	s.mu.Unlock()
+	if !ok || !ref.readable || ref.session != q.Session || ref.page != q.Page || time.Now().After(ref.until) {
+		commandError(w, "State unavailable. Use context for current instances.", 409)
+		return
+	}
+	text, replaced := h.currentInstance(r.Context(), ref)
+	if replaced {
+		commandError(w, replacementNotice+text, 409)
+		return
+	}
+	if text == "" {
+		commandError(w, "Instance unavailable. Use context for current instances.", 409)
+		return
+	}
+	respond(w, map[string]string{"text": text})
+}
+
+const replacementNotice = "Instance replaced. Command not executed. Review the current state; if still appropriate, use the new ref directly.\n"
+
+// Resolve only the same authorized resource on the original page. Never forward the command.
+func (h *hosts) currentInstance(ctx context.Context, ref instanceRef) (string, bool) {
+	h.mu.Lock()
+	tabs, err := h.localResources(ref.session)
+	h.mu.Unlock()
+	if err != nil {
+		return "", false
+	}
+	for _, t := range tabs {
+		if t.Unavailable || (t.Resource != ref.resource && !(t.DefaultData && "app:"+t.ProjectID == ref.resource)) {
+			continue
+		}
+		items := []contextResource{{title: t.Title, keys: []string{ref.resource}}}
+		target := instanceQuery{ref: ref}
+		text := h.liveContext(ctx, ref.session, ref.page, items, &target)[ref.resource]
+		return text, text != "" && target.replaced
+	}
+	return "", false
+}
+
+type instanceQuery struct {
+	ref      instanceRef
+	replaced bool
+}
+
+func (h *hosts) instanceGone(w http.ResponseWriter, r *http.Request, ref instanceRef) {
+	if text, replaced := h.currentInstance(r.Context(), ref); replaced {
+		commandError(w, replacementNotice+text, 409)
+		return
+	}
+	commandError(w, "Instance closed or reloading. Command not executed. Use context for current instances.", 409)
+}
+
 // Query only the sending page, in one round trip. No workspace lock, SQL
 // cursor or application grant is held while waiting for a browser.
-func (h *hosts) liveContext(ctx context.Context, session, page string, items []contextResource) map[string]string {
+func (h *hosts) liveContext(ctx context.Context, session, page string, items []contextResource, target *instanceQuery) map[string]string {
 	s := h.states
 	if s == nil || !validID.MatchString(page) {
 		return nil
@@ -67,6 +128,7 @@ func (h *hosts) liveContext(ctx context.Context, session, page string, items []c
 	}
 	out := map[string]string{}
 	seen := map[string]bool{}
+	var actions capabilities
 	remaining := 12 << 20
 	for _, item := range result.Snapshots {
 		a := item.State
@@ -74,15 +136,27 @@ func (h *hosts) liveContext(ctx context.Context, session, page string, items []c
 		if !ok || a.Page != page || seen[a.Instance] || out[item.Resource] != "" || len(a.JSON) > remaining || len(accepted) >= 64 {
 			continue
 		}
+		if target != nil {
+			target.replaced = a.Instance != target.ref.instance || a.Document != target.ref.document
+			if !target.replaced && a.JSON == "" {
+				continue
+			}
+			a.Reloaded = a.Reloaded || target.replaced
+		}
 		a.Title = title
+		a.Resource = item.Resource
 		var p claude.Prompt
-		if err := s.admit(h.store.home, session, []stateSnapshot{a}, &p, nil); err != nil {
+		if err := s.admit(session, []stateSnapshot{a}, &p, nil); err != nil {
 			continue
 		}
+		actions.include(a)
 		remaining -= len(a.JSON)
 		seen[a.Instance] = true
 		accepted = append(accepted, a.Instance)
 		out[item.Resource] = strings.TrimSuffix(p.Text, "\n\n---\n\n")
+	}
+	if target == nil && len(out) > 0 {
+		out[""] = actions.footer()
 	}
 	return out
 }

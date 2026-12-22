@@ -302,7 +302,7 @@ moe login app.example.com          # 打开浏览器确认登录码
 cd <项目目录> && moe deploy        # 或 moe pull <app>、moe logs -f
 ```
 
-`moe help` 列出全部命令，包括 `enable / disable / start / stop`。`moe guide` 打印给 AI 助手看的发布指南（moe.yaml 写法、流程、规则），控制台“新建应用”里的提示词就是让 AI 先读它。`moe deploy` 在仓库根目录且改动已提交、推送时走 git 部署；有没提交或没推送的改动时退出，`--upload` 改为上传；不是仓库根目录时直接上传。上传遵守 `.gitignore` 和 `.moeignore`，`.env*`、`node_modules`、`.venv`、`.git`、`.moe` 总是不传。
+`moe` 或 `moe help` 显示本地工作台帮助。`moe help publish` 列出发布和服务器管理命令，包括 `enable / disable / start / stop`。`moe guide publish` 介绍发布流程和相关指南。`moe deploy` 在仓库根目录且改动已提交、推送时走 git 部署；有没提交或没推送的改动时退出，`--upload` 改为上传；不是仓库根目录时直接上传。上传遵守 `.gitignore` 和 `.moeignore`，`.env*`、`node_modules`、`.venv`、`.git`、`.moe` 总是不传。
 
 登录凭证在 `~/.moe/config.json` 的 `login` 字段中（权限 600）。不读取旧路径或旧版平铺配置，升级后请重新 `moe login`。也可以用环境变量 `MOE_SERVER`、`MOE_TOKEN`。token 有效期 90 天，在控制台“已授权设备”里可以吊销；它只能管理应用和部署，不能管理账号。
 

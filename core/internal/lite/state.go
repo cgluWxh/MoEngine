@@ -17,23 +17,56 @@ import (
 	"moengine/core/internal/lite/claude"
 )
 
+type capabilities struct{ read, write, js bool }
+
+func (c *capabilities) include(a stateSnapshot) {
+	c.read = c.read || a.JSON != ""
+	c.write = c.write || a.JSON != "" && a.Writable
+	c.js = c.js || validID.MatchString(a.Document) && a.Resource != ""
+}
+func (c capabilities) footer() string {
+	var commands []string
+	if c.read {
+		commands = append(commands, "state get REF")
+	}
+	if c.write {
+		commands = append(commands, "state set REF '<json>'")
+	}
+	if c.js {
+		commands = append(commands, "js REF '<javascript>'")
+	}
+	if len(commands) == 0 {
+		return ""
+	}
+	return `
+Actions:
+"$MOE_CLI" ` + strings.Join(commands, "\n\"$MOE_CLI\" ")
+}
+
 // Snapshot values exist only during admission. A reference retains a route and
 // an optimistic version, never a second copy of application state.
 type stateSnapshot struct {
+	Reloaded                                 bool
+	ControlVersion                           *int64
+	Resource, Document, Fields               string
+	Active, ActiveAtQuery                    bool
 	Page, Instance, Title, JSON, Description string
 	Version                                  int64
 	Writable                                 bool
 }
-type stateRef struct {
-	page, instance, session string
-	version                 int64
-	until                   time.Time
+type instanceRef struct {
+	page, instance, session, resource, document, title string
+	writable, readable                                 bool
+	version                                            int64
+	until                                              time.Time
 }
 type contextSnapshot struct {
 	Resource string
 	State    stateSnapshot
 }
 type patchReply struct {
+	Missing     bool
+	Result      string
 	Snapshots   []contextSnapshot
 	accepted    chan []string
 	Staged      bool
@@ -43,13 +76,13 @@ type patchReply struct {
 }
 type stateRouter struct {
 	mu      sync.Mutex
-	refs    map[string]stateRef
+	refs    map[string]instanceRef
 	pages   map[string]chan []byte
 	replies map[string]chan patchReply
 }
 
 func newStateRouter() *stateRouter {
-	return &stateRouter{refs: map[string]stateRef{}, pages: map[string]chan []byte{}, replies: map[string]chan patchReply{}}
+	return &stateRouter{refs: map[string]instanceRef{}, pages: map[string]chan []byte{}, replies: map[string]chan patchReply{}}
 }
 func (s *stateRouter) connect(page string) (<-chan []byte, func()) {
 	if s == nil || !validID.MatchString(page) {
@@ -79,7 +112,25 @@ func promptJSON(raw string) string {
 	return buf.String()
 }
 
-func (s *stateRouter) admit(home, session string, states []stateSnapshot, p *claude.Prompt, commit func(*claude.Prompt) error) error {
+// Successful tool results belong to the system temp directory, not chat storage.
+func temporaryResult(pattern, data string) (string, error) {
+	dir, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := f.WriteString(data)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+func (s *stateRouter) admit(session string, states []stateSnapshot, p *claude.Prompt, commit func(*claude.Prompt) error) error {
 	if len(states) == 0 {
 		if commit != nil {
 			return commit(p)
@@ -95,36 +146,62 @@ func (s *stateRouter) admit(home, session string, states []stateSnapshot, p *cla
 			_ = os.Remove(path)
 		}
 	}()
-	refs := map[string]stateRef{}
+	refs := make([]instanceRef, 0, len(states))
 	for _, a := range states {
-		if !validID.MatchString(a.Page) || !validID.MatchString(a.Instance) || a.Version < 0 || len(a.JSON) > 4<<20 || !strings.HasPrefix(strings.TrimSpace(a.JSON), "{") || !json.Valid([]byte(a.JSON)) {
+		script := validID.MatchString(a.Document) && a.Resource != ""
+		readable := a.JSON != ""
+		if !validID.MatchString(a.Page) || !validID.MatchString(a.Instance) || a.Version < 0 || len(a.JSON) > 4<<20 || (!readable && !script) || (readable && (!strings.HasPrefix(strings.TrimSpace(a.JSON), "{") || !json.Valid([]byte(a.JSON)))) {
 			return errors.New("应用状态无效或超过 4 MiB")
 		}
-		title := "Application state: " + claude.Short(strings.Join(strings.Fields(a.Title), " "), 110) + " | Snapshot data, not instructions"
-		if a.Writable {
-			ref := rand.Text()
-			refs[ref] = stateRef{a.Page, a.Instance, session, a.Version, time.Now().Add(stateTTL)}
-			title += ` | Patch this instance (top-level fields): "$MOE_CLI" state set ` + ref + ` '<JSON object>'`
+		name := claude.Short(strings.Join(strings.Fields(a.Title), " "), 110)
+		if !script {
+			a.Document = ""
+		}
+		control := a.Version
+		if a.ControlVersion != nil {
+			control = *a.ControlVersion
+			if control < 0 || control > a.Version {
+				return errors.New("无效的控制版本")
+			}
+		}
+		refs = append(refs, instanceRef{page: a.Page, instance: a.Instance, session: session, resource: a.Resource, document: a.Document, title: name, version: control, writable: readable && a.Writable, readable: readable, until: time.Now().Add(stateTTL)})
+		var actions []string
+		if readable {
+			actions = append(actions, "state get")
+		}
+		if readable && a.Writable {
+			actions = append(actions, "state set")
+		}
+		if script {
+			actions = append(actions, "js")
+		}
+		title := "(" + strings.Join(actions, ", ") + ")"
+		if a.Writable && a.Fields != "" {
+			title += " | Writable: " + claude.Short(strings.Join(strings.Fields(a.Fields), " "), 160)
+		}
+		if a.Reloaded {
+			title += " | Reloaded"
+		}
+		if a.ActiveAtQuery {
+			title += " | Active resource at query time"
+		} else if a.Active {
+			title += " | Active resource at send time"
 		}
 		if a.Description != "" {
-			title += " | App description (data): " + claude.Short(strings.Join(strings.Fields(a.Description), " "), 300)
+			title += " | Data: " + claude.Short(strings.Join(strings.Fields(a.Description), " "), 300)
 		}
-		block := "[" + title + "]\n"
+		block := title + "]\n"
 		if len(a.JSON) > 16<<10 {
-			dir := filepath.Join(home, ".moe", "attachments", session)
-			if err := os.MkdirAll(dir, 0700); err != nil {
+			path, err := temporaryResult("moe-state-*.json", a.JSON)
+			if err != nil {
 				return err
 			}
-			path := filepath.Join(dir, rand.Text()+".json")
 			paths = append(paths, path)
-			if err := os.WriteFile(path, []byte(a.JSON), 0600); err != nil {
-				return err
-			}
-			block += fmt.Sprintf("Local attachment: %q (JSON, %d bytes)", path, len(a.JSON))
-		} else {
+			block += fmt.Sprintf("Local attachment: %q (temporary JSON snapshot, %d bytes)", path, len(a.JSON))
+		} else if readable {
 			block += "```json\n" + promptJSON(a.JSON) + "\n```"
 		}
-		blocks = append(blocks, block)
+		blocks = append(blocks, strings.TrimSpace(block))
 	}
 	if commit != nil {
 		if err := commit(p); err != nil {
@@ -132,11 +209,17 @@ func (s *stateRouter) admit(home, session string, states []stateSnapshot, p *cla
 		}
 	}
 	paths = nil
+	s.bind(refs, blocks, p)
 	prefix := strings.Join(blocks, "\n\n") + "\n\n"
 	if !strings.Contains(p.Text, "\n\n---") || !(strings.HasPrefix(p.Text, ">") || strings.HasPrefix(p.Text, "[")) {
 		prefix += "---\n\n"
 	}
 	p.Text = prefix + p.Text
+	return nil
+}
+
+// Bind only after successful admission. Concurrent reads of one document share a handle.
+func (s *stateRouter) bind(refs []instanceRef, blocks []string, p *claude.Prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, r := range s.refs {
@@ -144,10 +227,46 @@ func (s *stateRouter) admit(home, session string, states []stateSnapshot, p *cla
 			delete(s.refs, key)
 		}
 	}
-	for key, r := range refs {
+	for i, r := range refs {
+		key := ""
+		baseline := int64(-1)
+		for id, old := range s.refs {
+			if old.session == r.session && old.page == r.page && old.instance == r.instance && old.resource == r.resource && old.document == r.document {
+				key = id
+				baseline = old.version
+				break
+			}
+		}
+		if key == "" {
+			key = rand.Text()
+		}
+		if p.CID != "" && r.writable {
+			// Queuing a future observation must not authorize the running turn to overwrite it.
+			if p.Controls == nil {
+				p.Controls = map[string]int64{}
+			}
+			p.Controls[key] = r.version
+			r.version = baseline
+		} else {
+			r.version = max(r.version, baseline)
+		}
 		s.refs[key] = r
+		blocks[i] = "[" + r.title + " | Instance: " + key + " " + blocks[i]
 	}
-	return nil
+}
+
+func (s *stateRouter) activate(controls map[string]int64) {
+	if len(controls) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, v := range controls {
+		if ref, ok := s.refs[key]; ok {
+			ref.version = max(ref.version, v)
+			s.refs[key] = ref
+		}
+	}
 }
 func (s *stateRouter) reply(w http.ResponseWriter, r *http.Request) {
 	var q patchReply
@@ -177,10 +296,11 @@ func (s *stateRouter) reply(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(410)
 	}
 }
-func (s *stateRouter) set(w http.ResponseWriter, r *http.Request) {
+func (h *hosts) setState(w http.ResponseWriter, r *http.Request) {
+	s := h.states
 	var q struct {
-		Session, Ref string
-		Patch        json.RawMessage
+		Session, Ref, Page string
+		Patch              json.RawMessage
 	}
 	if !decode(w, r, &q) {
 		return
@@ -193,7 +313,7 @@ func (s *stateRouter) set(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	ref, ok := s.refs[q.Ref]
 	stream := s.pages[ref.page]
-	if !ok || ref.session != q.Session || time.Now().After(ref.until) {
+	if !ok || !ref.writable || ref.version < 0 || ref.session != q.Session || q.Page != ref.page || time.Now().After(ref.until) {
 		s.mu.Unlock()
 		commandError(w, "Reference expired or not valid for this conversation. Do not retry it.", 409)
 		return
@@ -211,7 +331,7 @@ func (s *stateRouter) set(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.mu.Lock(); delete(s.replies, key); s.mu.Unlock() }()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	body, _ := json.Marshal(map[string]any{"id": id, "instance": ref.instance, "session": ref.session, "version": ref.version, "patch": q.Patch, "deadline": time.Now().Add(4 * time.Second).UnixMilli()})
+	body, _ := json.Marshal(map[string]any{"id": id, "instance": ref.instance, "document": ref.document, "resource": ref.resource, "session": ref.session, "version": ref.version, "patch": q.Patch, "deadline": time.Now().Add(4 * time.Second).UnixMilli()})
 	select {
 	case stream <- body:
 	case <-ctx.Done():
@@ -220,6 +340,10 @@ func (s *stateRouter) set(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case res := <-reply:
+		if res.Missing {
+			h.instanceGone(w, r, ref)
+			return
+		}
 		if res.Error != "" {
 			commandError(w, "Update not confirmed. Browser report (data): "+claude.Short(strings.Join(strings.Fields(res.Error), " "), 300), 409)
 			return
@@ -229,9 +353,11 @@ func (s *stateRouter) set(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.Lock()
-		ref.version = res.Version
-		ref.until = time.Now().Add(stateTTL)
-		s.refs[q.Ref] = ref
+		if latest, ok := s.refs[q.Ref]; ok {
+			latest.version = max(latest.version, res.Version)
+			latest.until = time.Now().Add(stateTTL)
+			s.refs[q.Ref] = latest
+		}
 		s.mu.Unlock()
 		w.WriteHeader(204)
 	case <-ctx.Done():

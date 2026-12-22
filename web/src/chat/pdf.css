@@ -114,6 +114,31 @@
   text-align: center;
   border-radius: 6px;
 }
+.pdf-search {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 6px 6px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.pdf-search input {
+  min-width: 0;
+  flex: 1;
+  max-width: 340px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 16px;
+  padding: 4px 8px;
+}
+.zergit .pdf-search button { padding: 6px; }
+.pdf-hit {
+  position: absolute;
+  pointer-events: none;
+  background: #ffba00a8;
+  mix-blend-mode: multiply;
+}
 .pdf-scroll {
   position: relative;
   overflow: auto;

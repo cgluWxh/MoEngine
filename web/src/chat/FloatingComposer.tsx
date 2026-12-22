@@ -137,17 +137,19 @@ export function useRepair() {
   }
 }
 export function ComposerBridge({
+  reloaded,
   frame,
   origin,
   panel,
   host,
 }: {
+  reloaded: boolean
   frame: RefObject<HTMLIFrameElement | null>
   origin: string
   panel: Presentation
   host: ComposerHost
 }) {
-  useSharedFrame(frame, origin, panel)
+  useSharedFrame(frame, origin, panel, reloaded)
   const open = useContext(Open),
     replies = useRef(new Map<string, Receipt>())
   useEffect(() => {

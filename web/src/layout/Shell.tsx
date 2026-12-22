@@ -276,7 +276,7 @@ export function Shell() {
               </>
             ) : (
               <>
-                <h2>{failed ? '工作台连接中断' : nodes.length ? '选择工作台' : '暂时没有在线工作台'} <button onClick={() => choose(false)}>返回</button></h2>
+                <h2>{failed ? '工作台连接中断' : nodes.length ? '选择工作台' : '暂时没有在线工作台'} <button onClick={() => { choose(false); navigate(previous.current) }}>返回</button></h2>
                 {!nodes.length && <p>请确认电脑上的 moe zergit 正在运行并已授权连接此账号。</p>}
                 {nodes.map((n) => (
                   <div className="launch-row" key={n.id}>

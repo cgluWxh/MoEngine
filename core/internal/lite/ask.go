@@ -141,7 +141,7 @@ func (c *chat) ask(w http.ResponseWriter, r *http.Request) {
 		p.Text = "Material from " + t.Name
 	}
 	c.enqueue(w, q.Destination, cwd, p, func(p *claude.Prompt) error {
-		if err := c.states.admit(c.home, q.Destination, q.States, p, func(prompt *claude.Prompt) error { return h.acceptAsk(q, t, cwd, prompt) }); err != nil {
+		if err := c.states.admit(q.Destination, q.States, p, func(prompt *claude.Prompt) error { return h.acceptAsk(q, t, cwd, prompt) }); err != nil {
 			return err
 		}
 		if q.New {

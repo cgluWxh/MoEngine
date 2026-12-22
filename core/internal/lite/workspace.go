@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -52,6 +53,9 @@ func fileHandler(name string) string {
 }
 
 func (h *hosts) presentation(root, name string) (presentation, error) {
+	return h.presentationWith(root, name, "")
+}
+func (h *hosts) presentationWith(root, name, handler string) (presentation, error) {
 	var t presentation
 	if root != "" {
 		real, err := filepath.EvalSymlinks(root)
@@ -61,15 +65,18 @@ func (h *hosts) presentation(root, name string) (presentation, error) {
 		root = real
 	}
 	t = presentation{ID: rand.Text(), Root: root, Name: name}
-	if p, ok := h.projects[name]; ok {
+	if p, ok := h.projects[name]; ok && handler == "" {
 		t.Title = p.Title
 		t.AppID = siteID(p, root)
 		t.project = p.id()
 		return t, nil
 	}
 	t.Handler = fileHandler(name)
-	if root == "" || t.Handler == "" {
-		return t, errors.New("请指定已登记的应用或工作目录中的 Markdown、PDF 文件")
+	if handler == textEditor || t.Handler == "" && !htmlSource(name) {
+		t.Handler = textEditor
+	}
+	if root == "" || t.Handler == "" || handler != "" && handler != t.Handler {
+		return t, errors.New("请指定已登记的应用或支持的工作目录文件")
 	}
 	if filepath.IsAbs(name) {
 		rel, err := filepath.Rel(root, name)
@@ -83,7 +90,12 @@ func (h *hosts) presentation(root, name string) (presentation, error) {
 	if err != nil {
 		return t, errors.New("无法读取工作目录中的文件")
 	}
-	f.Close()
+	defer f.Close()
+	if t.Handler == textEditor {
+		if _, err = readText(f); err != nil {
+			return t, err
+		}
+	}
 	sum := sha256.Sum256([]byte(root + "\x00" + name))
 	t.Markdown = t.Handler == markdownEditor
 	t.Name = name
@@ -133,7 +145,7 @@ func (c *chat) download(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		c.hosts.mu.Unlock()
-		if ok && (t.Handler == pdfReader || t.Handler == markdownEditor) {
+		if ok && t.Handler != "" {
 			root, name = t.Root, t.Name
 		}
 	}
@@ -188,7 +200,7 @@ func (h *hosts) document(w http.ResponseWriter, r *http.Request) {
 		serveLocal(w, r, t.Root, t.Name, false)
 		return
 	}
-	if !ok || !t.Markdown {
+	if !ok || !t.Markdown && (t.Handler != textEditor || r.URL.RawQuery != "") {
 		http.NotFound(w, r)
 		return
 	}
@@ -199,6 +211,26 @@ func (h *hosts) document(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		saveDocument(w, r, t)
+		return
+	}
+	if t.Handler == textEditor {
+		f, e := openLocal(t.Root, t.Name)
+		if e != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		b, e := readText(f)
+		if e != nil {
+			http.Error(w, e.Error(), 415)
+			return
+		}
+		w.Header().Set("ETag", documentTag(b))
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b))
 		return
 	}
 	if r.URL.Query().Has("image") {
@@ -242,7 +274,7 @@ func saveDocument(w http.ResponseWriter, r *http.Request, t presentation) {
 		http.Error(w, "文件过大或传输中断", 413)
 		return
 	}
-	if !utf8.Valid(data) {
+	if !utf8.Valid(data) || t.Handler == textEditor && (!validText(data) || mixedLines(data)) {
 		http.Error(w, "仅支持 UTF-8", 400)
 		return
 	}
@@ -291,6 +323,10 @@ func saveDocument(w http.ResponseWriter, r *http.Request, t presentation) {
 	f.Close()
 	if err != nil || len(old) > documentLimit || documentTag(old) != r.Header.Get("If-Match") {
 		http.Error(w, "文档已被其他人或 AI 修改", 412)
+		return
+	}
+	if t.Handler == textEditor && (!validText(old) || mixedLines(old)) {
+		http.Error(w, "该文件不是可安全写回的单一换行格式文本", 409)
 		return
 	}
 	if dir.Rename(tmp, name) != nil {
