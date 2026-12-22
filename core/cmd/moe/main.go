@@ -96,7 +96,7 @@ Workspace
   moe context [--session UUID]    inspect workspace resources and live state on the sending page
   moe unhost <app>                remove a project from Lite without deleting data
   moe guide [topic]               start with moe guide lite for shared work
-  moe sdk                         inspect the browser SDK: moe sdk | grep -n -A 20 'function kv('
+  moe sdk [client.mjs|ui.css|theme.css]  print embedded source (default: client.mjs)
 
 Local persistent data
   moe kv ls|get|set|rm [key [json]] --local [--app name]
@@ -151,10 +151,15 @@ func run(args []string) error {
 	case "guide":
 		return runGuide(args[1:])
 	case "sdk":
-		if len(args) != 1 {
-			return errors.New("usage: moe sdk | grep -n -A 20 'function kv('")
+		name := "client.mjs"
+		if len(args) == 2 {
+			name = args[1]
 		}
-		_, err := fmt.Print(moeapi.ClientModule())
+		source, ok := moeapi.SDKSource(name)
+		if !ok || len(args) > 2 {
+			return errors.New("usage: moe sdk [client.mjs|ui.css|theme.css]")
+		}
+		_, err := fmt.Print(source)
 		return err
 	case "help", "-h", "--help":
 		fmt.Print(usage)

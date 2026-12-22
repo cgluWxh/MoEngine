@@ -30,6 +30,9 @@ type Session struct {
 	Title       string `json:"title"`
 	NamedTitle  string `json:"-"` // Explicit or AI-generated title, distinct from the prompt preview.
 	FirstPrompt string `json:"-"`
+	CustomTitle string `json:"-"`
+	HasHistory  bool   `json:"-"`
+	Forked      bool   `json:"-"`
 	Cwd         string `json:"cwd"`
 	Model       string `json:"model"`
 	At          int64  `json:"at"`
@@ -323,7 +326,11 @@ func (i *Index) describe(path string) Session {
 			if r.Message.Model != "" && r.Message.Model != "<synthetic>" {
 				s.Model = r.Message.Model
 			}
+			if r.Type == "derived-from" {
+				s.Forked = true
+			}
 			if r.Type == "user" || r.Type == "assistant" {
+				s.HasHistory = true
 				if t, e := time.Parse(time.RFC3339Nano, r.Timestamp); e == nil {
 					s.At = t.UnixMilli()
 				}
@@ -338,7 +345,7 @@ func (i *Index) describe(path string) Session {
 				}
 			}
 			if r.CustomTitle != "" {
-				s.Title, s.NamedTitle = r.CustomTitle, r.CustomTitle
+				s.CustomTitle = r.CustomTitle
 			} else if r.AiTitle != "" {
 				s.Title, s.NamedTitle = r.AiTitle, r.AiTitle
 			}
@@ -356,6 +363,12 @@ func (i *Index) describe(path string) Session {
 		tail := make([]byte, chunk)
 		_, _ = f.ReadAt(tail, st.Size()-chunk)
 		scan(tail)
+	}
+	if s.CustomTitle == "" {
+		s.CustomTitle = sideTitle(path, s.ID)
+	}
+	if s.CustomTitle != "" {
+		s.Title, s.NamedTitle = s.CustomTitle, s.CustomTitle
 	}
 	if s.At == 0 {
 		s.At = st.ModTime().UnixMilli()

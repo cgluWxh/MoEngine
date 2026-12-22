@@ -72,9 +72,9 @@ export function QuoteLayer({
     text: string
     range?: Range
     source?: string
-    x: number
-    top: number
-    bottom: number
+    first: DOMRect
+    last: DOMRect
+    backwards: boolean
     reply?: string
   }>()
   const editing = selection?.reply !== undefined
@@ -82,7 +82,8 @@ export function QuoteLayer({
   useLayoutEffect(() => {
     const el = popup.current
     if (!el || !selection) return
-    const { x, top, bottom } = selection
+    const { first, last, backwards } = selection
+    const viewport = window.visualViewport
     function place() {
       if (!el) return
       if (editing && matchMedia('(max-width: 760px)').matches) {
@@ -90,23 +91,37 @@ export function QuoteLayer({
         el.style.removeProperty('top')
         return
       }
-      const gap = matchMedia('(pointer: coarse)').matches ? 24 : 6
+      const gap = matchMedia('(pointer: coarse)').matches ? 80 : 6
       const { width, height } = el.getBoundingClientRect()
-      const below = bottom + gap
-      const y = below + height <= innerHeight - 8 ? below : top - gap - height
-      el.style.left = `${Math.max(8, Math.min(x - width / 2, innerWidth - width - 8))}px`
-      el.style.top = `${Math.max(8, Math.min(y, innerHeight - height - 8))}px`
+      const left = viewport?.offsetLeft ?? 0,
+        top = viewport?.offsetTop ?? 0
+      const maxX = left + (viewport?.width ?? innerWidth) - width - 8
+      const maxY = top + (viewport?.height ?? innerHeight) - height - 8
+      const above = first.top - gap - height,
+        below = last.bottom + gap
+      const fitsAbove = above >= top + 8,
+        fitsBelow = below <= maxY
+      const up = backwards ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove
+      const x = (up ? first.left : last.right) - width / 2
+      el.style.left = `${Math.max(left + 8, Math.min(x, maxX))}px`
+      el.style.top = `${Math.max(top + 8, Math.min(up ? above : below, maxY))}px`
     }
     place()
     const observer = new ResizeObserver(place)
     observer.observe(el)
+    viewport?.addEventListener('resize', place)
+    viewport?.addEventListener('scroll', place)
     window.addEventListener('resize', place)
     return () => {
       observer.disconnect()
+      viewport?.removeEventListener('resize', place)
+      viewport?.removeEventListener('scroll', place)
       window.removeEventListener('resize', place)
     }
-  }, [selection?.x, selection?.top, selection?.bottom, editing])
+  }, [selection?.first, selection?.last, selection?.backwards, editing])
   useEffect(() => {
+    let previous: Range | undefined
+    let backwards = false
     function select() {
       if (editing) return
       const s = window.getSelection(),
@@ -122,32 +137,34 @@ export function QuoteLayer({
         !root?.contains(s.focusNode) ||
         (!slots.chat && !slots.floating && !discuss)
       ) {
+        previous = undefined
         set(undefined)
         return
       }
-      // Follow the last line, not the bounding box of the whole selection.
-      // For a backwards mouse drag, follow the pointer's end instead.
       const range = s.getRangeAt(0)
-      const backwards =
-        matchMedia('(pointer: fine)').matches &&
-        s.focusNode === range.startContainer &&
-        s.focusOffset === range.startOffset
-      const edge = range.cloneRange()
-      edge.collapse(backwards)
-      const caret = edge.getBoundingClientRect()
-      const rect = caret.height
-        ? caret
-        : Array.from(range.getClientRects())
-            .filter((r) => r.height && r.width)
-            .at(backwards ? 0 : -1)
-      if (!rect) return set(undefined)
+      // Safari can normalize focus while a touch handle is moving.
+      if (matchMedia('(pointer: coarse)').matches) {
+        const sameEnd =
+          previous?.endContainer === range.endContainer && previous.endOffset === range.endOffset
+        const sameStart =
+          previous?.startContainer === range.startContainer &&
+          previous.startOffset === range.startOffset
+        backwards = sameEnd && (!sameStart || backwards)
+      } else {
+        backwards = s.focusNode === range.startContainer && s.focusOffset === range.startOffset
+      }
+      previous = range.cloneRange()
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width && r.height)
+      const first = rects[0],
+        last = rects.at(-1)
+      if (!first || !last) return set(undefined)
       set({
         text,
-        range: range.cloneRange(),
+        range: previous,
         source: root.dataset.source,
-        x: backwards ? rect.left : rect.right,
-        top: rect.top,
-        bottom: rect.bottom,
+        first,
+        last,
+        backwards,
       })
     }
     function dismiss(e: Event) {

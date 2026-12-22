@@ -35,8 +35,18 @@ var (
 	uiAsset     = newAsset(append(bytes.Clone(themeSource), uiSource...))
 )
 
-// ClientModule returns the same ES module served at /_moe/client.mjs.
-func ClientModule() string { return string(moduleAsset.body) }
+// SDKSource returns the embedded browser asset, never a file from disk.
+func SDKSource(name string) (string, bool) {
+	switch name {
+	case "client.mjs":
+		return string(moduleAsset.body), true
+	case "ui.css":
+		return string(uiAsset.body), true
+	case "theme.css":
+		return string(themeAsset.body), true
+	}
+	return "", false
+}
 
 // IsClientPath 报告 path 是否是浏览器客户端。客户端不需要登录也能下载。
 func IsClientPath(path string) bool {

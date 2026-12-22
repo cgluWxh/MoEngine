@@ -277,6 +277,19 @@
   border-radius: 12px;
   margin-bottom: 4px;
 }
+.session-items form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+}
+.session-items form input {
+  font-size: 16px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
 .session-items > div > button {
   display: block;
   text-align: left;
@@ -300,7 +313,7 @@
   margin-top: 3px;
   color: var(--muted);
   font-size: 12px;
-  padding-right: 42px;
+  padding-right: 80px;
   direction: rtl;
   text-align: left;
   unicode-bidi: plaintext;

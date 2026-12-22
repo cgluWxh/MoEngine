@@ -404,8 +404,7 @@
   margin: 5px 0;
 }
 .session-items .member {
-  margin-left: 16px;
-  border-left: 2px solid var(--line);
+  margin-left: 24px;
 }
 @media (max-width: 760px) {
   .zergit .z-chat .sessions {

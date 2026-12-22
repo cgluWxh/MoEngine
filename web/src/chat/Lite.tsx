@@ -5,6 +5,8 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Archive,
   ArchiveRestore,
+  Pencil,
+  Check,
   Boxes,
   ChevronUp,
   MessageSquare,
@@ -27,6 +29,22 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
   const [search, setSearch] = useState(''),
     [archive, setArchive] = useState(false),
     [failure, fail] = useState('')
+  const [editing, edit] = useState<string>()
+  const [saving, save] = useState(false)
+  async function rename(session: string, title: string) {
+    if (saving || !title.trim()) return
+    save(true)
+    fail('')
+    try {
+      await client.request('/title/' + session, 'PATCH', { title: title.trim() })
+      edit(undefined)
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      save(false)
+      refresh()
+    }
+  }
   const [expanded, expand] = useState<Record<string, boolean>>({})
   const current = data?.items.find((s) => s.id === id)
   useEffect(() => {
@@ -103,52 +121,105 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
           if (header.length && !show) return header
           return [
             ...header,
-            ...group.map((s) => (
-              <div
-                key={s.id}
-                className={(id === s.id ? 'current' : '') + (header.length ? ' member' : '')}
-              >
-                <button onClick={() => pick(s.id)} title={s.title + '\n' + s.cwd}>
-                  <strong>
-                    {s.running ? <i /> : s.failed ? '! ' : s.pinned ? <Pin size={13} /> : null}
-                    {s.id !== id &&
-                    Number(localStorage.getItem('zergit.read:' + s.id) || s.at) < s.at
-                      ? '● '
-                      : ''}
-                    {s.title || '新对话'}
-                  </strong>
-                  <small>
-                    {s.pendingFork
-                      ? '待发送分支 · '
-                      : s.kind === 'fork'
-                        ? '分支 · '
-                        : s.kind === 'development'
-                          ? '开发 · '
-                          : s.kind === 'discussion'
-                            ? '讨论 · '
-                            : ''}
-                    {s.draft ? '草稿 · ' : ''}
-                    {displayPath(s.cwd || data.directory, data.home)}
-                  </small>
-                </button>
-                <div>
-                  {!archive && (
-                    <button
-                      title={s.pinned ? '取消置顶' : '置顶'}
-                      onClick={() => flag(s.id, s.pinned ? 'clear' : 'pin')}
-                    >
-                      {s.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                    </button>
-                  )}
-                  <button
-                    title={archive ? '恢复' : '归档'}
-                    onClick={() => flag(s.id, archive ? 'clear' : 'archive')}
-                  >
-                    {archive ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+            ...group.map((s) =>
+              editing === s.id && s.canRename ? (
+                <form
+                  key={s.id}
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const title = String(new FormData(e.currentTarget).get('title') || '')
+                    void rename(s.id, title)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      if (!saving) edit(undefined)
+                    }
+                  }}
+                >
+                  <input
+                    autoFocus
+                    onFocus={(e) => e.currentTarget.select()}
+                    name="title"
+                    aria-label="对话标题"
+                    defaultValue={s.title}
+                    required
+                    pattern=".*\S.*"
+                    maxLength={200}
+                    disabled={saving}
+                  />
+                  <button title="保存标题" disabled={saving}>
+                    <Check size={17} />
                   </button>
+                  <button
+                    title="取消重命名"
+                    type="button"
+                    disabled={saving}
+                    onClick={() => edit(undefined)}
+                  >
+                    <X size={17} />
+                  </button>
+                </form>
+              ) : (
+                <div
+                  key={s.id}
+                  className={(id === s.id ? 'current' : '') + (header.length ? ' member' : '')}
+                >
+                  <button onClick={() => pick(s.id)} title={s.title + '\n' + s.cwd}>
+                    <strong>
+                      {s.running ? <i /> : s.failed ? '! ' : s.pinned ? <Pin size={13} /> : null}
+                      {s.id !== id &&
+                      Number(localStorage.getItem('zergit.read:' + s.id) || s.at) < s.at
+                        ? '● '
+                        : ''}
+                      {s.title || '新对话'}
+                    </strong>
+                    <small>
+                      {s.pendingFork
+                        ? '待发送分支 · '
+                        : s.kind === 'fork'
+                          ? '分支 · '
+                          : s.kind === 'development'
+                            ? '开发 · '
+                            : s.kind === 'discussion'
+                              ? '讨论 · '
+                              : ''}
+                      {s.draft ? '草稿 · ' : ''}
+                      {displayPath(s.cwd || data.directory, data.home)}
+                    </small>
+                  </button>
+                  <div>
+                    {s.canRename && (
+                      <button
+                        title="重命名对话"
+                        disabled={saving}
+                        onClick={() => {
+                          fail('')
+                          edit(s.id)
+                        }}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                    )}
+                    {!archive && (
+                      <button
+                        title={s.pinned ? '取消置顶' : '置顶'}
+                        onClick={() => flag(s.id, s.pinned ? 'clear' : 'pin')}
+                      >
+                        {s.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                      </button>
+                    )}
+                    <button
+                      title={archive ? '恢复' : '归档'}
+                      onClick={() => flag(s.id, archive ? 'clear' : 'archive')}
+                    >
+                      {archive ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )),
+              ),
+            ),
           ]
         })}
         {!items.length && (

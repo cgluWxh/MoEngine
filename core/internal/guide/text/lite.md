@@ -75,7 +75,13 @@ Apps can read local media and data directly, e.g. `fetch('/_moe/localfiles/resul
 <link rel="stylesheet" href="/_moe/ui.css">
 ```
 
-Use `/_moe/theme.css` for variables alone. HTML apps need their own math renderer. Keep controls, visuals and readings together on narrow panes and phones. For plots, size the canvas or SVG to its container with `ResizeObserver`:
+`ui.css` includes the theme, typography and native controls. Inspect the full stylesheet with `"$MOE_CLI" sdk ui.css` before writing substantial CSS. Reuse what fits:
+
+- Layout: `.page`, `.stack`, `.row`, `.grid`, `.card`, `.stage`, `.viewport`.
+- Controls: `button.primary`, `button[aria-pressed="true"]`, `.muted` for secondary text.
+- Colors: `--brand`, `--surface`, `--ink`, `--line`, `--ok`, `--warn`, `--danger`.
+
+For variables alone, load `/_moe/theme.css` and inspect it with `"$MOE_CLI" sdk theme.css`. HTML apps need their own math renderer. Keep controls, visuals and readings together on narrow panes and phones. For plots, size the canvas or SVG to its container with `ResizeObserver`:
 
 ```html
 <main class="stage">

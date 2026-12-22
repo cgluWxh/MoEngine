@@ -97,6 +97,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	mux.HandleFunc("POST /api/chat/upload/{id}", m.upload)
 	mux.HandleFunc("POST /api/chat/send/{id}", c.send)
 	mux.HandleFunc("POST /api/chat/fork/{id}", c.fork)
+	mux.HandleFunc("PATCH /api/chat/title/{id}", c.rename)
 	mux.HandleFunc("POST /api/chat/control/{id}", c.control)
 	return c.wg.Wait
 }
@@ -106,6 +107,7 @@ type summary struct {
 	Running     bool   `json:"running"`
 	Failed      bool   `json:"failed"`
 	Draft       bool   `json:"draft"`
+	CanRename   bool   `json:"canRename,omitempty"`
 	PendingFork bool   `json:"pendingFork,omitempty"`
 	Pinned      bool   `json:"pinned"`
 	Archived    bool   `json:"archived"`
@@ -227,7 +229,7 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		if s.ID == "" {
 			s.Session = claude.Session{ID: id, Cwd: cwd, At: created, Title: title}
 		}
-		if title != "" {
+		if title != "" && s.CustomTitle == "" {
 			s.Title = title
 		}
 		byID[id] = s
@@ -241,6 +243,7 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 	c.get("flags", &flags)
 	items := []summary{}
 	for id, s := range byID {
+		s.CanRename = s.HasHistory && !s.Forked && !s.Running && !s.PendingFork && s.Kind != "fork"
 		s.Pinned = flags[id] == "pin"
 		s.Archived = flags[id] == "archive"
 		items = append(items, s)

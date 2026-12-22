@@ -10,6 +10,7 @@ export interface Session {
   draft?: boolean
   pinned?: boolean
   pendingFork?: boolean
+  canRename?: boolean
   archived?: boolean
   scope?: string
   group?: string

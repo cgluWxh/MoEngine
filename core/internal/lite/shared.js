@@ -223,23 +223,33 @@
   })
   // Explicit selection is local until the person clicks the action. No DOM or
   // application state is sent while the selection handles are moving.
-  let popup
+  let popup, previous
+  let backwards = false
   document.addEventListener('selectionchange', () => {
     popup?.remove()
+    const prior = previous
+    previous = undefined
     const selection = getSelection()
     if (!selection?.rangeCount || selection.isCollapsed || !selection.toString().trim()) return
     const node = selection.anchorNode
     const el = node instanceof Element ? node : node?.parentElement
     if (!el || el.closest('input, textarea, [contenteditable], [data-moe-no-quote]')) return
     const range = selection.getRangeAt(0).cloneRange()
-    range.collapse(false)
-    const rect = range.getBoundingClientRect().height
-      ? range.getBoundingClientRect()
-      : selection.getRangeAt(0).getBoundingClientRect()
+    const touch = matchMedia('(pointer:coarse)').matches
+    // Match QuoteLayer: Safari can normalize focus while a touch handle moves.
+    if (touch) {
+      const sameEnd = prior?.endContainer === range.endContainer && prior.endOffset === range.endOffset
+      const sameStart = prior?.startContainer === range.startContainer && prior.startOffset === range.startOffset
+      backwards = sameEnd && (!sameStart || backwards)
+    } else {
+      backwards = selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset
+    }
+    previous = range
+    const rects = Array.from(range.getClientRects()).filter((r) => r.width && r.height)
+    const first = rects[0], last = rects.at(-1)
+    if (!first || !last) return
     popup = document.createElement('div')
-    const touch = matchMedia('(pointer:coarse)').matches,
-      gap = touch ? 24 : 6
-    popup.style.cssText = `all:initial;position:fixed;z-index:2147483647;left:${Math.max(6, Math.min(rect.right - 48, innerWidth - 112))}px;top:${rect.bottom + gap + 40 < innerHeight ? rect.bottom + gap : Math.max(6, rect.top - gap - 40)}px`
+    popup.style.cssText = 'all:initial;position:fixed;z-index:2147483647;left:0;top:0;white-space:nowrap'
     const button = document.createElement('button')
     button.textContent = '引用并提问'
     button.style.cssText =
@@ -275,6 +285,22 @@
     }
     popup.attachShadow({ mode: 'closed' }).append(button)
     document.body?.append(popup)
+    const viewport = window.visualViewport
+    const gap = touch ? 80 : 6
+    const { width, height } = popup.getBoundingClientRect()
+    const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
+    const maxX = left + (viewport?.width ?? innerWidth) - width - 8
+    const maxY = top + (viewport?.height ?? innerHeight) - height - 8
+    const above = first.top - gap - height, below = last.bottom + gap
+    const fitsAbove = above >= top + 8, fitsBelow = below <= maxY
+    const up = backwards ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove
+    const x = (up ? first.left : last.right) - width / 2
+    popup.style.left = `${Math.max(left + 8, Math.min(x, maxX))}px`
+    popup.style.top = `${Math.max(top + 8, Math.min(up ? above : below, maxY))}px`
   })
-  addEventListener('scroll', () => popup?.remove(), true)
+  const dismiss = () => popup?.remove()
+  addEventListener('scroll', dismiss, true)
+  addEventListener('resize', dismiss)
+  window.visualViewport?.addEventListener('resize', dismiss)
+  window.visualViewport?.addEventListener('scroll', dismiss)
 })()
