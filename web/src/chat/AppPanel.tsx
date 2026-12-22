@@ -78,7 +78,13 @@ function AppFrame({
         host={ask}
         panel={panel}
       />
-      <iframe ref={frame} title={title} src={src} referrerPolicy="no-referrer" allow={browserPermissions} />
+      <iframe
+        ref={frame}
+        title={title}
+        src={src}
+        referrerPolicy="no-referrer"
+        allow={browserPermissions}
+      />
     </>
   )
 }
@@ -222,10 +228,15 @@ export function AppPanel({
         <div className="panel-tabs">
           {tabs.map((t) => (
             <div key={t.resource} className={t === active || t.id === active.id ? 'current' : ''}>
-              <button title={t.name} aria-pressed={t.id === active.id} onClick={() => select(t.resource)}>
+              <button
+                title={t.name}
+                aria-pressed={t.id === active.id}
+                onClick={() => select(t.resource)}
+              >
                 {t.handler ? <FileText size={15} /> : <Boxes size={15} />}
                 <span>
-                  {t.projectId && tabs.some((other) => other !== t && other.projectId === t.projectId)
+                  {t.projectId &&
+                  tabs.some((other) => other !== t && other.projectId === t.projectId)
                     ? `${t.standalone ? '默认' : t.scope?.slice(0, 8)} · ${t.title}`
                     : t.title}
                   {unsaved.has(t.resource) ? ' *' : ''}
@@ -261,7 +272,12 @@ export function AppPanel({
             <Ellipsis size={18} />
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content className="app-more" align="end" sideOffset={6} collisionPadding={8}>
+            <DropdownMenu.Content
+              className="app-more"
+              align="end"
+              sideOffset={6}
+              collisionPadding={8}
+            >
               <DropdownMenu.Item onSelect={() => refresh(active)}>
                 <RefreshCw size={16} />
                 刷新
@@ -278,7 +294,9 @@ export function AppPanel({
                   <DropdownMenu.Item onSelect={() => notices.fix(active.resource)}>
                     <Wrench size={16} />让 AI 修复
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item onSelect={() => document.getElementById('app-external')?.click()}>
+                  <DropdownMenu.Item
+                    onSelect={() => document.getElementById('app-external')?.click()}
+                  >
                     <ExternalLink size={16} />
                     外部打开
                   </DropdownMenu.Item>
@@ -309,11 +327,14 @@ export function AppPanel({
         .slice()
         .sort((a, b) => a.resource.localeCompare(b.resource))
         .map((t) => {
-          const first = t.fileKey && t.handler !== 'builtin:pdf' && tabs.find((x) => x.fileKey === t.fileKey)
+          const first =
+            t.fileKey && t.handler !== 'builtin:pdf' && tabs.find((x) => x.fileKey === t.fileKey)
           if (first && first.resource !== t.resource)
             return (
               <div key={t.resource} hidden={active.id !== t.id} className="tab-content">
-                <button onClick={() => select(first.resource)}>该文件已在其他任务中打开，切换到原标签</button>
+                <button onClick={() => select(first.resource)}>
+                  该文件已在其他任务中打开，切换到原标签
+                </button>
               </div>
             )
           return (

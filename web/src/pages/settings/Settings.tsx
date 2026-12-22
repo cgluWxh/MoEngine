@@ -2,7 +2,15 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { KeyRound, LogOut, Plus, RefreshCw, Route, Trash2 } from 'lucide-react'
 import { fullTime } from '@/api/format'
-import { notifyApi, useDeliverySettings, useEndpoints, useMe, useQuickEndpoint, useRefreshChannels, useTokens } from '@/api/hooks'
+import {
+  notifyApi,
+  useDeliverySettings,
+  useEndpoints,
+  useMe,
+  useQuickEndpoint,
+  useRefreshChannels,
+  useTokens,
+} from '@/api/hooks'
 import type { ChannelName, DeliverySettings, Endpoint } from '@/api/types'
 import { logout } from '@/layout/Shell'
 import { Button } from '@/ui/Button'
@@ -17,7 +25,13 @@ import { PageHeader } from '../Notifications'
 import { ChannelWizard } from './ChannelWizard'
 import { RoutesModal } from './RoutesModal'
 
-export const CHANNEL_LABELS: Record<ChannelName, string> = { webpush: 'Web Push', wecom: '企业微信', wechat: '微信公众号', ilink: '微信 iLink', telegram: 'Telegram' }
+export const CHANNEL_LABELS: Record<ChannelName, string> = {
+  webpush: 'Web Push',
+  wecom: '企业微信',
+  wechat: '微信公众号',
+  ilink: '微信 iLink',
+  telegram: 'Telegram',
+}
 const channelLabel = (c: string) => CHANNEL_LABELS[c as ChannelName] ?? c
 
 const TIMEZONES = [
@@ -118,7 +132,9 @@ function Channels() {
       <div className="flex items-end justify-between gap-3 px-1">
         <div>
           <h3 className="text-[15px] font-bold">通知渠道</h3>
-          <p className="mt-0.5 text-[13px] text-muted">通知会发到这里；支持接收消息的渠道还能把消息路由给应用。</p>
+          <p className="mt-0.5 text-[13px] text-muted">
+            通知会发到这里；支持接收消息的渠道还能把消息路由给应用。
+          </p>
         </div>
         <Button variant="primary" size="sm" onClick={() => setAdding(true)}>
           <Plus className="size-4" />
@@ -145,13 +161,24 @@ function Channels() {
                     {!e.enabled && ' · 已停用'}
                   </div>
                 </div>
-                <Switch checked={e.enabled} disabled={busy === e.id} onCheckedChange={(on) => patch(e, { enabled: on })} aria-label={`启用 ${e.device_name}`} />
+                <Switch
+                  checked={e.enabled}
+                  disabled={busy === e.id}
+                  onCheckedChange={(on) => patch(e, { enabled: on })}
+                  aria-label={`启用 ${e.device_name}`}
+                />
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {e.channel === 'ilink' && (
                   <label className="mr-1 flex items-center gap-2 text-[13px] font-medium text-ink-soft">
                     保活
-                    <Switch className="scale-90" checked={!!e.keep_alive} disabled={busy === e.id} onCheckedChange={(on) => patch(e, { keep_alive: on })} aria-label="保活" />
+                    <Switch
+                      className="scale-90"
+                      checked={!!e.keep_alive}
+                      disabled={busy === e.id}
+                      onCheckedChange={(on) => patch(e, { keep_alive: on })}
+                      aria-label="保活"
+                    />
                   </label>
                 )}
                 {e.capabilities.includes('inbound') && (
@@ -160,7 +187,12 @@ function Channels() {
                     路由
                   </Button>
                 )}
-                <Button size="sm" variant="ghost" className="ml-auto text-danger" onClick={() => setRemoving(e)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto text-danger"
+                  onClick={() => setRemoving(e)}
+                >
                   <Trash2 className="size-3.5" />
                   删除
                 </Button>
@@ -175,7 +207,9 @@ function Channels() {
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
         title="删除这个通知渠道？"
-        description={removing ? `${removing.device_name}（${channelLabel(removing.channel)}）` : undefined}
+        description={
+          removing ? `${removing.device_name}（${channelLabel(removing.channel)}）` : undefined
+        }
         footer={
           <>
             <Button variant="ghost" onClick={() => setRemoving(null)}>
@@ -228,7 +262,9 @@ function Assignments() {
       <div className="flex items-end justify-between gap-3 px-1">
         <div>
           <h3 className="text-[15px] font-bold">通知分配</h3>
-          <p className="mt-0.5 text-[13px] text-muted">每个来源的通知发到哪些渠道。“default”用于没有单独设置的来源。</p>
+          <p className="mt-0.5 text-[13px] text-muted">
+            每个来源的通知发到哪些渠道。“default”用于没有单独设置的来源。
+          </p>
         </div>
         {data && data.endpoints.length > 0 && (
           <Button size="sm" onClick={() => setAdding(true)}>
@@ -254,7 +290,13 @@ function Assignments() {
                   <div className="truncate text-sm font-bold">{s.display_name}</div>
                   <div className="text-[13px] text-muted">
                     {s.app_id}
-                    {s.app_id === 'default' ? ' · 未配置来源的默认设置' : s.app_id === '_chat' ? ' · 系统来源' : s.installed ? ' · 已安装应用' : ' · 外部来源'}
+                    {s.app_id === 'default'
+                      ? ' · 未配置来源的默认设置'
+                      : s.app_id === '_chat'
+                        ? ' · 系统来源'
+                        : s.installed
+                          ? ' · 已安装应用'
+                          : ' · 外部来源'}
                   </div>
                 </div>
                 {s.deletable && (
@@ -276,7 +318,10 @@ function Assignments() {
                 )}
               </div>
               {data!.endpoints.map((ep) => (
-                <label key={ep.id} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 px-4 py-2 text-sm">
+                <label
+                  key={ep.id}
+                  className="flex min-h-12 cursor-pointer items-center justify-between gap-3 px-4 py-2 text-sm"
+                >
                   <span className="min-w-0">
                     <span className="truncate font-medium">{ep.device_name}</span>
                     <span className="text-muted"> · {channelLabel(ep.channel)}</span>
@@ -301,7 +346,12 @@ function Assignments() {
           onAdd={async (appId) => {
             // 新来源先照 default 的分配来，没有就全开
             const fallback = data.sources.find((s) => s.app_id === 'default')
-            await notifyApi.setDelivery(appId, Object.fromEntries(data.endpoints.map((e) => [e.id, fallback?.endpoints[e.id] ?? true])))
+            await notifyApi.setDelivery(
+              appId,
+              Object.fromEntries(
+                data.endpoints.map((e) => [e.id, fallback?.endpoints[e.id] ?? true]),
+              ),
+            )
             await refresh()
           }}
         />
@@ -310,7 +360,15 @@ function Assignments() {
   )
 }
 
-function AddSource({ data, onClose, onAdd }: { data: DeliverySettings; onClose: () => void; onAdd: (appId: string) => Promise<void> }) {
+function AddSource({
+  data,
+  onClose,
+  onAdd,
+}: {
+  data: DeliverySettings
+  onClose: () => void
+  onAdd: (appId: string) => Promise<void>
+}) {
   const [id, setId] = useState('')
   const [busy, setBusy] = useState(false)
   const name = id.trim()
@@ -347,7 +405,13 @@ function AddSource({ data, onClose, onAdd }: { data: DeliverySettings; onClose: 
       }
     >
       <Field label="app_id" hint={exists ? '这个来源已经存在' : undefined}>
-        <input value={id} onChange={(e) => setId(e.target.value)} autoCapitalize="off" autoFocus className={inputClass} />
+        <input
+          value={id}
+          onChange={(e) => setId(e.target.value)}
+          autoCapitalize="off"
+          autoFocus
+          className={inputClass}
+        />
       </Field>
     </Modal>
   )
@@ -359,10 +423,20 @@ function QuickUrl() {
   const [confirm, setConfirm] = useState(false)
   const url = quick.data ? location.origin + quick.data.path : ''
   return (
-    <Section title="快速通知 URL" description="GET 或 POST 这个地址就能给自己发通知，适合脚本和快捷指令。参数 body（必填）、title、app_id。">
+    <Section
+      title="快速通知 URL"
+      description="GET 或 POST 这个地址就能给自己发通知，适合脚本和快捷指令。参数 body（必填）、title、app_id。"
+    >
       <div className="space-y-3 px-4 py-3.5">
         <div className="flex gap-2">
-          <input readOnly value={url} onFocus={(e) => e.target.select()} placeholder={quick.isPending ? '读取中…' : ''} className={`${inputClass} font-mono text-xs`} aria-label="快速通知 URL" />
+          <input
+            readOnly
+            value={url}
+            onFocus={(e) => e.target.select()}
+            placeholder={quick.isPending ? '读取中…' : ''}
+            className={`${inputClass} font-mono text-xs`}
+            aria-label="快速通知 URL"
+          />
           <CopyButton text={url} />
         </div>
         <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
@@ -430,18 +504,24 @@ function Devices() {
             }
             hint={`${t.app_id === '_cli' ? '' : `${t.app_id} · `}创建 ${fmt(t.created_at)} · 最近使用 ${fmt(t.last_used_at)}`}
           >
-            <Button size="sm" variant="ghost" className="text-danger" loading={revoking === t.id} onClick={async () => {
-              setRevoking(t.id)
-              try {
-                await notifyApi.revokeToken(t.id)
-                toast('已吊销')
-              } catch (err) {
-                toast.error(err)
-              } finally {
-                setRevoking(null)
-                client.invalidateQueries({ queryKey: ['tokens'] })
-              }
-            }}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-danger"
+              loading={revoking === t.id}
+              onClick={async () => {
+                setRevoking(t.id)
+                try {
+                  await notifyApi.revokeToken(t.id)
+                  toast('已吊销')
+                } catch (err) {
+                  toast.error(err)
+                } finally {
+                  setRevoking(null)
+                  client.invalidateQueries({ queryKey: ['tokens'] })
+                }
+              }}
+            >
               吊销
             </Button>
           </Row>

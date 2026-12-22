@@ -10,9 +10,19 @@ export function messagePreview(text: string, budget: number) {
   for (const line of source.split('\n')) {
     const fence = /^\s*```/.test(line)
     const table = /^\s*\|/.test(line)
-    const minimum = /^\s*#{1,6} /.test(line) ? 2 : line.includes('![') ? 8 : line.includes(prefix) ? 3 : 1
+    const minimum = /^\s*#{1,6} /.test(line)
+      ? 2
+      : line.includes('![')
+        ? 8
+        : line.includes(prefix)
+          ? 3
+          : 1
     const cost =
-      fence || fenced || table ? 1 : !line.trim() ? 0.5 : Math.max(minimum, Math.ceil(line.length / 55))
+      fence || fenced || table
+        ? 1
+        : !line.trim()
+          ? 0.5
+          : Math.max(minimum, Math.ceil(line.length / 55))
     if (cost > budget && !(fence && fenced)) {
       // Keep table rows and code lines intact. Split long prose at a natural
       // boundary, never through a formula placeholder or inline destination.

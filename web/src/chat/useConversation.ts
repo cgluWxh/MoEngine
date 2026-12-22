@@ -39,7 +39,8 @@ export function useConversation(api: ChatClient, id: string, refresh: () => void
     }
     stream.onerror = () => {
       setOffline(true)
-      if (stream.readyState === EventSource.CLOSED) void api.list().catch((e) => setError(message(e)))
+      if (stream.readyState === EventSource.CLOSED)
+        void api.list().catch((e) => setError(message(e)))
     }
     stream.onmessage = (e) => {
       if (closed) return
@@ -47,7 +48,8 @@ export function useConversation(api: ChatClient, id: string, refresh: () => void
       if (latest?.list !== next.list) refresh()
       // A very short turn can start and finish between two snapshots. An
       // unrelated session changing must not discard our older pages.
-      const transitioned = latest?.run.id !== next.run.id || (latest?.seq !== next.seq && !next.run.id)
+      const transitioned =
+        latest?.run.id !== next.run.id || (latest?.seq !== next.seq && !next.run.id)
       latest = next
       if (!transitioned) {
         if (!loading) setSnapshot(next)
@@ -60,7 +62,8 @@ export function useConversation(api: ChatClient, id: string, refresh: () => void
         .then(async (h) => {
           if (closed || g !== generation.current) return
           // A single turn can exceed a page (many tools or a large attachment).
-          const end = loaded.current?.pendingFork === h.pendingFork ? loaded.current?.page.end : undefined
+          const end =
+            loaded.current?.pendingFork === h.pendingFork ? loaded.current?.page.end : undefined
           while (end !== undefined && h.page.before > end) {
             const earlier = await api.history(id, h.page.before)
             if (closed || g !== generation.current) return
@@ -97,7 +100,10 @@ export function useConversation(api: ChatClient, id: string, refresh: () => void
       if (g !== generation.current) return
       beforeInsert()
       const current = loaded.current!
-      const prefix = h.page.items.map((b) => ({ ...b, preview: b.kind === 'user' || b.kind === 'assistant' }))
+      const prefix = h.page.items.map((b) => ({
+        ...b,
+        preview: b.kind === 'user' || b.kind === 'assistant',
+      }))
       loaded.current = {
         ...current,
         page: { ...current.page, items: [...prefix, ...current.page.items], before: h.page.before },

@@ -27,7 +27,9 @@ import './remote.css'
 const base = '/api/v1/workbench/'
 const views = ['已固定', '全部应用', '展示记录']
 export async function logout() {
-  await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual' }).catch(() => null)
+  await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual' }).catch(
+    () => null,
+  )
   location.replace('/login')
 }
 
@@ -58,7 +60,8 @@ export function Shell() {
   const catalog = [...(cloud.data ?? []), ...remote.apps]
   const pinned = catalog.filter((t) => t.favorite)
   useEffect(() => {
-    if (!work && (loc.pathname !== '/notifications' || online)) previous.current = loc.pathname + loc.search
+    if (!work && (loc.pathname !== '/notifications' || online))
+      previous.current = loc.pathname + loc.search
     setLeft(work || (!online && loc.pathname === '/notifications'))
     setView(undefined)
   }, [loc.pathname, loc.search])
@@ -107,7 +110,13 @@ export function Shell() {
   function toolbar(mobile: boolean) {
     function tool(label: string, Icon: LucideIcon, click: () => void, active = false, dot = false) {
       return (
-        <button className="lite-tool" title={label} aria-label={label} aria-pressed={active} onClick={click}>
+        <button
+          className="lite-tool"
+          title={label}
+          aria-label={label}
+          aria-pressed={active}
+          onClick={click}
+        >
           <Icon size={19} />
           <span>{label}</span>
           {dot && <i />}
@@ -205,7 +214,9 @@ export function Shell() {
               onClick={() => {
                 setLeft(false)
                 setView(undefined)
-                navigate(previous.current === '/notifications' && !online ? '/apps' : previous.current)
+                navigate(
+                  previous.current === '/notifications' && !online ? '/apps' : previous.current,
+                )
               }}
             >
               <Settings size={22} />
@@ -228,7 +239,11 @@ export function Shell() {
   )
   const connecting = !!next || (remote.pending && !current)
   return (
-    <ConsoleFrame workspace={work} account={{ name: me.data?.username ?? '…', logout }} toolbar={toolbar}>
+    <ConsoleFrame
+      workspace={work}
+      account={{ name: me.data?.username ?? '…', logout }}
+      toolbar={toolbar}
+    >
       <div className="remote-stage" hidden={!work}>
         {remote.frames}
         {work && chooser && current && scene && !next && !failed && !remote.pairing && (
@@ -240,28 +255,46 @@ export function Shell() {
             defaults={scene.defaults}
             close={() => choose(false)}
             settings={() => act({ type: 'preferences' })}
-            save={(defaults) => new Promise<void>((resolve, reject) => {
-              const { port1, port2 } = new MessageChannel()
-              const timeout = window.setTimeout(() => { port1.close(); reject() }, 10000)
-              port1.onmessage = ({ data }) => {
-                clearTimeout(timeout)
-                port1.close()
-                if (data === true) resolve()
-                else reject()
-              }
-              current.frame.current?.contentWindow?.postMessage({ type: 'moe.defaults', defaults }, current.origin, [port2])
-            })}
+            save={(defaults) =>
+              new Promise<void>((resolve, reject) => {
+                const { port1, port2 } = new MessageChannel()
+                const timeout = window.setTimeout(() => {
+                  port1.close()
+                  reject()
+                }, 10000)
+                port1.onmessage = ({ data }) => {
+                  clearTimeout(timeout)
+                  port1.close()
+                  if (data === true) resolve()
+                  else reject()
+                }
+                current.frame.current?.contentWindow?.postMessage(
+                  { type: 'moe.defaults', defaults },
+                  current.origin,
+                  [port2],
+                )
+              })
+            }
           >
-            {nodes.some(n => n.id !== current.node.id) && <section className="machine-switch">
-              <h2>切换机器</h2>
-              {nodes.map(n => (
-                <button key={n.id} aria-pressed={n.id === current.node.id}
-                  onClick={() => n.id === current.node.id ? choose(false) : remote.connect(n)}>
-                  <Monitor size={16} /><span>{remote.label(n)}</span>
-                  <small>{n.id === remote.near ? '直连' : '远程'}{n.id === current.node.id && ' ✓'}</small>
-                </button>
-              ))}
-            </section>}
+            {nodes.some((n) => n.id !== current.node.id) && (
+              <section className="machine-switch">
+                <h2>切换机器</h2>
+                {nodes.map((n) => (
+                  <button
+                    key={n.id}
+                    aria-pressed={n.id === current.node.id}
+                    onClick={() => (n.id === current.node.id ? choose(false) : remote.connect(n))}
+                  >
+                    <Monitor size={16} />
+                    <span>{remote.label(n)}</span>
+                    <small>
+                      {n.id === remote.near ? '直连' : '远程'}
+                      {n.id === current.node.id && ' ✓'}
+                    </small>
+                  </button>
+                ))}
+              </section>
+            )}
           </MachinePanel>
         )}
         {!remote.pairing && (!scene || next || failed) && (
@@ -276,7 +309,17 @@ export function Shell() {
               </>
             ) : (
               <>
-                <h2>{failed ? '工作台连接中断' : nodes.length ? '选择工作台' : '暂时没有在线工作台'} <button onClick={() => { choose(false); navigate(previous.current) }}>返回</button></h2>
+                <h2>
+                  {failed ? '工作台连接中断' : nodes.length ? '选择工作台' : '暂时没有在线工作台'}{' '}
+                  <button
+                    onClick={() => {
+                      choose(false)
+                      navigate(previous.current)
+                    }}
+                  >
+                    返回
+                  </button>
+                </h2>
                 {!nodes.length && <p>请确认电脑上的 moe zergit 正在运行并已授权连接此账号。</p>}
                 {nodes.map((n) => (
                   <div className="launch-row" key={n.id}>
@@ -319,7 +362,11 @@ export function Shell() {
       )}
       {view !== undefined && (
         <>
-          <button className="remote-mask" aria-label="关闭资源库" onClick={() => setView(undefined)} />
+          <button
+            className="remote-mask"
+            aria-label="关闭资源库"
+            onClick={() => setView(undefined)}
+          />
           <aside className="remote-list">
             <header>
               {views.map((v, i) =>
@@ -333,11 +380,27 @@ export function Shell() {
                 <X size={17} />
               </button>
             </header>
-            <input placeholder={view === 2 ? '搜索展示记录' : '搜索应用'} value={term} onChange={(e) => search(e.target.value)} />
+            <input
+              placeholder={view === 2 ? '搜索展示记录' : '搜索应用'}
+              value={term}
+              onChange={(e) => search(e.target.value)}
+            />
             <div className="overflow-auto">
-              {view!==0&&<button className="w-full p-3 text-left text-sm" onClick={()=>act({type:'files'})}>打开文件</button>}
-              <Entries items={entries} open={open} pin={view === 2 ? undefined : pin} download={item=>act({type:'download',id:item.id},item.node)} />
-              <BuiltinRows apps={builtins} open={id=>act({type:'files',id})} />
+              {view !== 0 && (
+                <button
+                  className="w-full p-3 text-left text-sm"
+                  onClick={() => act({ type: 'files' })}
+                >
+                  打开文件
+                </button>
+              )}
+              <Entries
+                items={entries}
+                open={open}
+                pin={view === 2 ? undefined : pin}
+                download={(item) => act({ type: 'download', id: item.id }, item.node)}
+              />
+              <BuiltinRows apps={builtins} open={(id) => act({ type: 'files', id })} />
               {error || cloud.error?.message}
               {!entries.length && !builtins.length && (
                 <p>

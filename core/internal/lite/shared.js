@@ -19,11 +19,14 @@
       typeof patch === 'object' &&
       !Array.isArray(patch) &&
       Object.keys(patch).every(
-        (k) => !['__proto__', 'prototype', 'constructor'].includes(k) && (!writable || writable.includes(k)),
+        (k) =>
+          !['__proto__', 'prototype', 'constructor'].includes(k) &&
+          (!writable || writable.includes(k)),
       )
     )
   }
-  const post = (op, data = {}) => parent.postMessage({ type: 'moe.state.v1', instance, op, ...data }, host)
+  const post = (op, data = {}) =>
+    parent.postMessage({ type: 'moe.state.v1', instance, op, ...data }, host)
   let raw,
     state,
     callback,
@@ -46,7 +49,10 @@
   }
   function changed(target, key, old, value) {
     version++
-    if (callback && (!writable || (target === raw ? writable.includes(key) : controls.has(target)))) {
+    if (
+      callback &&
+      (!writable || (target === raw ? writable.includes(key) : controls.has(target)))
+    ) {
       controlVersion++
       if (writable) {
         if (old && typeof old === 'object') indexControls()
@@ -75,7 +81,8 @@
         return ok
       },
       deleteProperty(target, key) {
-        const had = Object.hasOwn(target, key), old = target[key]
+        const had = Object.hasOwn(target, key),
+          old = target[key]
         const ok = Reflect.deleteProperty(target, key)
         if (ok && had) changed(target, key, old)
         return ok
@@ -97,7 +104,7 @@
         controlVersion,
         json,
         description,
-        fields: callback && writable ? writable.join(', ').slice(0,160) : undefined,
+        fields: callback && writable ? writable.join(', ').slice(0, 160) : undefined,
         writable: !!callback && (!writable || writable.length > 0),
       }
     } catch {
@@ -148,13 +155,18 @@
     }
     if (m.op !== 'patch') return
     if (!callback) return reply({ error: 'The running page exposes read-only state.' })
-    if (Date.now() > m.deadline) return reply({ error: 'Patch delivery timed out before application.' })
+    if (Date.now() > m.deadline)
+      return reply({ error: 'Patch delivery timed out before application.' })
     if (m.version !== controlVersion)
-      return reply({ error: 'Writable state changed. Use state get before deciding whether to edit.' })
+      return reply({
+        error: 'Writable state changed. Use state get before deciding whether to edit.',
+      })
     const patch = m.patch
     if (!allowed(patch)) {
       const unsupported = Object.keys(patch ?? {}).filter((key) => !writable?.includes(key))
-      return reply({ error: `Patch rejected by the running version. Unsupported fields: ${JSON.stringify(unsupported)}. Writable fields: ${JSON.stringify(writable ?? [])}.` })
+      return reply({
+        error: `Patch rejected by the running version. Unsupported fields: ${JSON.stringify(unsupported)}. Writable fields: ${JSON.stringify(writable ?? [])}.`,
+      })
     }
     try {
       Object.assign(raw, patch)
@@ -167,7 +179,9 @@
       reply({ version: applied, controlVersion: appliedControl })
     } catch (err) {
       post('dirty', { version: ++version })
-      reply({ error: 'State updated but the app callback failed. Check the app before further changes.' })
+      reply({
+        error: 'State updated but the app callback failed. Check the app before further changes.',
+      })
       throw err
     }
   })
@@ -181,7 +195,9 @@
       if (Date.now() >= data.deadline) throw Error('Request expired before execution.')
       let run
       try {
-        run = new AsyncFunction(`"use strict"; return (\n${data.code.trimEnd().replace(/;$/, '')}\n)`)
+        run = new AsyncFunction(
+          `"use strict"; return (\n${data.code.trimEnd().replace(/;$/, '')}\n)`,
+        )
       } catch (error) {
         // Retry compilation only. Never retry a script after it has started.
         if (!(error instanceof SyntaxError)) throw error
@@ -190,7 +206,8 @@
       const value = await run.call(window)
       const result = JSON.stringify(value === undefined ? 'Command Executed' : value)
       if (typeof result !== 'string') throw Error('Result is not JSON serializable.')
-      if (new TextEncoder().encode(result).length > 4194304) throw Error('Executed; result exceeds 4 MiB.')
+      if (new TextEncoder().encode(result).length > 4194304)
+        throw Error('Executed; result exceeds 4 MiB.')
       reply.postMessage({ result })
     } catch (error) {
       reply.postMessage({ error: String(error).slice(0, 1200) })
@@ -200,7 +217,10 @@
   }
   parent.postMessage({ type: 'moe.state.v1', instance, op: 'ready' }, host, [bridge.port2])
   addEventListener('load', () => post('loaded'))
-  addEventListener('pagehide', () => { bridge.port1.close(); post('closed') })
+  addEventListener('pagehide', () => {
+    bridge.port1.close()
+    post('closed')
+  })
   // Explicit selection is local until the person clicks the action. No DOM or
   // application state is sent while the selection handles are moving.
   let popup

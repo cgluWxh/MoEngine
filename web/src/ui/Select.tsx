@@ -13,7 +13,15 @@ type Props = {
   className?: string
 }
 
-export function Select({ label, value, options, onChange, disabled, placeholder, className = '' }: Props) {
+export function Select({
+  label,
+  value,
+  options,
+  onChange,
+  disabled,
+  placeholder,
+  className = '',
+}: Props) {
   // A mobile composer lives in the browser's top layer. Its menu must be
   // portalled inside that dialog, not underneath its backdrop.
   const [container, setContainer] = useState<HTMLDialogElement | null>(null)

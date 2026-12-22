@@ -47,7 +47,10 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
   }
   const items = [...groups.values()].filter((group) =>
     group.some((s) =>
-      [s.group, s.resources, s.title, s.cwd].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
+      [s.group, s.resources, s.title, s.cwd]
+        .join(' ')
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
     ),
   )
   function flag(id: string, action: string) {
@@ -79,38 +82,51 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
           const first = group[0],
             key = first.scope || first.id
           const show = !!search || expanded[key]
-          const header = first.group && !first.pendingFork
-            ? [
-                <section className="workspace-group" key={'group:' + key}>
-                  <button
-                    className="group-heading"
-                    aria-expanded={!!show}
-                    onClick={() => expand({ ...expanded, [key]: !show })}
-                  >
-                    {show ? '▾' : '▸'} {first.group} · {group.length}
-                    {group.some((s) => s.running) ? ' · 运行中' : ''}
-                  </button>
-                  <button title={`查看工作区：${first.group}`} onClick={() => workspace(key)}>
-                    <Boxes size={16} />
-                  </button>
-                </section>,
-              ]
-            : []
+          const header =
+            first.group && !first.pendingFork
+              ? [
+                  <section className="workspace-group" key={'group:' + key}>
+                    <button
+                      className="group-heading"
+                      aria-expanded={!!show}
+                      onClick={() => expand({ ...expanded, [key]: !show })}
+                    >
+                      {show ? '▾' : '▸'} {first.group} · {group.length}
+                      {group.some((s) => s.running) ? ' · 运行中' : ''}
+                    </button>
+                    <button title={`查看工作区：${first.group}`} onClick={() => workspace(key)}>
+                      <Boxes size={16} />
+                    </button>
+                  </section>,
+                ]
+              : []
           if (header.length && !show) return header
           return [
             ...header,
             ...group.map((s) => (
-              <div key={s.id} className={(id === s.id ? 'current' : '') + (header.length ? ' member' : '')}>
+              <div
+                key={s.id}
+                className={(id === s.id ? 'current' : '') + (header.length ? ' member' : '')}
+              >
                 <button onClick={() => pick(s.id)} title={s.title + '\n' + s.cwd}>
                   <strong>
                     {s.running ? <i /> : s.failed ? '! ' : s.pinned ? <Pin size={13} /> : null}
-                    {s.id !== id && Number(localStorage.getItem('zergit.read:' + s.id) || s.at) < s.at
+                    {s.id !== id &&
+                    Number(localStorage.getItem('zergit.read:' + s.id) || s.at) < s.at
                       ? '● '
                       : ''}
                     {s.title || '新对话'}
                   </strong>
                   <small>
-                    {s.pendingFork ? '待发送分支 · ' : s.kind === 'fork' ? '分支 · ' : s.kind === 'development' ? '开发 · ' : s.kind === 'discussion' ? '讨论 · ' : ''}
+                    {s.pendingFork
+                      ? '待发送分支 · '
+                      : s.kind === 'fork'
+                        ? '分支 · '
+                        : s.kind === 'development'
+                          ? '开发 · '
+                          : s.kind === 'discussion'
+                            ? '讨论 · '
+                            : ''}
                     {s.draft ? '草稿 · ' : ''}
                     {displayPath(s.cwd || data.directory, data.home)}
                   </small>
@@ -135,7 +151,9 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
             )),
           ]
         })}
-        {!items.length && <p>{search ? '没有匹配的会话' : archive ? '还没有归档' : '还没有对话'}</p>}
+        {!items.length && (
+          <p>{search ? '没有匹配的会话' : archive ? '还没有归档' : '还没有对话'}</p>
+        )}
       </div>
       <button className="archive-link" onClick={() => setArchive(!archive)}>
         <Archive size={15} />
@@ -150,7 +168,10 @@ async function logoutLocal() {
 }
 
 function Preferences({ core }: { core?: string }) {
-  const { data, error, refetch } = useQuery({ queryKey: [client.base, 'sessions'], queryFn: client.list })
+  const { data, error, refetch } = useQuery({
+    queryKey: [client.base, 'sessions'],
+    queryFn: client.list,
+  })
   const [failure, fail] = useState('')
   return (
     <div className="preferences">
@@ -187,7 +208,9 @@ export default function Lite({ core }: { core?: string }) {
   const [open, setOpen] = useState(false)
   const [panel, showPanel] = useState(false)
   const { data, refetch } = useQuery({
-    queryKey: [client.base, 'sessions'], queryFn: client.list, enabled: !core,
+    queryKey: [client.base, 'sessions'],
+    queryFn: client.list,
+    enabled: !core,
     refetchInterval: (query) => (query.state.data?.items.some((s) => s.running) ? 30_000 : false),
   })
   function openSettings() {
@@ -243,7 +266,7 @@ export default function Lite({ core }: { core?: string }) {
           )
         })}
         {!mobile && <div className="flex-1" />}
-        <QuotaRing quota={data?.quota} onOpen={() => data ? showPanel(true) : openSettings()} />
+        <QuotaRing quota={data?.quota} onOpen={() => (data ? showPanel(true) : openSettings())} />
       </>
     )
   }
@@ -257,9 +280,20 @@ export default function Lite({ core }: { core?: string }) {
           list={(props) => <SessionList {...props} />}
         />
       </div>
-      {panel && data && <MachinePanel name="本机" connection="已连接 · 直连" quota={data.quota}
-        defaults={data.defaults} close={() => showPanel(false)} settings={openSettings}
-        save={async (defaults) => { await client.saveDefaults(defaults); await refetch() }} />}
+      {panel && data && (
+        <MachinePanel
+          name="本机"
+          connection="已连接 · 直连"
+          quota={data.quota}
+          defaults={data.defaults}
+          close={() => showPanel(false)}
+          settings={openSettings}
+          save={async (defaults) => {
+            await client.saveDefaults(defaults)
+            await refetch()
+          }}
+        />
+      )}
       <Modal
         ref={settings}
         className="z-dialog local-settings"
@@ -281,7 +315,11 @@ export default function Lite({ core }: { core?: string }) {
   return core ? (
     <div className="console-frame workspace">{body}</div>
   ) : (
-    <ConsoleFrame workspace account={{ name: '本机', local: true, logout: logoutLocal }} toolbar={toolbar}>
+    <ConsoleFrame
+      workspace
+      account={{ name: '本机', local: true, logout: logoutLocal }}
+      toolbar={toolbar}
+    >
       {body}
     </ConsoleFrame>
   )

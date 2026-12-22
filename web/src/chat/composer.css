@@ -1,4 +1,6 @@
-.z-composer[data-dragging] { position: relative; }
+.z-composer[data-dragging] {
+  position: relative;
+}
 .z-composer[data-dragging]::after {
   content: '松开以添加附件';
   position: absolute;
@@ -21,7 +23,10 @@
   max-height: 50dvh;
   overflow: auto;
 }
-.attachment-preview .paste-action { color: var(--brand-strong); margin-inline: 10px; }
+.attachment-preview .paste-action {
+  color: var(--brand-strong);
+  margin-inline: 10px;
+}
 .attachment-strip {
   display: flex;
   gap: 8px;
@@ -154,7 +159,9 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.zergit .attachment-preview .quote-fields textarea + textarea { min-height: 2.5lh; }
+.zergit .attachment-preview .quote-fields textarea + textarea {
+  min-height: 2.5lh;
+}
 .quote-popup {
   position: fixed;
   display: flex;
@@ -248,7 +255,9 @@
 @media (max-width: 760px) {
   /* Hosted Lite already has a resized iframe; standalone dialogs need the
      outer visual viewport bounds because fixed positioning ignores frame height. */
-  .floating-composer, .attachment-preview, .quote-popup[data-editing] {
+  .floating-composer,
+  .attachment-preview,
+  .quote-popup[data-editing] {
     position: fixed;
     inset: var(--work-top, 0px) 0 calc(100% - var(--work-top, 0px) - var(--work-height, 100dvh));
     margin: auto;
@@ -260,10 +269,14 @@
     height: fit-content;
     margin-bottom: max(8px, env(safe-area-inset-bottom));
   }
-  .quote-popup > div { max-height: calc(var(--work-height, 100dvh) - 28px); }
-  .quote-popup textarea, .zergit .attachment-preview textarea, .composer-target input {
+  .quote-popup > div {
+    max-height: calc(var(--work-height, 100dvh) - 28px);
+  }
+  .quote-popup textarea,
+  .zergit .attachment-preview textarea,
+  .composer-target input {
     font-size: 16px;
-    max-height: min(220px, var(--work-height, 100dvh) * .35);
+    max-height: min(220px, var(--work-height, 100dvh) * 0.35);
   }
   .floating-composer .z-composer > textarea {
     max-height: clamp(64px, var(--work-height, 100dvh) - 260px, 36dvh);

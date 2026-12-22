@@ -19,13 +19,20 @@ function readImage(f: File) {
     r.readAsDataURL(f)
   })
 }
-export async function uploadFile(file: File, session: string, signal?: AbortSignal): Promise<Attachment> {
+export async function uploadFile(
+  file: File,
+  session: string,
+  signal?: AbortSignal,
+): Promise<Attachment> {
   if (file.size > 100 * 1024 * 1024) throw new Error(`${file.name} 超过 100 MiB`)
-  const response = await fetch(`/api/chat/upload/${session}?name=${encodeURIComponent(file.name)}`, {
-    method: 'POST',
-    body: file,
-    signal,
-  })
+  const response = await fetch(
+    `/api/chat/upload/${session}?name=${encodeURIComponent(file.name)}`,
+    {
+      method: 'POST',
+      body: file,
+      signal,
+    },
+  )
   if (!response.ok) throw new Error(`上传失败：${file.name} (${response.status})`)
   const { path } = await response.json()
   return { kind: 'file', source: `文件 · ${file.name}`, text: `本地附件：${path}` }
@@ -100,7 +107,8 @@ export function Composer({
     title,
   )
   const [pwd, showPwd] = useState(false)
-  const canSend = !sending && !disabled && !upload && !!(text.trim() || parts.length || images.length)
+  const canSend =
+    !sending && !disabled && !upload && !!(text.trim() || parts.length || images.length)
   const send = (value: string) => {
     if (value.trim() === '/pwd' && !sending && !loading) {
       showPwd(true)
@@ -162,19 +170,23 @@ export function Composer({
     }
   }
   return (
-    <div className="z-composer" onFocusCapture={focus} onPointerDownCapture={focus}
+    <div
+      className="z-composer"
+      onFocusCapture={focus}
+      onPointerDownCapture={focus}
       data-dragging={dragging || undefined}
-      onDragOver={e => {
+      onDragOver={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         const allowed = !!session && !upload && !sending && !loading
         e.dataTransfer.dropEffect = allowed ? 'copy' : 'none'
         drag(allowed)
       }}
-      onDragLeave={e => {
-        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) drag(false)
+      onDragLeave={(e) => {
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))
+          drag(false)
       }}
-      onDrop={e => {
+      onDrop={(e) => {
         drag(false)
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
@@ -196,7 +208,7 @@ export function Composer({
         parts={parts}
         images={images}
         change={sending ? undefined : change}
-        moveToBody={value => {
+        moveToBody={(value) => {
           const pos = input.current?.selectionStart ?? text.length
           edit(text.slice(0, pos) + value + text.slice(pos))
           requestAnimationFrame(() => {
@@ -271,7 +283,10 @@ export function Composer({
           label="模型"
           value={model}
           onChange={setModel}
-          options={['Opus', 'Sonnet', 'Haiku'].map((label) => ({ label, value: label.toLowerCase() }))}
+          options={['Opus', 'Sonnet', 'Haiku'].map((label) => ({
+            label,
+            value: label.toLowerCase(),
+          }))}
         />
         <Select
           label="思考强度"
@@ -283,7 +298,10 @@ export function Composer({
         {children}
         <button
           className="z-send"
-          title={(busy ? '加入队列' : '发送') + (mobileInput() ? '' : enterSends ? ' (Enter)' : ' (Shift+Enter)')}
+          title={
+            (busy ? '加入队列' : '发送') +
+            (mobileInput() ? '' : enterSends ? ' (Enter)' : ' (Shift+Enter)')
+          }
           disabled={!canSend}
           onClick={() => send(text)}
         >

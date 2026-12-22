@@ -19,7 +19,9 @@ export function watchTables(root: HTMLElement) {
         record.target instanceof HTMLTableRowElement ||
         record.target instanceof HTMLTableSectionElement ||
         Array.from(record.addedNodes).some(
-          (node) => node instanceof Element && (node.matches('table, tbody') || node.querySelector('table')),
+          (node) =>
+            node instanceof Element &&
+            (node.matches('table, tbody') || node.querySelector('table')),
         )
       ) {
         sizeTables(root)

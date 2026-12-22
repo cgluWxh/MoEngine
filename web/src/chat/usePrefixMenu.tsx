@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react'
 import { File, Folder, Plus, Minimize2 } from 'lucide-react'
 import type { ChatClient } from './client'
 
@@ -21,7 +28,11 @@ export function usePrefixMenu(
   const mention = /(?:^|\s)@("[^"\r\n]*|[^\s"]*)$/.exec(before)?.[1]
   const query = mention?.replace(/^"/, '')
   const slash = /^\/\w*$/.test(before) && cursor === text.length
-  const items = slash ? commands.filter((c) => c.startsWith(before)) : query !== undefined ? paths : []
+  const items = slash
+    ? commands.filter((c) => c.startsWith(before))
+    : query !== undefined
+      ? paths
+      : []
   const active = index < items.length ? index : 0
 
   useLayoutEffect(() => {
@@ -69,7 +80,14 @@ export function usePrefixMenu(
     replace(prefix + text.slice(cursor))
   }
   function keyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.nativeEvent.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)
+    if (
+      e.nativeEvent.isComposing ||
+      e.keyCode === 229 ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.shiftKey ||
+      e.altKey
+    )
       return
     if (e.key === 'Escape') setCursor(-1)
     if (!items.length) return
@@ -109,7 +127,15 @@ export function usePrefixMenu(
             <Icon size={16} />
             <span>{value}</span>
             {slash && (
-              <small>{value === '/new' ? '新对话' : value === '/fork' ? '从最后一个已完成轮次分叉' : value === '/pwd' ? '显示工作目录' : '压缩上下文'}</small>
+              <small>
+                {value === '/new'
+                  ? '新对话'
+                  : value === '/fork'
+                    ? '从最后一个已完成轮次分叉'
+                    : value === '/pwd'
+                      ? '显示工作目录'
+                      : '压缩上下文'}
+              </small>
             )}
           </button>
         )

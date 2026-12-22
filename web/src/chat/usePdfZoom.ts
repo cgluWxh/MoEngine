@@ -39,7 +39,8 @@ export function usePdfZoom(ref: RefObject<HTMLDivElement | null>, hand: boolean,
   function center(n: number) {
     const el = ref.current!,
       rect = el.getBoundingClientRect()
-    if (n !== value.current) apply(n, locate(el, rect.left + rect.width / 2, rect.top + rect.height / 2))
+    if (n !== value.current)
+      apply(n, locate(el, rect.left + rect.width / 2, rect.top + rect.height / 2))
   }
   function restore() {
     const a = anchor.current,
@@ -84,7 +85,8 @@ export function usePdfZoom(ref: RefObject<HTMLDivElement | null>, hand: boolean,
       el.classList.add('dragging')
     }
     function pan(e: PointerEvent) {
-      if (drag?.id === e.pointerId) el.scrollTo(drag.left + drag.x - e.clientX, drag.top + drag.y - e.clientY)
+      if (drag?.id === e.pointerId)
+        el.scrollTo(drag.left + drag.x - e.clientX, drag.top + drag.y - e.clientY)
     }
     function release() {
       drag = undefined

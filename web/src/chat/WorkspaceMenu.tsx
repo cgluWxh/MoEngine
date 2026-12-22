@@ -17,7 +17,9 @@ export function WorkspaceMenu({
   children: ReactElement
 }) {
   if (!app.standalone || !app.projectId) return children
-  const uses = items.filter((t) => !t.standalone && !t.unavailable && t.projectId === app.projectId).reverse()
+  const uses = items
+    .filter((t) => !t.standalone && !t.unavailable && t.projectId === app.projectId)
+    .reverse()
   return (
     <ContextMenu.Root modal={false}>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
@@ -28,11 +30,14 @@ export function WorkspaceMenu({
         >
           <ContextMenu.Item onSelect={() => select(app.resource)}>打开默认应用</ContextMenu.Item>
           {uses.length > 0 && (
-            <ContextMenu.Label className="px-3 py-1 text-xs text-muted">从工作区打开</ContextMenu.Label>
+            <ContextMenu.Label className="px-3 py-1 text-xs text-muted">
+              从工作区打开
+            </ContextMenu.Label>
           )}
           {uses.map((t) => {
             const member =
-              overview.items.find((s) => s.id === t.scope) ?? overview.items.find((s) => s.scope === t.scope)
+              overview.items.find((s) => s.id === t.scope) ??
+              overview.items.find((s) => s.scope === t.scope)
             return (
               <ContextMenu.Item key={t.resource} onSelect={() => select(t.resource)}>
                 <span className="min-w-0 truncate">

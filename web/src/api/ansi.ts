@@ -40,7 +40,7 @@ function applySgr(style: AnsiStyle, params: number[]): AnsiStyle {
     else if (p === 2) s.dim = true
     else if (p === 3) s.italic = true
     else if (p === 4) s.underline = true
-    else if (p === 22) (s.bold = false), (s.dim = false)
+    else if (p === 22) ((s.bold = false), (s.dim = false))
     else if (p === 23) s.italic = false
     else if (p === 24) s.underline = false
     else if (p === 39) s.fg = undefined
@@ -73,7 +73,10 @@ const csi = /\x1b\[([0-9;:?]*)([ -/]*)([@-~])|\x1b[@-Z\\-_]|\x1b\][^\x07\x1b]*(?
  * 返回片段和结束时的样式，这样颜色可以跨行延续。
  * 进度条用 \r 覆盖同一行：只保留最后一段。
  */
-export function parseAnsiLine(line: string, start: AnsiStyle = {}): { spans: AnsiSpan[]; end: AnsiStyle } {
+export function parseAnsiLine(
+  line: string,
+  start: AnsiStyle = {},
+): { spans: AnsiSpan[]; end: AnsiStyle } {
   const parts = line.split('\r')
   const content = parts.filter((p) => p !== '').pop() ?? ''
   const spans: AnsiSpan[] = []
@@ -81,7 +84,8 @@ export function parseAnsiLine(line: string, start: AnsiStyle = {}): { spans: Ans
   let last = 0
   for (const m of content.matchAll(csi)) {
     if (m.index > last) spans.push({ text: content.slice(last, m.index), style })
-    if (m[3] === 'm') style = applySgr(style, m[1] === '' ? [] : m[1].split(/[;:]/).map((v) => Number(v) || 0))
+    if (m[3] === 'm')
+      style = applySgr(style, m[1] === '' ? [] : m[1].split(/[;:]/).map((v) => Number(v) || 0))
     last = m.index + m[0].length
   }
   if (last < content.length) spans.push({ text: content.slice(last), style })

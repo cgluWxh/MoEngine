@@ -19,7 +19,15 @@ const statusTone: Record<string, string> = {
   pending: 'text-warn',
 }
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) {
+export function PageHeader({
+  title,
+  subtitle,
+  actions,
+}: {
+  title: string
+  subtitle?: string
+  actions?: React.ReactNode
+}) {
   return (
     <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
@@ -75,11 +83,19 @@ export function Notifications() {
         </div>
       ) : query.isError ? (
         <Card>
-          <EmptyState title="读取失败" hint={query.error.message} action={<Button onClick={() => query.refetch()}>重试</Button>} />
+          <EmptyState
+            title="读取失败"
+            hint={query.error.message}
+            action={<Button onClick={() => query.refetch()}>重试</Button>}
+          />
         </Card>
       ) : groups.length === 0 ? (
         <Card>
-          <EmptyState icon={<Bell className="size-7" />} title="最近没有通知" hint="应用发来的通知会出现在这里，也会按“设置”里的分配推送到你的设备。" />
+          <EmptyState
+            icon={<Bell className="size-7" />}
+            title="最近没有通知"
+            hint="应用发来的通知会出现在这里，也会按“设置”里的分配推送到你的设备。"
+          />
         </Card>
       ) : (
         <div className="space-y-6">
@@ -90,17 +106,32 @@ export function Notifications() {
                 {group.items.map((n, i) => {
                   const url = safeUrl(n.data?.url)
                   return (
-                    <motion.article key={n.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 6) * 0.03, duration: 0.2 }}>
+                    <motion.article
+                      key={n.id}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: Math.min(i, 6) * 0.03, duration: 0.2 }}
+                    >
                       <Card className="p-4 transition-shadow duration-200 hover:shadow-lift">
                         <div className="flex items-start justify-between gap-3">
                           <h3 className="font-bold break-words">{n.title || '通知'}</h3>
-                          <time className="shrink-0 text-xs text-muted" title={fullTime(n.created_at)}>
+                          <time
+                            className="shrink-0 text-xs text-muted"
+                            title={fullTime(n.created_at)}
+                          >
                             {timeAgo(n.created_at)}
                           </time>
                         </div>
-                        <p className="mt-1.5 text-sm break-words whitespace-pre-wrap text-ink-soft">{n.body}</p>
+                        <p className="mt-1.5 text-sm break-words whitespace-pre-wrap text-ink-soft">
+                          {n.body}
+                        </p>
                         {url && (
-                          <a href={url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex max-w-full items-center gap-1 text-sm font-semibold text-brand-strong hover:underline">
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-2 inline-flex max-w-full items-center gap-1 text-sm font-semibold text-brand-strong hover:underline"
+                          >
                             <ExternalLink className="size-3.5 shrink-0" />
                             <span className="truncate">{url}</span>
                           </a>
@@ -110,9 +141,20 @@ export function Notifications() {
                             <span className="text-xs text-muted">没有可投递的设备</span>
                           ) : (
                             n.deliveries.map((d, j) => (
-                              <span key={j} title={d.last_error} className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-xs">
+                              <span
+                                key={j}
+                                title={d.last_error}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-xs"
+                              >
                                 <span className="text-ink-soft">{d.device_name || d.channel}</span>
-                                <span className={cn('font-semibold', statusTone[d.status] ?? 'text-muted')}>{d.status}</span>
+                                <span
+                                  className={cn(
+                                    'font-semibold',
+                                    statusTone[d.status] ?? 'text-muted',
+                                  )}
+                                >
+                                  {d.status}
+                                </span>
                               </span>
                             ))
                           )}

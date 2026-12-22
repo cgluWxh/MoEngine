@@ -9,10 +9,24 @@ export function Skeleton({ className }: { className?: string }) {
   return <div className={cn('skeleton rounded-xl', className)} aria-hidden />
 }
 
-export function EmptyState({ icon, title, hint, action }: { icon?: ReactNode; title: string; hint?: ReactNode; action?: ReactNode }) {
+export function EmptyState({
+  icon,
+  title,
+  hint,
+  action,
+}: {
+  icon?: ReactNode
+  title: string
+  hint?: ReactNode
+  action?: ReactNode
+}) {
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-      {icon && <div className="grid size-14 place-items-center rounded-2xl bg-brand-soft text-brand-strong">{icon}</div>}
+      {icon && (
+        <div className="grid size-14 place-items-center rounded-2xl bg-brand-soft text-brand-strong">
+          {icon}
+        </div>
+      )}
       <div className="text-base font-bold">{title}</div>
       {hint && <div className="max-w-sm text-sm text-muted">{hint}</div>}
       {action}
@@ -38,7 +52,15 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function CopyButton({ text, label = '复制', className }: { text: string; label?: string; className?: string }) {
+export function CopyButton({
+  text,
+  label = '复制',
+  className,
+}: {
+  text: string
+  label?: string
+  className?: string
+}) {
   const [done, setDone] = useState(false)
   return (
     <Button
@@ -120,7 +142,9 @@ export function TypeToConfirm({
         <div>{description}</div>
         <label className="block">
           <span className="mb-1.5 block text-[13px] text-muted">
-            输入 <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-ink">{name}</code> 确认
+            输入{' '}
+            <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-ink">{name}</code>{' '}
+            确认
           </span>
           <input
             value={typed}
@@ -137,7 +161,15 @@ export function TypeToConfirm({
 }
 
 /** 带标签的输入框 */
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string
+  hint?: string
+  children: ReactNode
+}) {
   return (
     <label className="block">
       <span className="mb-1.5 block text-[13px] font-semibold text-ink-soft">{label}</span>
@@ -163,7 +195,10 @@ export function Segmented<T extends string>({
   disabled?: boolean
 }) {
   return (
-    <div role="radiogroup" className={cn('inline-flex rounded-xl bg-surface-2 p-1', disabled && 'opacity-60')}>
+    <div
+      role="radiogroup"
+      className={cn('inline-flex rounded-xl bg-surface-2 p-1', disabled && 'opacity-60')}
+    >
       {options.map((o) => (
         <button
           key={o.value}
@@ -174,7 +209,9 @@ export function Segmented<T extends string>({
           onClick={() => onChange(o.value)}
           className={cn(
             'min-h-9 cursor-pointer rounded-lg px-3.5 text-[13px] font-semibold transition duration-200 disabled:cursor-not-allowed',
-            value === o.value ? 'bg-surface text-brand-strong shadow-card' : 'text-muted hover:text-ink-soft',
+            value === o.value
+              ? 'bg-surface text-brand-strong shadow-card'
+              : 'text-muted hover:text-ink-soft',
           )}
         >
           {o.label}

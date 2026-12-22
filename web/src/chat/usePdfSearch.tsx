@@ -45,7 +45,8 @@ export function usePdfSearch(
     function key(e: KeyboardEvent) {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f' || e.defaultPrevented) return
       const target = e.target as HTMLElement
-      if (target !== document.body && !scroll.current?.closest('.pdf-reader')?.contains(target)) return
+      if (target !== document.body && !scroll.current?.closest('.pdf-reader')?.contains(target))
+        return
       e.preventDefault()
       show()
     }
@@ -80,7 +81,9 @@ export function usePdfSearch(
     const observer = new MutationObserver((records) => {
       if (
         records.some((r) =>
-          Array.from(r.addedNodes).some((n) => n instanceof Element && n.classList.contains('textLayer')),
+          Array.from(r.addedNodes).some(
+            (n) => n instanceof Element && n.classList.contains('textLayer'),
+          ),
         )
       )
         draw()
@@ -102,7 +105,15 @@ export function usePdfSearch(
     }
     const start = current.current
     setStatus(guard ? '' : '查找中…')
-    const match = await seek(pdf.numPages, start, term, backwards, guard ? undefined : hit, load, check)
+    const match = await seek(
+      pdf.numPages,
+      start,
+      term,
+      backwards,
+      guard ? undefined : hit,
+      load,
+      check,
+    )
     check()
     if (!match) throw Error('未找到匹配文字')
     setStatus('')
@@ -159,5 +170,10 @@ export function usePdfSearch(
       </button>
     </div>
   )
-  return { button, bar, clear, find: (value: string, guard: () => void) => run(value, false, guard) }
+  return {
+    button,
+    bar,
+    clear,
+    find: (value: string, guard: () => void) => run(value, false, guard),
+  }
 }

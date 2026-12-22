@@ -18,10 +18,13 @@ function push(text: string, kind: Toast['kind']) {
   const id = nextId++
   toasts = [...toasts, { id, text, kind }].slice(-4)
   emit()
-  setTimeout(() => {
-    toasts = toasts.filter((t) => t.id !== id)
-    emit()
-  }, kind === 'error' ? 6000 : 3200)
+  setTimeout(
+    () => {
+      toasts = toasts.filter((t) => t.id !== id)
+      emit()
+    },
+    kind === 'error' ? 6000 : 3200,
+  )
 }
 
 /** 全局提示：toast('已保存')、toast.error(err)。 */
@@ -51,11 +54,17 @@ export function Toaster() {
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
             className={cn(
               'pointer-events-auto flex max-w-sm items-start gap-2 rounded-2xl border px-4 py-3 text-sm font-medium shadow-lift',
-              t.kind === 'error' ? 'border-danger-soft bg-surface text-danger' : 'border-line bg-surface text-ink',
+              t.kind === 'error'
+                ? 'border-danger-soft bg-surface text-danger'
+                : 'border-line bg-surface text-ink',
             )}
             role={t.kind === 'error' ? 'alert' : 'status'}
           >
-            {t.kind === 'error' ? <CircleAlert className="mt-0.5 size-4 shrink-0" /> : <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" />}
+            {t.kind === 'error' ? (
+              <CircleAlert className="mt-0.5 size-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" />
+            )}
             <span className="break-words">{t.text}</span>
           </motion.div>
         ))}

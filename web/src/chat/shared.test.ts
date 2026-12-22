@@ -36,7 +36,13 @@ const panel = {
 test('Milkdown saves expose read-only metadata once per related conversation', async () => {
   vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('location', { origin: 'http://app.localhost' })
-  const doc = { ...panel, name: 'notes.md', markdown: true, handler: 'builtin:markdown', scope: 'group' }
+  const doc = {
+    ...panel,
+    name: 'notes.md',
+    markdown: true,
+    handler: 'builtin:markdown',
+    scope: 'group',
+  }
   let saveCount = 0
   const reader = registerReader(doc, () => ({ saveCount, dirty: false }), undefined, 'Milkdown')
   cleanups.push(reader.close)

@@ -109,7 +109,8 @@ moe guide publish   # 发布流程、访问权限与数据安排
 
 ```bash
 ./run.sh build        # 构建前端和两个可执行文件
-./run.sh test         # Go 检查和测试、前端类型检查和测试
+./run.sh fmt          # 用 go fmt 和 Prettier 整理源码
+./run.sh test         # Go 检查和测试、前端格式检查、ESLint、类型检查和测试
 ./run.sh              # 在本机运行 Core，默认关闭 iLink / Telegram 轮询
 ./run.sh build arm64  # 同时交叉编译 Linux arm64 版本
 ```

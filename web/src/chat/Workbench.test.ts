@@ -3,8 +3,24 @@ import { related } from './shared'
 import { workspaceContents } from './WorkspaceWindow'
 import { libraryChoices, reconcile, toolAction } from './Workbench'
 
-const app = { resource: 'quiz', seq: 1, id: 'invite', appId: 'site', name: 'quiz', title: 'Quiz', scope: 'A' }
-const empty = { chats: ['A'], id: 'A', mode: 'chat' as const, open: [], active: '', width: 54, seen: 0 }
+const app = {
+  resource: 'quiz',
+  seq: 1,
+  id: 'invite',
+  appId: 'site',
+  name: 'quiz',
+  title: 'Quiz',
+  scope: 'A',
+}
+const empty = {
+  chats: ['A'],
+  id: 'A',
+  mode: 'chat' as const,
+  open: [],
+  active: '',
+  width: 54,
+  seen: 0,
+}
 
 test('workspace groups by task, not shared app, path, open tabs or title', () => {
   const origin = { id: 'A', cwd: '/work', title: 'Task', model: '', at: 1 }

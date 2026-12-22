@@ -17,7 +17,13 @@ import { quoteMarkdown, copyChatSelection } from './selectionMarkdown'
 import './composer.css'
 
 type Sink = (a: Attachment) => void
-type Slots = { discuss?: Sink; chat?: Sink; floating?: Sink; focus: 'chat' | 'floating'; chatTitle?: string }
+type Slots = {
+  discuss?: Sink
+  chat?: Sink
+  floating?: Sink
+  focus: 'chat' | 'floating'
+  chatTitle?: string
+}
 const Quotes = createContext<Slots>({ focus: 'chat' })
 export function useQuoteTarget(floating: boolean, receive?: Sink, title?: string) {
   const slots = useContext(Quotes),
@@ -43,7 +49,10 @@ export function useQuote() {
 function deliver(slots: Slots, a: Attachment) {
   const floating = slots.floating && (slots.focus === 'floating' || !slots.chat)
   if (floating && slots.floating)
-    slots.floating({ ...a, source: a.source || (slots.chatTitle ? `来自《${slots.chatTitle}》` : undefined) })
+    slots.floating({
+      ...a,
+      source: a.source || (slots.chatTitle ? `来自《${slots.chatTitle}》` : undefined),
+    })
   else (slots.chat ?? slots.discuss)?.(a)
 }
 export function QuoteLayer({
@@ -56,7 +65,9 @@ export function QuoteLayer({
   discuss?: Sink
 }) {
   const [slots] = useState<Slots>(() => ({ focus: 'chat' }))
-  useLayoutEffect(() => { slots.discuss = discuss }, [slots, discuss])
+  useLayoutEffect(() => {
+    slots.discuss = discuss
+  }, [slots, discuss])
   const [selection, set] = useState<{
     text: string
     range?: Range
@@ -252,7 +263,12 @@ export function Cards({
   change?: (parts: Attachment[]) => void
   removeImage?: (index: number) => void
 }) {
-  const [preview, open] = useState<{ index: number; image?: string; part?: Attachment; editing?: boolean }>()
+  const [preview, open] = useState<{
+    index: number
+    image?: string
+    part?: Attachment
+    editing?: boolean
+  }>()
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     if (preview) dialog.current?.showModal()
@@ -269,12 +285,15 @@ export function Cards({
           <div className="attachment" key={i}>
             <button className="card-preview" onClick={() => open({ index: i, part })}>
               <strong>{part.source || (part.reply ? '回复' : '引用')}</strong>
-              <span>{part.kind === 'file' ? part.text.split(/[\\/]/).at(-1) : part.text.slice(0, 120)}</span>
+              <span>
+                {part.kind === 'file' ? part.text.split(/[\\/]/).at(-1) : part.text.slice(0, 120)}
+              </span>
               {part.reply && <b>→ {part.reply.slice(0, 80)}</b>}
               {part.pasted && <PasteInfo part={part} />}
               {part.app && (
                 <small>
-                  {part.kind === 'json' ? 'JSON' : '文本'} · {new TextEncoder().encode(part.text).length} B
+                  {part.kind === 'json' ? 'JSON' : '文本'} ·{' '}
+                  {new TextEncoder().encode(part.text).length} B
                 </small>
               )}
             </button>
@@ -306,7 +325,8 @@ export function Cards({
         <Modal
           locked={
             !!a &&
-            (a.text !== parts[preview.index]?.text || (a.reply ?? '') !== (parts[preview.index]?.reply ?? ''))
+            (a.text !== parts[preview.index]?.text ||
+              (a.reply ?? '') !== (parts[preview.index]?.reply ?? ''))
           }
           ref={dialog}
           className="attachment-preview"
@@ -327,7 +347,10 @@ export function Cards({
                   </pre>
                 )}
                 {change && jsonPreview && (
-                  <button className="paste-action" onClick={() => open({ ...preview, editing: true })}>
+                  <button
+                    className="paste-action"
+                    onClick={() => open({ ...preview, editing: true })}
+                  >
                     编辑
                   </button>
                 )}
@@ -347,7 +370,9 @@ export function Cards({
                           aria-label="回复内容"
                           placeholder="添加评论"
                           value={a.reply ?? ''}
-                          onChange={(e) => open({ ...preview, part: { ...a, reply: e.target.value } })}
+                          onChange={(e) =>
+                            open({ ...preview, part: { ...a, reply: e.target.value } })
+                          }
                         />
                       )}
                     </div>

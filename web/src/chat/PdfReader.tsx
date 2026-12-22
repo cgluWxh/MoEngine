@@ -2,7 +2,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { readingPosition, trackReading } from './readingPosition'
 import { usePdfZoom } from './usePdfZoom'
 import { PdfThumbnails } from './PdfThumbnails'
-import { Hand, PanelLeft, ChevronLeft, ChevronRight, Minus, Plus, StretchHorizontal } from 'lucide-react'
+import {
+  Hand,
+  PanelLeft,
+  ChevronLeft,
+  ChevronRight,
+  Minus,
+  Plus,
+  StretchHorizontal,
+} from 'lucide-react'
 import {
   getDocument,
   GlobalWorkerOptions,
@@ -85,7 +93,9 @@ export default function PdfReader({ panel, active }: { panel: Presentation; acti
         if (!signal.aborted) {
           void pending?.destroy()
           pending = undefined
-          fail(e instanceof Error && e.name === 'PasswordException' ? '暂不支持加密 PDF' : message(e))
+          fail(
+            e instanceof Error && e.name === 'PasswordException' ? '暂不支持加密 PDF' : message(e),
+          )
         }
       } finally {
         if (!signal.aborted) timer = window.setTimeout(refresh, 1600)
@@ -118,7 +128,15 @@ export default function PdfReader({ panel, active }: { panel: Presentation; acti
   )
 }
 
-function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentation; active: boolean }) {
+function Pages({
+  pdf,
+  panel,
+  active,
+}: {
+  pdf: PDFDocumentProxy
+  panel: Presentation
+  active: boolean
+}) {
   const [memory] = useState(() => readingPosition(panel.resource, { page: 1, offset: 0, zoom: 1 }))
   const first = Math.max(1, Math.min(pdf.numPages, Math.floor(memory.initial.page)))
   const scroller = useRef<HTMLDivElement>(null),
@@ -129,7 +147,11 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
     [width, resize] = useState(0),
     [hand, setHand] = useState(false),
     [thumbs, setThumbs] = useState(false)
-  const { zoom, center: scale, restore } = usePdfZoom(scroller, hand, Math.max(0.5, Math.min(4, memory.initial.zoom)))
+  const {
+    zoom,
+    center: scale,
+    restore,
+  } = usePdfZoom(scroller, hand, Math.max(0.5, Math.min(4, memory.initial.zoom)))
   const [range, visible] = useState([first - 1, first + 1])
   const position = useRef({ size: 0, target: 0, scrollTop: 0, offset: memory.initial.offset })
   const total = pdf.numPages
@@ -163,7 +185,7 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
     else pos.size = 0
     visible([n - 1, n + 1])
   }
-  const search = usePdfSearch(pdf,active,scroller,current,jump)
+  const search = usePdfSearch(pdf, active, scroller, current, jump)
   const previous = useRef(pdf)
   useLayoutEffect(() => {
     const replaced = previous.current !== pdf
@@ -252,7 +274,9 @@ function Pages({ pdf, panel, active }: { pdf: PDFDocumentProxy; panel: Presentat
       }
       measure()
     }
-    const stop = trackReading(el, () => memory.save({ page: current.current, offset: pos.offset, zoom }))
+    const stop = trackReading(el, () =>
+      memory.save({ page: current.current, offset: pos.offset, zoom }),
+    )
     el.addEventListener('scroll', measure)
     el.addEventListener('pdf-resize', align)
     measure()

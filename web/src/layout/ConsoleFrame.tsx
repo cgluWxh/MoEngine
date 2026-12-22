@@ -13,7 +13,14 @@ interface Props {
   workspace?: boolean
 }
 
-export function ConsoleFrame({ children, notifications, admin, toolbar, account, workspace }: Props) {
+export function ConsoleFrame({
+  children,
+  notifications,
+  admin,
+  toolbar,
+  account,
+  workspace,
+}: Props) {
   const [mobile, setMobile] = useState(() => matchMedia('(max-width: 760px)').matches)
   const [wide, setWide] = useState(() => {
     const saved = localStorage.getItem('console.nav') ?? localStorage.getItem('zergit.nav')
@@ -47,7 +54,7 @@ export function ConsoleFrame({ children, notifications, admin, toolbar, account,
       // Focusing a fixed input can pan the visual viewport independently of resize.
       const height = inset || shrunk ? Math.round(Math.min(h, inset ? baseline - inset : h)) : 0
       const top = height ? Math.max(0, Math.round(viewport?.offsetTop ?? 0)) : 0
-      setBounds(old => old.height === height && old.top === top ? old : { height, top })
+      setBounds((old) => (old.height === height && old.top === top ? old : { height, top }))
     }
     resize()
     window.addEventListener('resize', resize)
@@ -69,10 +76,19 @@ export function ConsoleFrame({ children, notifications, admin, toolbar, account,
   return (
     <div
       className={workspace ? 'console-frame workspace' : 'console-frame'}
-      style={workspace && mobile && height ? {
-        position: 'fixed', insetInline: 0, top, height, minHeight: 0,
-        '--work-top': `${top}px`, '--work-height': `${height}px`,
-      } as CSSProperties : undefined}
+      style={
+        workspace && mobile && height
+          ? ({
+              position: 'fixed',
+              insetInline: 0,
+              top,
+              height,
+              minHeight: 0,
+              '--work-top': `${top}px`,
+              '--work-height': `${height}px`,
+            } as CSSProperties)
+          : undefined
+      }
     >
       <nav
         style={mobile && height ? { display: 'none' } : undefined}
@@ -82,16 +98,24 @@ export function ConsoleFrame({ children, notifications, admin, toolbar, account,
         {!mobile && (
           <div className="nav-brand">
             <Brand />
-            <button aria-label={wide ? '收起导航' : '展开导航'} aria-expanded={wide} onClick={toggle} />
+            <button
+              aria-label={wide ? '收起导航' : '展开导航'}
+              aria-expanded={wide}
+              onClick={toggle}
+            />
           </div>
         )}
         {toolbar ? (
           toolbar(mobile)
         ) : (
           <>
-            {notifications && <NavigationItem mobile={mobile} to="/notifications" icon={Bell} label="通知" />}
+            {notifications && (
+              <NavigationItem mobile={mobile} to="/notifications" icon={Bell} label="通知" />
+            )}
             <NavigationItem mobile={mobile} to="/apps" icon={Boxes} label="应用" />
-            {admin && <NavigationItem mobile={mobile} to="/admin" icon={ShieldCheck} label="管理" />}
+            {admin && (
+              <NavigationItem mobile={mobile} to="/admin" icon={ShieldCheck} label="管理" />
+            )}
             {!mobile && <div className="flex-1" />}
             <NavigationItem mobile={mobile} to="/settings" icon={Settings2} label="设置" />
             {!mobile && (

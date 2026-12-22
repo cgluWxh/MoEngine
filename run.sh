@@ -2,7 +2,8 @@
 # 在本机构建并运行（本地测试用）。
 #   ./run.sh                构建前端和 moe-core、moe，然后在本机运行 moe-core（根目录是仓库根）
 #   ./run.sh zergit           构建并运行 moe zergit
-#   ./run.sh test           运行全部测试：go vet、go test，以及前端的类型检查和测试
+#   ./run.sh fmt            格式化 Go 和前端源码
+#   ./run.sh test           运行 Go 和前端的检查与测试
 #   ./run.sh build          只构建（bin/moe-core、bin/moe）
 #   ./run.sh build arm64    同时交叉编译 linux/arm64（服务器用）；./run.sh arm64 是同样的意思（旧 build.sh 的写法）
 # 运行时多余的参数原样传给 moe-core，例如 ./run.sh --listen 127.0.0.1:4600。
@@ -35,9 +36,13 @@ build() {
 }
 
 case "${1:-run}" in
+	fmt)
+		(cd core && go fmt ./...)
+		(cd web && yarn install --frozen-lockfile && yarn format)
+		;;
 	test)
 		(cd core && go vet ./... && go test ./...)
-		(cd web && yarn install --frozen-lockfile && yarn typecheck && yarn test)
+		(cd web && yarn install --frozen-lockfile && yarn format:check && yarn lint && yarn typecheck && yarn test)
 		;;
 	build)
 		build "$2"
@@ -61,7 +66,7 @@ case "${1:-run}" in
 		exec core/bin/moe-core --root "$root" $extra "$@"
 		;;
 	*)
-		echo "用法：./run.sh [run|zergit|test|build [arm64]|arm64] [moe-core 的参数]" >&2
+		echo "用法：./run.sh [run|zergit|fmt|test|build [arm64]|arm64] [moe-core 的参数]" >&2
 		exit 2
 		;;
 esac

@@ -5,7 +5,13 @@ import { useRepair, type ComposerHost } from './FloatingComposer'
 import type { Presentation } from './client'
 
 type Fault = { message: string; detail: string; count: number }
-type State = { version: string; faults: Fault[]; last: string; windowStart: number; reports: number }
+type State = {
+  version: string
+  faults: Fault[]
+  last: string
+  windowStart: number
+  reports: number
+}
 const faultKey = (id: string) => 'error:' + id
 const updateKey = (id: string) => 'update:' + id
 function version(t: Presentation) {
@@ -42,7 +48,8 @@ export function useAppNotices(
     if (!panel) return
     const faults = states.current.get(id)?.faults ?? []
     const report = faults.map((f) => `${f.message}（${f.count} 次）\n${f.detail}`).join('\n\n')
-    if (!repair(panel, current.current.askFor(panel), report)) toast.error('请先处理已打开的消息窗口')
+    if (!repair(panel, current.current.askFor(panel), report))
+      toast.error('请先处理已打开的消息窗口')
   }
   function showError(t: Presentation, state: State, repeat = false) {
     const fault = state.faults[0]
@@ -86,7 +93,13 @@ export function useAppNotices(
   }
   function mount(t: Presentation) {
     const id = t.resource
-    states.current.set(id, { version: version(t), faults: [], last: '', windowStart: 0, reports: 0 })
+    states.current.set(id, {
+      version: version(t),
+      faults: [],
+      last: '',
+      windowStart: 0,
+      reports: 0,
+    })
     redraw((x) => x + 1)
     return () => {
       states.current.delete(id)
@@ -135,7 +148,11 @@ export function useDiagnostics(
     if (!src) return
     const origin = new URL(src).origin
     function receive(e: MessageEvent) {
-      if (e.source === frame.current?.contentWindow && e.origin === origin && e.data?.type === 'moe.error.v1')
+      if (
+        e.source === frame.current?.contentWindow &&
+        e.origin === origin &&
+        e.data?.type === 'moe.error.v1'
+      )
         notices.receive(panel.resource, e.data)
     }
     window.addEventListener('message', receive)

@@ -21,7 +21,15 @@ const itemClass = (danger?: boolean) =>
   )
 
 /** “更多操作”：电脑上是下拉菜单，手机上是底部抽屉（更容易点到）。 */
-export function ActionMenu({ items, label = '更多操作', trigger }: { items: MenuItem[]; label?: string; trigger?: ReactNode }) {
+export function ActionMenu({
+  items,
+  label = '更多操作',
+  trigger,
+}: {
+  items: MenuItem[]
+  label?: string
+  trigger?: ReactNode
+}) {
   const mobile = useIsMobile()
   const [open, setOpen] = useState(false)
   const button = trigger ?? (
@@ -32,7 +40,12 @@ export function ActionMenu({ items, label = '更多操作', trigger }: { items: 
   if (mobile) {
     return (
       <>
-        <button type="button" aria-label={label} onClick={() => setOpen(true)} className="cursor-pointer">
+        <button
+          type="button"
+          aria-label={label}
+          onClick={() => setOpen(true)}
+          className="cursor-pointer"
+        >
           {button}
         </button>
         <Modal open={open} onOpenChange={setOpen} title={label}>
@@ -67,7 +80,12 @@ export function ActionMenu({ items, label = '更多操作', trigger }: { items: 
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={6} className="menu-content">
           {items.map((item) => (
-            <DropdownMenu.Item key={item.label} disabled={item.disabled} className={itemClass(item.danger)} onSelect={item.onSelect}>
+            <DropdownMenu.Item
+              key={item.label}
+              disabled={item.disabled}
+              className={itemClass(item.danger)}
+              onSelect={item.onSelect}
+            >
               {item.icon}
               {item.label}
             </DropdownMenu.Item>

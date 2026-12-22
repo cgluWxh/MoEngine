@@ -9,7 +9,15 @@ test('protects TeX across Markdown markup and multiline display blocks', () => {
 })
 
 test('leaves code, prices, escaped dollars and unfinished streams alone', () => {
-  for (const input of ['`$x$`', '```tex\n$x$\n```', '```tex\n$x$', '$5 and $10', '\\$5', '$$x +', '尚未完成 $x']) {
+  for (const input of [
+    '`$x$`',
+    '```tex\n$x$\n```',
+    '```tex\n$x$',
+    '$5 and $10',
+    '\\$5',
+    '$$x +',
+    '尚未完成 $x',
+  ]) {
     expect(protectMath(input).source).toBe(input)
   }
 })

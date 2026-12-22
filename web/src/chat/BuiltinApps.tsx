@@ -5,9 +5,24 @@ import { DocumentView } from './DocumentView'
 
 // These handlers have no standalone resource, launch URL, project or data space.
 const handlers = [
-  { id: 'builtin:text', title: '文本编辑器', formats: 'UTF-8 纯文本', View: lazy(() => import('./TextEditor')) },
-  { id: 'builtin:pdf', title: 'PDF 阅读器', formats: '.pdf', View: lazy(() => import('./PdfReader')) },
-  { id: 'builtin:markdown', title: 'Markdown 编辑器', formats: '.md、.markdown', View: DocumentView },
+  {
+    id: 'builtin:text',
+    title: '文本编辑器',
+    formats: 'UTF-8 纯文本',
+    View: lazy(() => import('./TextEditor')),
+  },
+  {
+    id: 'builtin:pdf',
+    title: 'PDF 阅读器',
+    formats: '.pdf',
+    View: lazy(() => import('./PdfReader')),
+  },
+  {
+    id: 'builtin:markdown',
+    title: 'Markdown 编辑器',
+    formats: '.md、.markdown',
+    View: DocumentView,
+  },
 ]
 
 export function builtinApps(search: string) {
@@ -26,7 +41,8 @@ export function BuiltinRows({ apps, open }: { apps: typeof handlers; open: (id: 
     >
       <FileText size={16} className="shrink-0" />
       <div>
-        {app.title} <span className="rounded border border-line px-1 text-xs text-muted">Built-in Apps</span>
+        {app.title}{' '}
+        <span className="rounded border border-line px-1 text-xs text-muted">Built-in Apps</span>
         <div className="text-xs text-muted">选择 {app.formats} 文件打开</div>
       </div>
     </button>

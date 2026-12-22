@@ -71,8 +71,8 @@ function NodeFrame({
           post(link, 'receipt', { id: event.id, ok: true, banner: !m.watching })
           break
         }
-        void showHostedNotice(event, visible && m.watching === true, () => onNotice(event.id)).then((ok) =>
-          post(link, 'receipt', { id: event.id, ok }),
+        void showHostedNotice(event, visible && m.watching === true, () => onNotice(event.id)).then(
+          (ok) => post(link, 'receipt', { id: event.id, ok }),
         )
         break
       }
@@ -125,7 +125,10 @@ function NodeFrame({
           receive({ type: 'moe.failed' })
           return
         }
-        void api<{ ticket: string }>('POST', base + 'ticket', { node: m.node, remote: link.origin !== local })
+        void api<{ ticket: string }>('POST', base + 'ticket', {
+          node: m.node,
+          remote: link.origin !== local,
+        })
           .then(({ ticket }) => {
             if (live) post(link, 'ticket', { ticket, node: m.node })
           })

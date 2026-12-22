@@ -2,7 +2,17 @@ import { Modal } from './Modal'
 import { NodeUpload } from './NodeUpload'
 import { builtinApps } from './BuiltinApps'
 import { useEffect, useRef, useState } from 'react'
-import { Download, FileText, ArrowUp, ChevronRight, Folder, FolderOpen, House, Search, X } from 'lucide-react'
+import {
+  Download,
+  FileText,
+  ArrowUp,
+  ChevronRight,
+  Folder,
+  FolderOpen,
+  House,
+  Search,
+  X,
+} from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ChatClient, displayPath, message, type Overview } from './client'
 
@@ -22,7 +32,12 @@ export function DirectoryPicker({
   onChange,
   files,
 }: {
-  files?: { handler: string; open: string[]; close: () => void; select: (id: string) => Promise<void> }
+  files?: {
+    handler: string
+    open: string[]
+    close: () => void
+    select: (id: string) => Promise<void>
+  }
   api: ChatClient
   overview: Overview
   value: string
@@ -234,7 +249,11 @@ export function DirectoryPicker({
                     ))}
                   </select>
                 ) : null}
-                <input aria-label="目录路径" value={input} onChange={(e) => setInput(e.target.value)} />
+                <input
+                  aria-label="目录路径"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                />
                 <button>前往</button>
               </form>
               <div
@@ -317,7 +336,9 @@ export function DirectoryPicker({
                         '正在识别…'
                       ) : (
                         probe.error?.message ||
-                        (/\.html?$/i.test(selected) ? '请从文本编辑器查看源码' : '暂无可用的打开方式')
+                        (/\.html?$/i.test(selected)
+                          ? '请从文本编辑器查看源码'
+                          : '暂无可用的打开方式')
                       )}
                     </span>
                     <a

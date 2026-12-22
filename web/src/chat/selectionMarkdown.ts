@@ -30,8 +30,11 @@ function covered(range: Range, element: Element) {
     if (node instanceof Element) {
       if (node.matches('header,button,svg')) return
       if (node.matches('[data-formula],img')) return range.intersectsNode(node)
-      for (let child = end ? node.lastChild : node.firstChild; child;
-        child = end ? child.previousSibling : child.nextSibling) {
+      for (
+        let child = end ? node.lastChild : node.firstChild;
+        child;
+        child = end ? child.previousSibling : child.nextSibling
+      ) {
         const result = edge(child, end)
         if (result !== undefined) return result
       }
@@ -58,26 +61,36 @@ export function chatMarkdown(range: Range) {
   function render(node: Node): string {
     if (!range.intersectsNode(node)) return ''
     if (node.nodeType === Node.TEXT_NODE) {
-      return node.nodeValue!.slice(node === range.startContainer ? range.startOffset : 0,
-        node === range.endContainer ? range.endOffset : undefined)
+      return node.nodeValue!.slice(
+        node === range.startContainer ? range.startOffset : 0,
+        node === range.endContainer ? range.endOffset : undefined,
+      )
     }
     if (!(node instanceof HTMLElement) || node.matches('header,button,svg')) return ''
     if (node.dataset.formula) return node.dataset.formula
     if (node.matches('br')) return '\n'
     if (node.matches('hr')) return '\n\n---\n\n'
     const file = node.dataset.file
-    const url = file ? '/_moe/localfiles/' + file.split('/').map(encodeURIComponent).join('/') : node.getAttribute('href')
+    const url = file
+      ? '/_moe/localfiles/' + file.split('/').map(encodeURIComponent).join('/')
+      : node.getAttribute('href')
     if (node instanceof HTMLImageElement) return url ? `![${node.alt}](${url})` : node.alt
     if (node instanceof HTMLTableElement) {
-      const rows = Array.from(node.rows).filter(row => range.intersectsNode(row))
-      const table = rows.length > 1 && rows.every(row => covered(range, row))
-      const lines = rows.map(row => {
-        const cells = Array.from(row.cells).filter(cell => table || range.intersectsNode(cell))
-          .map(cell => children(cell).trim())
+      const rows = Array.from(node.rows).filter((row) => range.intersectsNode(row))
+      const table = rows.length > 1 && rows.every((row) => covered(range, row))
+      const lines = rows.map((row) => {
+        const cells = Array.from(row.cells)
+          .filter((cell) => table || range.intersectsNode(cell))
+          .map((cell) => children(cell).trim())
         if (!table) return cells.join('\t')
-        return '| ' + cells.map(value => value.replaceAll('|', '\\|').replaceAll('\n', '<br>')).join(' | ') + ' |'
+        return (
+          '| ' +
+          cells.map((value) => value.replaceAll('|', '\\|').replaceAll('\n', '<br>')).join(' | ') +
+          ' |'
+        )
       })
-      if (table && rows[0].querySelector('th')) lines.splice(1, 0, '|' + ' --- |'.repeat(rows[0].cells.length))
+      if (table && rows[0].querySelector('th'))
+        lines.splice(1, 0, '|' + ' --- |'.repeat(rows[0].cells.length))
       return '\n\n' + lines.join('\n') + '\n\n'
     }
     if (node.matches('.li')) {
@@ -90,35 +103,54 @@ export function chatMarkdown(range: Range) {
     const text = children(node)
     if (!text) return ''
     if (node.matches('b,strong,i,em,s,del,a,code') && !covered(range, node)) return text
-    if (node.matches('[data-heading],blockquote,pre') && !covered(range, node)) return `\n\n${text}\n\n`
+    if (node.matches('[data-heading],blockquote,pre') && !covered(range, node))
+      return `\n\n${text}\n\n`
     if (node.dataset.heading) return `\n\n${'#'.repeat(Number(node.dataset.heading))} ${text}\n\n`
     switch (node.tagName) {
-      case 'P': return `\n\n${text}\n\n`
-      case 'BLOCKQUOTE': return '\n\n' + text.trim().replace(/^/gm, '> ') + '\n\n'
-      case 'B': case 'STRONG': return `**${text}**`
-      case 'I': case 'EM': return `*${text}*`
-      case 'S': case 'DEL': return `~~${text}~~`
-      case 'A': return url ? `[${text}](${url})` : text
+      case 'P':
+        return `\n\n${text}\n\n`
+      case 'BLOCKQUOTE':
+        return '\n\n' + text.trim().replace(/^/gm, '> ') + '\n\n'
+      case 'B':
+      case 'STRONG':
+        return `**${text}**`
+      case 'I':
+      case 'EM':
+        return `*${text}*`
+      case 'S':
+      case 'DEL':
+        return `~~${text}~~`
+      case 'A':
+        return url ? `[${text}](${url})` : text
       case 'CODE': {
         if (node.closest('pre')) return text
         const mark = text.includes('`') ? '``' : '`'
         return mark + text + mark
       }
       case 'PRE': {
-        const mark = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(m => m.length + 1)))
+        const mark = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((m) => m.length + 1)))
         return `\n\n${mark}${node.dataset.lang || ''}\n${text}\n${mark}\n\n`
       }
-      default: return text
+      default:
+        return text
     }
   }
   const result = children(root).trim()
   if (!root.querySelector('.z-md')) return result
   // Collapse block spacing without touching blank lines inside fenced code.
-  return result.replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1$|\n{3,}/gm, m => m.startsWith('\n') ? '\n\n' : m)
+  return result.replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1$|\n{3,}/gm, (m) =>
+    m.startsWith('\n') ? '\n\n' : m,
+  )
 }
 
 export function copyChatSelection(event: ClipboardEvent) {
-  if (!event.clipboardData || event.defaultPrevented || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
+  if (
+    !event.clipboardData ||
+    event.defaultPrevented ||
+    event.target instanceof HTMLTextAreaElement ||
+    event.target instanceof HTMLInputElement
+  )
+    return
   const selection = window.getSelection()
   if (!selection?.rangeCount) return
   const text = chatMarkdown(selection.getRangeAt(0))

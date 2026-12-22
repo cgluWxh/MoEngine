@@ -23,7 +23,11 @@ describe('parseAnsiLine', () => {
     expect(spans[1].style).toEqual({})
   })
   it('drops non-color sequences', () => {
-    expect(parseAnsiLine(`a${esc}[2K${esc}[1Gb`).spans.map((s) => s.text).join('')).toBe('ab')
+    expect(
+      parseAnsiLine(`a${esc}[2K${esc}[1Gb`)
+        .spans.map((s) => s.text)
+        .join(''),
+    ).toBe('ab')
   })
   it('keeps the last part of a carriage-return line', () => {
     expect(parseAnsiLine('10%\r50%\r100%').spans[0].text).toBe('100%')

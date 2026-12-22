@@ -40,7 +40,8 @@ export function StateCards({
         <div className="attachment app-state" key={item.instance}>
           <button className="card-preview" onClick={() => void view(item)}>
             <strong>
-              {!('json' in item) && pendingReload(item, session) ? '应用已刷新' : '应用状态'} · {item.title}
+              {!('json' in item) && pendingReload(item, session) ? '应用已刷新' : '应用状态'} ·{' '}
+              {item.title}
             </strong>
             <span>
               {'json' in item ? '已固定' : '发送时读取'}

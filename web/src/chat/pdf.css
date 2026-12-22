@@ -132,7 +132,9 @@
   font-size: 16px;
   padding: 4px 8px;
 }
-.zergit .pdf-search button { padding: 6px; }
+.zergit .pdf-search button {
+  padding: 6px;
+}
 .pdf-hit {
   position: absolute;
   pointer-events: none;
@@ -189,7 +191,8 @@
 }
 .pdf-sheet .textLayer span {
   font-size: calc(var(--text-scale-factor) * var(--font-height));
-  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1))
+    scale(calc(1 / var(--min-font-size)));
 }
 .pdf-sheet .textLayer .markedContent {
   display: contents;

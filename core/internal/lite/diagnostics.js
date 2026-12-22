@@ -58,7 +58,9 @@
     if (reason?.name === 'AbortError' || reason?.name === 'TimeoutError') return
     const message = typeof reason === 'string' ? reason : reason?.message
     if (
-      /failed to fetch dynamically imported module|importing a module script failed/i.test(message) &&
+      /failed to fetch dynamically imported module|importing a module script failed/i.test(
+        message,
+      ) &&
       !message.includes(location.origin)
     )
       return

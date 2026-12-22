@@ -24,7 +24,8 @@ function localPath(href: string) {
   if (!href.startsWith(localPrefix)) return
   try {
     const path = decodeURIComponent(href.slice(localPrefix.length).split(/[?#]/)[0])
-    if (/[\\:\0]/.test(path) || path.split('/').some(part => !part || part.startsWith('.'))) return
+    if (/[\\:\0]/.test(path) || path.split('/').some((part) => !part || part.startsWith('.')))
+      return
     return path
   } catch {
     return
@@ -39,7 +40,9 @@ const md = createMarkdown({
   },
   image(alt, href) {
     const path = localPath(href)
-    return path ? `<img data-file="${esc(path)}" alt="${esc(alt)}">` : hooks.link(esc(alt || href), href)
+    return path
+      ? `<img data-file="${esc(path)}" alt="${esc(alt)}">`
+      : hooks.link(esc(alt || href), href)
   },
 })
 
@@ -59,16 +62,28 @@ function wireDownloads(fragment: DocumentFragment, session: string) {
       }
       return !node || node.nodeName === 'BR'
     }
-    if (a.parentElement?.tagName === 'P' && boundary(a.previousSibling, true) && boundary(a.nextSibling, false)) {
+    if (
+      a.parentElement?.tagName === 'P' &&
+      boundary(a.previousSibling, true) &&
+      boundary(a.nextSibling, false)
+    ) {
       a.className = 'file-download'
     }
   }
 }
 // agent-mini renders the accumulated reply even while a fence is incomplete.
 // Do not interpret its special choices blocks until we have a choices UI.
-export function render(text: string, image?: (alt: string, href: string) => string, session?: string) {
+export function render(
+  text: string,
+  image?: (alt: string, href: string) => string,
+  session?: string,
+) {
   const renderer = image
-    ? createMarkdown({ ...hooks, image, heading: (level, html) => `<h${level}>${html}</h${level}>` })
+    ? createMarkdown({
+        ...hooks,
+        image,
+        heading: (level, html) => `<h${level}>${html}</h${level}>`,
+      })
     : md
   const math = protectMath(text)
   const fragment = DOMPurify.sanitize(
@@ -143,12 +158,14 @@ const Message = memo(function Message({
   images?: string[]
 }) {
   const quote = useQuote()
-  const parsed = useMemo(() => kind === 'user' ? parseMessage(text) : undefined, [kind, text])
+  const parsed = useMemo(() => (kind === 'user' ? parseMessage(text) : undefined), [kind, text])
   const markdown = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
   const body = parsed?.body ?? text
-  const preview = useMemo(() => foldable ? messagePreview(body, kind === 'user' ? 10 : 30) : body,
-    [body, foldable, kind])
+  const preview = useMemo(
+    () => (foldable ? messagePreview(body, kind === 'user' ? 10 : 30) : body),
+    [body, foldable, kind],
+  )
   const shown = expanded ? body : preview
   const long = preview !== body
   useLayoutEffect(() => {
@@ -175,7 +192,8 @@ const Message = memo(function Message({
         for (const section of root.querySelectorAll('section')) {
           const code = section.querySelector('pre code')
           const language = section.querySelector('header')?.firstChild?.textContent
-          if (code instanceof HTMLElement && language && language !== 'code') colorCode(code, language)
+          if (code instanceof HTMLElement && language && language !== 'code')
+            colorCode(code, language)
         }
       }, 100)
       return () => clearTimeout(timer)
@@ -188,28 +206,33 @@ const Message = memo(function Message({
       <div className="turn-text">
         {parsed && <Cards parts={parsed.parts} images={images} />}
         <div className="message-body">
-        {kind === 'user' ? (
-          <div ref={markdown} />
-        ) : (
-          <div
-            className="z-md"
-            onClick={(e) => {
-              const b = (e.target as HTMLElement).closest('button')
-              if (b) void copy(b.closest('section')?.querySelector('code')?.textContent ?? '', b)
-            }}
-            ref={markdown}
-          />
-        )}
+          {kind === 'user' ? (
+            <div ref={markdown} />
+          ) : (
+            <div
+              className="z-md"
+              onClick={(e) => {
+                const b = (e.target as HTMLElement).closest('button')
+                if (b) void copy(b.closest('section')?.querySelector('code')?.textContent ?? '', b)
+              }}
+              ref={markdown}
+            />
+          )}
         </div>
       </div>
       {foldable && long && (
-        <button className="message-toggle" aria-expanded={expanded} onClick={(e) => {
-          stopFollow()
-          const turn = e.currentTarget.closest('article')!
-          setExpanded(!expanded)
-          if (expanded) requestAnimationFrame(() => turn.scrollIntoView({block:'nearest'}))
-        }}>
-          <ChevronRight size={14} />{expanded ? '收起' : '展开全文'}
+        <button
+          className="message-toggle"
+          aria-expanded={expanded}
+          onClick={(e) => {
+            stopFollow()
+            const turn = e.currentTarget.closest('article')!
+            setExpanded(!expanded)
+            if (expanded) requestAnimationFrame(() => turn.scrollIntoView({ block: 'nearest' }))
+          }}
+        >
+          <ChevronRight size={14} />
+          {expanded ? '收起' : '展开全文'}
         </button>
       )}
       <footer>
@@ -302,9 +325,18 @@ export function Messages({ id, sent, items, live, before, older, status, ready }
   const rows = blocks.map((b, i) => {
     part = i && blocks[i - 1].offset === b.offset ? part + 1 : 0
     const key = i < items.length ? `h${b.offset}:${part}` : `l${i - items.length}`
-    if (b.kind !== 'tool') return <Message key={key} session={id} kind={b.kind} images={b.images} text={b.text}
-      foldable={!!b.preview}
-      stopFollow={remember} />
+    if (b.kind !== 'tool')
+      return (
+        <Message
+          key={key}
+          session={id}
+          kind={b.kind}
+          images={b.images}
+          text={b.text}
+          foldable={!!b.preview}
+          stopFollow={remember}
+        />
+      )
     const [action, ...rest] = b.text.split(' ')
     return (
       <button key={key} className="tool-line" disabled={!b.toolId} onClick={() => setTool(b)}>
@@ -368,8 +400,13 @@ export function Messages({ id, sent, items, live, before, older, status, ready }
         )}
       </div>
       {tool?.toolId && (
-        <ToolDialog session={id} call={tool.toolId} title={tool.text.split(' ')[0]}
-          copy={copy} close={() => setTool(undefined)} />
+        <ToolDialog
+          session={id}
+          call={tool.toolId}
+          title={tool.text.split(' ')[0]}
+          copy={copy}
+          close={() => setTool(undefined)}
+        />
       )}
       {away && (
         <button

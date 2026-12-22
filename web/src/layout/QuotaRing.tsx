@@ -5,7 +5,9 @@ import './quota.css'
 export function Quota({ quota: q }: { quota: Overview['quota'] }) {
   function line(title: string, v: QuotaWindow | null) {
     const percent = v?.utilization == null ? null : Math.round(v.utilization * 100)
-    const reset = v?.resetsAt ? new Date(v.resetsAt * (v.resetsAt < 1e12 ? 1000 : 1)).toLocaleString() : ''
+    const reset = v?.resetsAt
+      ? new Date(v.resetsAt * (v.resetsAt < 1e12 ? 1000 : 1)).toLocaleString()
+      : ''
     return (
       <section>
         <div>
@@ -33,7 +35,10 @@ export function QuotaRing({ quota: q, onOpen }: { quota?: Overview['quota']; onO
     const timer = window.setTimeout(() => setExpired(expires), Math.max(0, expires - Date.now()))
     return () => window.clearTimeout(timer)
   }, [expires])
-  const available = !!q && expired !== expires && expires > Date.now() &&
+  const available =
+    !!q &&
+    expired !== expires &&
+    expires > Date.now() &&
     (q.five_hour?.utilization != null || q.seven_day?.utilization != null)
   function arc(start: number, length: number, quota: QuotaWindow | null) {
     const used = Math.max(0, Math.min(1, quota?.utilization ?? 0))
@@ -60,15 +65,27 @@ export function QuotaRing({ quota: q, onOpen }: { quota?: Overview['quota']; onO
   }
   return (
     <div className={available ? 'quota-ring' : 'quota-ring quota-empty'}>
-      <button
-        type="button"
-        aria-label="本机设置与额度"
-        onClick={onOpen}
-      >
-        <svg width="28" height="28" viewBox="0 0 32 32" fill="none" strokeWidth="3.5" aria-hidden="true">
+      <button type="button" aria-label="本机设置与额度" onClick={onOpen}>
+        <svg
+          width="28"
+          height="28"
+          viewBox="0 0 32 32"
+          fill="none"
+          strokeWidth="3.5"
+          aria-hidden="true"
+        >
           {arc(-131.4, 23, available ? q.five_hour : null)}
-          <g transform="translate(32 0) scale(-1 1)">{arc(-41.4, 73, available ? q.seven_day : null)}</g>
-          {!available && <path d="M5 27 27 5" stroke="var(--brand-soft)" strokeWidth="2.5" strokeLinecap="round" />}
+          <g transform="translate(32 0) scale(-1 1)">
+            {arc(-41.4, 73, available ? q.seven_day : null)}
+          </g>
+          {!available && (
+            <path
+              d="M5 27 27 5"
+              stroke="var(--brand-soft)"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+          )}
         </svg>
         <span>订阅用量</span>
       </button>

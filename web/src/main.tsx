@@ -10,7 +10,8 @@ import { Toaster } from './ui/toast'
 import './index.css'
 
 // Suppress Safari's input focus zoom. Don't cap pinch zoom on other platforms.
-const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+const ios =
+  /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 if (ios) {
   const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
@@ -22,7 +23,8 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 3000,
       // 4xx 是确定的结果（没权限、不存在），不重试
-      retry: (count, err) => !(err instanceof ApiError && err.status >= 400 && err.status < 500) && count < 2,
+      retry: (count, err) =>
+        !(err instanceof ApiError && err.status >= 400 && err.status < 500) && count < 2,
     },
   },
 })

@@ -7,7 +7,8 @@ export interface User {
   timezone: string
 }
 
-export type AppState = '' | 'running' | 'starting' | 'backoff' | 'failed' | 'stopping' | 'stopped' | 'unknown'
+export type AppState =
+  '' | 'running' | 'starting' | 'backoff' | 'failed' | 'stopping' | 'stopped' | 'unknown'
 
 export interface AppStatus {
   state: AppState

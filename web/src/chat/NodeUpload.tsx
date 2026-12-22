@@ -33,7 +33,9 @@ export function NodeUpload({
         await new Promise<void>((resolve, reject) => {
           req.open(
             'POST',
-            client.base + '/files/upload?' + new URLSearchParams({ path, instance, name: file.name }),
+            client.base +
+              '/files/upload?' +
+              new URLSearchParams({ path, instance, name: file.name }),
           )
           req.upload.onprogress = (e) => {
             if (e.lengthComputable && e.total)

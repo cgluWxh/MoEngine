@@ -12,7 +12,8 @@ export function pasteSize(text: string) {
   return new TextEncoder().encode(text).length
 }
 export function pasteStats(text: string) {
-  let chars = 0, lines = 1
+  let chars = 0,
+    lines = 1
   for (const c of text) {
     chars++
     if (c === '\n') lines++
@@ -25,7 +26,9 @@ export function pastedPart(text: string): Attachment {
     try {
       JSON.parse(text)
       kind = 'json'
-    } catch { /* Plain text. */ }
+    } catch {
+      /* Plain text. */
+    }
   }
   return { pasted: true, source: '粘贴文本', kind, text }
 }
@@ -36,8 +39,11 @@ export function longPaste(text: string) {
 // Keep the draft editable. Only materialize large pastes at send time; an
 // unchanged retry must keep the same file path (and therefore the same CID).
 const uploaded = new WeakMap<Attachment, { session: string; file: Attachment }>()
-export async function prepareParts(parts: Attachment[], session: string,
-  upload: (file: File, session: string) => Promise<Attachment>) {
+export async function prepareParts(
+  parts: Attachment[],
+  session: string,
+  upload: (file: File, session: string) => Promise<Attachment>,
+) {
   const result: Attachment[] = []
   for (const part of parts) {
     if (!part.pasted || pasteSize(part.text) <= 16 * 1024) {
@@ -78,7 +84,8 @@ const lines = (text: string, prefix: string) =>
     .join('\n')
 // Translate host labels at the message boundary, not the quoted material.
 function promptSource(source: string) {
-  return source.replace(/[\r\n]+/g, ' ')
+  return source
+    .replace(/[\r\n]+/g, ' ')
     .replace(/^粘贴文本$/, 'Pasted text')
     .replace(/^应用上下文 · /, 'App context: ')
     .replace(/^文件 · /, 'File: ')
@@ -86,7 +93,8 @@ function promptSource(source: string) {
     .replace(/^来自《(.*)》$/, 'Selection: $1')
 }
 function displaySource(source: string) {
-  return source.replace(/^File: /, '文件 · ')
+  return source
+    .replace(/^File: /, '文件 · ')
     .replace(/^Pasted text$/, '粘贴文本')
     .replace(/^App context: /, '应用上下文 · ')
     .replace(/^PDF selection \(page (\d+)\): (.*)$/, '来自《$2》第 $1 页')
@@ -100,7 +108,10 @@ export function serialize(parts: Attachment[], body: string) {
       return title + a.text.replace(/^本地附件：/, 'Local attachment: ')
     return title + lines(a.text, '> ') + (a.reply ? '\n' + lines(a.reply, '→ ') : '')
   })
-  return (blocks.length ? blocks.join('\n\n') + '\n\n---' + (body.trim() ? '\n\n' : '') : '') + body.trim()
+  return (
+    (blocks.length ? blocks.join('\n\n') + '\n\n---' + (body.trim() ? '\n\n' : '') : '') +
+    body.trim()
+  )
 }
 // Only consume a complete leading group, never guess where the body starts.
 export function parseMessage(text: string): { parts: Attachment[]; body: string } {

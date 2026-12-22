@@ -43,7 +43,16 @@ export function Conversation({
   setImages,
 }: Props) {
   const { snapshot, history, error, offline, older } = useConversation(api, id, refresh)
-  const { draft, change, error: draftError, flush, savedRevision, conflict, resolving, resolve } = useDraft(api, id, refresh)
+  const {
+    draft,
+    change,
+    error: draftError,
+    flush,
+    savedRevision,
+    conflict,
+    resolving,
+    resolve,
+  } = useDraft(api, id, refresh)
   const [failure, fail] = useState(''),
     [sending, setSending] = useState(false)
   const parts = useMemo(() => draftParts(draft?.quote || ''), [draft?.quote])
@@ -110,7 +119,9 @@ export function Conversation({
         })
         if (errors.length && !confirm(errors.join('\n') + '\n不附带以上状态继续发送？')) return
       }
-      const text = compact ? '/compact' : serialize(await prepareParts(parts, id, uploadFile), value)
+      const text = compact
+        ? '/compact'
+        : serialize(await prepareParts(parts, id, uploadFile), value)
       const key = JSON.stringify([
         id,
         text,
@@ -121,8 +132,12 @@ export function Conversation({
         states.map((s) => [s.instance, s.version]),
       ])
       if (attempt.current?.key !== key) attempt.current = { key, cid: crypto.randomUUID() }
-      await api.send(id, { text, images: attachments, model, effort, cid: attempt.current.cid, states }, cwd)
-      setSent(n => n + 1)
+      await api.send(
+        id,
+        { text, images: attachments, model, effort, cid: attempt.current.cid, states },
+        cwd,
+      )
+      setSent((n) => n + 1)
       consume(id, states)
       reveal()
       attempt.current = undefined
@@ -186,21 +201,33 @@ export function Conversation({
           )}
           {conflict ? (
             <div className="z-error draft-conflict" role="alert">
-              <span>{draftError || '另一页面已更新草稿。请选择保留哪一份（含正文、引用和回复）。'}</span>
+              <span>
+                {draftError || '另一页面已更新草稿。请选择保留哪一份（含正文、引用和回复）。'}
+              </span>
               <div>
-                <button disabled={resolving || sending} onClick={() => void resolve(false)}>用云端覆盖本地</button>
-                <button disabled={resolving || sending} onClick={() => void resolve(true)}>用本地覆盖云端</button>
+                <button disabled={resolving || sending} onClick={() => void resolve(false)}>
+                  用云端覆盖本地
+                </button>
+                <button disabled={resolving || sending} onClick={() => void resolve(true)}>
+                  用本地覆盖云端
+                </button>
               </div>
             </div>
-          ) : (error || draftError || failure || run?.error) && (
-            <div className="z-error" role="alert">
-              {error || draftError || failure || run?.error}
-              {draftError && <button onClick={flush}>重试保存</button>}
-            </div>
+          ) : (
+            (error || draftError || failure || run?.error) && (
+              <div className="z-error" role="alert">
+                {error || draftError || failure || run?.error}
+                {draftError && <button onClick={flush}>重试保存</button>}
+              </div>
+            )
           )}
           <Composer
             enterSends={overview.defaults.enterSends}
-            stateCards={liveStates.length > 0 && <StateCards session={id} items={liveStates} disabled={sending} />}
+            stateCards={
+              liveStates.length > 0 && (
+                <StateCards session={id} items={liveStates} disabled={sending} />
+              )
+            }
             session={id}
             title={title}
             cwd={cwd}
@@ -230,7 +257,9 @@ export function Conversation({
               />
             )}
             {used > 0 && (
-              <small title={`当前上下文：${used.toLocaleString()}\n自动压缩窗口：${compactWindow ? compactWindow.toLocaleString() : '跟随 Claude Code'}\n模型上限：${modelWindow ? modelWindow.toLocaleString() : '未知'}`}>
+              <small
+                title={`当前上下文：${used.toLocaleString()}\n自动压缩窗口：${compactWindow ? compactWindow.toLocaleString() : '跟随 Claude Code'}\n模型上限：${modelWindow ? modelWindow.toLocaleString() : '未知'}`}
+              >
                 {(used / 1000).toFixed(used < 10000 ? 1 : 0)}k{win ? `/${win / 1000}k` : ''}
               </small>
             )}

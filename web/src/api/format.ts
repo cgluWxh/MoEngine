@@ -20,7 +20,8 @@ export function toDate(value: string | number | undefined | null): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-export const clock = (date: Date) => `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+export const clock = (date: Date) =>
+  `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 
 export function fullTime(value: string | number | undefined | null): string {
   const date = toDate(value)

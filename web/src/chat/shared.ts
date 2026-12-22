@@ -68,7 +68,8 @@ export function page() {
 }
 type Payload = { version?: number; patch?: unknown; deadline?: number }
 function call(frame: Frame, op: string, payload: Payload = {}): Promise<Reply> {
-  if (frames.get(frame.instance) !== frame) return Promise.reject(new Error(`${frame.title} 已关闭或刷新`))
+  if (frames.get(frame.instance) !== frame)
+    return Promise.reject(new Error(`${frame.title} 已关闭或刷新`))
   if (frame.native) return Promise.resolve().then(() => frame.native!(op, payload))
   const id = crypto.randomUUID()
   return new Promise((resolve, reject) => {
@@ -191,7 +192,11 @@ export function related(t: Presentation, scope: string, items: Presentation[]) {
     : t.scope === scope
 }
 export function stateBaseline() {
-  return Array.from(frames.values(), ({ instance, version, resource }) => ({ instance, version, resource }))
+  return Array.from(frames.values(), ({ instance, version, resource }) => ({
+    instance,
+    version,
+    resource,
+  }))
 }
 // Capture before the POST: edits during creation must remain visible. Only the
 // chosen live instance gets a card even if its version is still zero.
@@ -317,7 +322,8 @@ export function registerReader(
       if (frames.get(f.instance) !== f) throw Error('原页面已关闭')
       if (op === 'patch') {
         const guard = () => {
-          if (frames.get(f.instance) !== f || m.version !== f.version) throw Error('原页面状态已变化')
+          if (frames.get(f.instance) !== f || m.version !== f.version)
+            throw Error('原页面状态已变化')
           if (!m.deadline || Date.now() > m.deadline) throw Error('定位超时，未跳转')
         }
         guard()
@@ -340,7 +346,12 @@ export function registerReader(
     },
   }
   const init = initialFor(panel.id)
-  if (patch && init && !(find && Object.hasOwn(init.patch as object, 'find')) && Date.now() < init.deadline) {
+  if (
+    patch &&
+    init &&
+    !(find && Object.hasOwn(init.patch as object, 'find')) &&
+    Date.now() < init.deadline
+  ) {
     try {
       patch(init.patch)
       f.initialized = true
@@ -399,7 +410,12 @@ export async function stageRefresh(m: ShowRequest, sync: () => Promise<Presentat
     if (!f || f.native || f.launchID === m.intent)
       throw Error('No running web app to refresh in this browser.')
     const panel = await sync()
-    if (frames.get(f.instance) !== f || panel.id !== m.intent || !panel.refresh || Date.now() > m.deadline)
+    if (
+      frames.get(f.instance) !== f ||
+      panel.id !== m.intent ||
+      !panel.refresh ||
+      Date.now() > m.deadline
+    )
       throw Error('Refresh superseded or the original page was closed or reloaded.')
     f.refresh = m
   } catch (e) {
@@ -485,7 +501,8 @@ export async function executeScript(m: {
       }
       response = await new Promise<{ result?: string; error?: string }>((resolve) => {
         const timeout = setTimeout(
-          () => resolve({ error: 'Timed out. Execution may continue; do not retry automatically.' }),
+          () =>
+            resolve({ error: 'Timed out. Execution may continue; do not retry automatically.' }),
           m.deadline - Date.now(),
         )
         port1.onmessage = ({ data }) => {
@@ -495,7 +512,9 @@ export async function executeScript(m: {
           else
             resolve({
               error:
-                typeof data?.error === 'string' ? data.error.slice(0, 1200) : 'Invalid application result.',
+                typeof data?.error === 'string'
+                  ? data.error.slice(0, 1200)
+                  : 'Invalid application result.',
             })
         }
         script.port.postMessage({ code: m.code, deadline: m.deadline }, [port2])
@@ -563,7 +582,11 @@ export async function applyPatch(m: {
     error = ''
   try {
     if (missing) throw new Error('Instance unavailable.')
-    const result = await call(f, 'patch', { version: m.version, patch: m.patch, deadline: m.deadline })
+    const result = await call(f, 'patch', {
+      version: m.version,
+      patch: m.patch,
+      deadline: m.deadline,
+    })
     version = result.controlVersion ?? result.version
     consume(m.session, [{ instance: f.instance, version: result.version }])
   } catch (e) {

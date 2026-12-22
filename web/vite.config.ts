@@ -14,9 +14,13 @@ const keepPlaceholder = (): Plugin => ({
   closeBundle() {
     writeFileSync(resolve(outDir, '.gitkeep'), '')
     for (const asset of ['cmaps', 'standard_fonts', 'LICENSE']) {
-      cpSync(resolve(import.meta.dirname, 'node_modules/pdfjs-dist', asset), resolve(outDir, 'pdf', asset), {
-        recursive: true,
-      })
+      cpSync(
+        resolve(import.meta.dirname, 'node_modules/pdfjs-dist', asset),
+        resolve(outDir, 'pdf', asset),
+        {
+          recursive: true,
+        },
+      )
     }
   },
 })
@@ -40,7 +44,13 @@ export default defineConfig({
     keepPlaceholder(),
   ],
   resolve: { alias: { '@': resolve(import.meta.dirname, 'src') } },
-  build: { outDir, emptyOutDir: true, sourcemap: false, target: 'es2022', chunkSizeWarningLimit: 600 },
+  build: {
+    outDir,
+    emptyOutDir: true,
+    sourcemap: false,
+    target: 'es2022',
+    chunkSizeWarningLimit: 600,
+  },
   server: {
     port: 5173,
     proxy: {

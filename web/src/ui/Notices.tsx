@@ -55,7 +55,8 @@ export function Notices() {
   return (
     <div className="pointer-events-none fixed right-3 top-[max(12px,env(safe-area-inset-top))] z-[120] flex max-h-[65dvh] w-[min(21rem,calc(100vw-24px))] flex-col gap-2 overflow-y-auto md:right-5">
       {list.map((n) => {
-        const Icon = n.kind === 'error' ? CircleAlert : n.kind === 'update' ? RefreshCw : CheckCircle2
+        const Icon =
+          n.kind === 'error' ? CircleAlert : n.kind === 'update' ? RefreshCw : CheckCircle2
         return (
           <section
             key={n.key}
@@ -67,7 +68,10 @@ export function Notices() {
             onBlur={() => schedule(n)}
           >
             <div className="flex items-center gap-2">
-              <Icon size={16} className={n.kind === 'error' ? 'text-danger' : 'text-brand-strong'} />
+              <Icon
+                size={16}
+                className={n.kind === 'error' ? 'text-danger' : 'text-brand-strong'}
+              />
               <strong className="min-w-0 flex-1 truncate">{n.title}</strong>
               <button
                 aria-label="关闭通知"
@@ -77,7 +81,9 @@ export function Notices() {
                 <X size={15} />
               </button>
             </div>
-            {n.body && <p className="mt-1 line-clamp-2 break-all text-[13px] text-ink-soft">{n.body}</p>}
+            {n.body && (
+              <p className="mt-1 line-clamp-2 break-all text-[13px] text-ink-soft">{n.body}</p>
+            )}
             {n.detail && (
               <details
                 className="mt-2 text-xs text-muted"

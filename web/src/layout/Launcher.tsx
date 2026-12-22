@@ -40,12 +40,19 @@ export function Entries({
             <Icon size={16} />
             <span className="truncate">{item.title}</span>
             <small>
-              {item.at ? new Date(item.at).toLocaleString() : item.url ? '云端' : item.source || '本机'}
+              {item.at
+                ? new Date(item.at).toLocaleString()
+                : item.url
+                  ? '云端'
+                  : item.source || '本机'}
             </small>
           </>
         )
         return (
-          <div className="launch-row" key={(item.url ? 'cloud:' : (item.node ?? 'local') + ':') + item.id}>
+          <div
+            className="launch-row"
+            key={(item.url ? 'cloud:' : (item.node ?? 'local') + ':') + item.id}
+          >
             {item.url ? (
               <a href={item.url} target="_blank" rel="noopener noreferrer">
                 {content}

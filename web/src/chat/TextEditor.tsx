@@ -11,7 +11,11 @@ import {
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands'
 import { openSearchPanel, searchKeymap, gotoLine, search } from '@codemirror/search'
-import { LanguageDescription, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import {
+  LanguageDescription,
+  defaultHighlightStyle,
+  syntaxHighlighting,
+} from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { useQuote } from './AttachmentCards'
 import { Quote, Search, Undo2, Redo2, WrapText, Save, RotateCcw } from 'lucide-react'
@@ -172,7 +176,8 @@ export default function TextEditor({ panel, active }: { panel: Presentation; act
         [1, 1],
         () => {
           const top = v.scrollDOM.getBoundingClientRect().top - v.documentTop
-          const line = (y: number) => v.state.doc.lineAt(v.lineBlockAtHeight(Math.max(0, y)).from).number
+          const line = (y: number) =>
+            v.state.doc.lineAt(v.lineBlockAtHeight(Math.max(0, y)).from).number
           return [line(top), line(top + v.scrollDOM.clientHeight - 1)]
         },
         movedLines,
@@ -208,8 +213,11 @@ export default function TextEditor({ panel, active }: { panel: Presentation; act
           if (!dirty) fail('')
           return
         }
-        if (!res.ok) throw Error(res.status === 415 ? await res.text() : '文件不可用，请检查路径和权限')
-        const raw = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true }).decode(await res.arrayBuffer())
+        if (!res.ok)
+          throw Error(res.status === 415 ? await res.text() : '文件不可用，请检查路径和权限')
+        const raw = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true }).decode(
+          await res.arrayBuffer(),
+        )
         if (ctrl.signal.aborted) return
         if (dirty && (!force || before !== view.current?.state.doc)) {
           paused = true
@@ -265,7 +273,9 @@ export default function TextEditor({ panel, active }: { panel: Presentation; act
       wrap: () => {
         wrapped = !wrapped
         setWrap(wrapped)
-        view.current?.dispatch({ effects: wrapping.reconfigure(wrapped ? EditorView.lineWrapping : []) })
+        view.current?.dispatch({
+          effects: wrapping.reconfigure(wrapped ? EditorView.lineWrapping : []),
+        })
       },
     }
     const warn = (e: BeforeUnloadEvent) => {
@@ -349,7 +359,11 @@ export default function TextEditor({ panel, active }: { panel: Presentation; act
         <button title="自动换行" aria-pressed={wrap} onClick={() => controls.current?.wrap()}>
           <WrapText size={16} />
         </button>
-        <button title="重新读取磁盘文件" disabled={saving} onClick={() => controls.current?.reload()}>
+        <button
+          title="重新读取磁盘文件"
+          disabled={saving}
+          onClick={() => controls.current?.reload()}
+        >
           <RotateCcw size={15} />
         </button>
         <button

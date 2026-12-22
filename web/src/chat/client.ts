@@ -112,9 +112,9 @@ export interface Directory {
   parent: string
   dirs: string[]
   drives?: string[]
-  files?: { name:string;size:number;handler:string }[]
+  files?: { name: string; size: number; handler: string }[]
   node?: string
-  instance?:string
+  instance?: string
 }
 
 export class ChatClient {
@@ -127,22 +127,28 @@ export class ChatClient {
       body: JSON.stringify(data),
     })
     if (response.status === 401 && window.parent === window) location.assign('/login')
-    if (!response.ok) throw Object.assign(new Error((await response.text()).trim() || `HTTP ${response.status}`), { status: response.status })
+    if (!response.ok)
+      throw Object.assign(new Error((await response.text()).trim() || `HTTP ${response.status}`), {
+        status: response.status,
+      })
     return response.status === 204 ? (undefined as T) : response.json()
   }
   saveDefaults = (value: Overview['defaults']) => this.request<void>('/defaults', 'PUT', value)
   list = () => this.request<Overview>('/sessions')
   history = (id: string, before?: number) =>
     this.request<History>(`/history/${id}${before === undefined ? '' : `?before=${before}`}`)
-  send = (id: string, p: Prompt, cwd: string) => this.request<void>(`/send/${id}`, 'POST', { ...p, cwd, page: page() })
+  send = (id: string, p: Prompt, cwd: string) =>
+    this.request<void>(`/send/${id}`, 'POST', { ...p, cwd, page: page() })
   control = (id: string, action: string, cid?: string) =>
     this.request<void>(`/control/${id}`, 'POST', { action, cid })
   events = (id: string) => new EventSource(`${this.base}/events/${id}`)
   draft = (id: string) => this.request<Draft>(`/draft/${id}`)
   save = (id: string, d: Draft) =>
     this.request<Draft>(`/draft/${id}`, 'PUT', d, JSON.stringify(d).length < 15000)
-  paths = (cwd: string, q: string) => this.request<string[]>(`/paths?${new URLSearchParams({ cwd, q })}`)
-  dirs = (path: string, files=false) => this.request<Directory>(`/${files?'files':'dirs'}?path=${encodeURIComponent(path)}`)
+  paths = (cwd: string, q: string) =>
+    this.request<string[]>(`/paths?${new URLSearchParams({ cwd, q })}`)
+  dirs = (path: string, files = false) =>
+    this.request<Directory>(`/${files ? 'files' : 'dirs'}?path=${encodeURIComponent(path)}`)
   recentDir = (path: string, remove = false) =>
     this.request<string>('/recent-directory', 'PUT', { path, remove })
   setDir = (path: string) => this.request<string>('/directory', 'PUT', { path })
@@ -155,7 +161,11 @@ export function downloadURL(id: string, path?: string) {
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export function displayPath(path: string, home: string) {
   const separator = home.includes('\\') && !home.startsWith('/') ? '\\' : '/'
-  return path === home ? '~' : path.startsWith(home + separator) ? '~' + path.slice(home.length) : path
+  return path === home
+    ? '~'
+    : path.startsWith(home + separator)
+      ? '~' + path.slice(home.length)
+      : path
 }
 export function preferredModel(model: string) {
   return ['opus', 'sonnet', 'haiku'].find((m) => model.includes(m))

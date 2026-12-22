@@ -132,7 +132,9 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
           return
         }
         if (!response.ok)
-          throw new Error(response.status === 413 ? '文档超过 4 MiB' : '无法读取文档，文件可能已移动。')
+          throw new Error(
+            response.status === 413 ? '文档超过 4 MiB' : '无法读取文档，文件可能已移动。',
+          )
         const text = await response.text()
         if (signal.aborted || !mount.current) return
         if (!editor.current) {
@@ -239,7 +241,11 @@ export function DocumentView({ panel, active }: { panel: Presentation; active: b
         {error && <p role="alert">{error}</p>}
       </div>
       {!ready && !error && <p className="z-loading">正在打开文档…</p>}
-      <div className="doc-editor" data-source={editing ? undefined : `来自《${panel.title}》`} ref={mount} />
+      <div
+        className="doc-editor"
+        data-source={editing ? undefined : `来自《${panel.title}》`}
+        ref={mount}
+      />
     </div>
   )
 }

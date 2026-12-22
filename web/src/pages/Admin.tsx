@@ -67,7 +67,12 @@ function Users() {
           >
             <label className="flex items-center gap-2 text-[13px] font-medium text-ink-soft">
               管理员
-              <Switch checked={u.is_admin} disabled={u.id === me.data?.id || busy === u.id} onCheckedChange={(on) => toggle(u.id, on)} aria-label={`${u.username} 是管理员`} />
+              <Switch
+                checked={u.is_admin}
+                disabled={u.id === me.data?.id || busy === u.id}
+                onCheckedChange={(on) => toggle(u.id, on)}
+                aria-label={`${u.username} 是管理员`}
+              />
             </label>
           </Row>
         ))
@@ -99,7 +104,13 @@ function AccountLink() {
         {link && (
           <div className="space-y-2">
             <div className="flex gap-2">
-              <input readOnly value={link.url} onFocus={(e) => e.target.select()} className={inputClass} aria-label="账号链接" />
+              <input
+                readOnly
+                value={link.url}
+                onFocus={(e) => e.target.select()}
+                className={inputClass}
+                aria-label="账号链接"
+              />
               <CopyButton text={link.url} />
             </div>
             <p className="text-xs text-muted">有效期至 {fullTime(link.expires_at)}</p>
@@ -122,7 +133,10 @@ function NotifyService() {
       ) : info.isError ? (
         <div className="p-4 text-sm text-danger">{info.error.message}</div>
       ) : !info.data.enabled ? (
-        <Row label="未启用" hint="通知、渠道和 inbound 都不可用（moe-core --notifications=false）。" />
+        <Row
+          label="未启用"
+          hint="通知、渠道和 inbound 都不可用（moe-core --notifications=false）。"
+        />
       ) : (
         <Row
           label={
@@ -130,7 +144,11 @@ function NotifyService() {
               运行中 <Chip tone="ok">正常</Chip>
             </span>
           }
-          hint={info.data.polling ? '正在轮询 iLink 和 Telegram。' : '没有轮询 iLink / Telegram（--channel-polling=false）。'}
+          hint={
+            info.data.polling
+              ? '正在轮询 iLink 和 Telegram。'
+              : '没有轮询 iLink / Telegram（--channel-polling=false）。'
+          }
         >
           <Button size="sm" onClick={() => setLogOpen(true)}>
             <ScrollText className="size-4" />
@@ -152,7 +170,11 @@ function NotifyLog({ onClose }: { onClose: () => void }) {
         <Switch checked={follow} onCheckedChange={setFollow} aria-label="自动刷新" />
         自动刷新
       </label>
-      <LogView lines={log.data?.lines ?? []} empty={log.isPending ? '读取中…' : '（暂无日志）'} className="h-[60dvh]" />
+      <LogView
+        lines={log.data?.lines ?? []}
+        empty={log.isPending ? '读取中…' : '（暂无日志）'}
+        className="h-[60dvh]"
+      />
     </Modal>
   )
 }
@@ -164,9 +186,15 @@ function Rescan() {
   const run = async () => {
     setBusy(true)
     try {
-      const r = await api<{ started?: string[]; stopped?: string[]; errors?: Record<string, string> }>('POST', '/api/v1/admin/reload-apps')
+      const r = await api<{
+        started?: string[]
+        stopped?: string[]
+        errors?: Record<string, string>
+      }>('POST', '/api/v1/admin/reload-apps')
       const errors = Object.entries(r.errors ?? {}).map(([k, v]) => `${k}: ${v}`)
-      setResult(`启动 ${r.started?.length ?? 0} · 停止 ${r.stopped?.length ?? 0}${errors.length ? ` · 错误：${errors.join('；')}` : ''}`)
+      setResult(
+        `启动 ${r.started?.length ?? 0} · 停止 ${r.stopped?.length ?? 0}${errors.length ? ` · 错误：${errors.join('；')}` : ''}`,
+      )
       client.invalidateQueries({ queryKey: ['apps'] })
     } catch (err) {
       toast.error(err)

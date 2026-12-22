@@ -25,7 +25,12 @@ const tones = {
 }
 
 /** 一个应用现在该怎么显示：加载失败 / 已禁用 / 进程状态 / 静态应用。 */
-export function appLook(app: Pick<AppInfo, 'load_failed' | 'enabled' | 'status' | 'kind' | 'error' | 'managed' | 'external'>): Look {
+export function appLook(
+  app: Pick<
+    AppInfo,
+    'load_failed' | 'enabled' | 'status' | 'kind' | 'error' | 'managed' | 'external'
+  >,
+): Look {
   if (app.load_failed) return { label: '加载失败', tone: 'danger' }
   if (!app.enabled) return { label: '已禁用', tone: 'idle' }
   const state: AppState = app.status.state
@@ -35,12 +40,27 @@ export function appLook(app: Pick<AppInfo, 'load_failed' | 'enabled' | 'status' 
 }
 
 export function StatusDot({ look, className }: { look: Look; className?: string }) {
-  return <span className={cn('inline-block size-2.5 shrink-0 rounded-full', tones[look.tone].dot, look.pulse && 'animate-[breathe_1.4s_ease-in-out_infinite]', className)} aria-hidden />
+  return (
+    <span
+      className={cn(
+        'inline-block size-2.5 shrink-0 rounded-full',
+        tones[look.tone].dot,
+        look.pulse && 'animate-[breathe_1.4s_ease-in-out_infinite]',
+        className,
+      )}
+      aria-hidden
+    />
+  )
 }
 
 export function StatusBadge({ look }: { look: Look }) {
   return (
-    <span className={cn('inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold', tones[look.tone].chip)}>
+    <span
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold',
+        tones[look.tone].chip,
+      )}
+    >
       <StatusDot look={look} className="size-1.5" />
       {look.label}
     </span>
@@ -50,6 +70,24 @@ export function StatusBadge({ look }: { look: Look }) {
 /** 需要关注的状态排在前面。 */
 export const attention = (look: Look) => (look.tone === 'danger' ? 0 : look.tone === 'warn' ? 1 : 2)
 
-export function Chip({ children, tone = 'idle', className }: { children: React.ReactNode; tone?: 'idle' | 'ok' | 'warn' | 'danger'; className?: string }) {
-  return <span className={cn('inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold', tones[tone].chip, className)}>{children}</span>
+export function Chip({
+  children,
+  tone = 'idle',
+  className,
+}: {
+  children: React.ReactNode
+  tone?: 'idle' | 'ok' | 'warn' | 'danger'
+  className?: string
+}) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold',
+        tones[tone].chip,
+        className,
+      )}
+    >
+      {children}
+    </span>
+  )
 }

@@ -24,7 +24,12 @@ export function loginRedirect() {
 }
 
 /** 调用 JSON 接口。401 时跳到登录页。 */
-export async function api<T = unknown>(method: string, path: string, body?: unknown, init?: RequestInit): Promise<T> {
+export async function api<T = unknown>(
+  method: string,
+  path: string,
+  body?: unknown,
+  init?: RequestInit,
+): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: 'same-origin',
@@ -41,7 +46,11 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
   if (!res.ok) {
     const code = data.error ?? `http_${res.status}`
-    throw new ApiError(res.status, code, messages[code] ?? data.message ?? data.error ?? `HTTP ${res.status}`)
+    throw new ApiError(
+      res.status,
+      code,
+      messages[code] ?? data.message ?? data.error ?? `HTTP ${res.status}`,
+    )
   }
   return data as T
 }

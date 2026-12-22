@@ -80,7 +80,12 @@ function parse(data: unknown): Request | undefined {
     return
   }
 }
-type Pending = { request: Request; host: ComposerHost; panel: Presentation; reply: (s: Receipt) => void }
+type Pending = {
+  request: Request
+  host: ComposerHost
+  panel: Presentation
+  reply: (s: Receipt) => void
+}
 const Open = createContext<(p: Pending) => void>(() => {})
 // Hold the request above both tab strips. Switching the visible frame must
 // neither retarget an existing draft nor open a second confirmation window.
@@ -100,7 +105,12 @@ export function FloatingLayer({ children, host }: { children: ReactNode; host: C
         <FloatingComposer
           request={pending.request}
           panel={pending.panel}
-          host={{ ...pending.host, overview: host.overview, pick: host.pick, refresh: host.refresh }}
+          host={{
+            ...pending.host,
+            overview: host.overview,
+            pick: host.pick,
+            refresh: host.refresh,
+          }}
           finish={(s) => {
             pending.reply(s)
             locked.current = false
@@ -226,7 +236,8 @@ function useWindowPosition() {
     dialog,
     handle: {
       onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
-        if ((e.target as Element).closest('button') || matchMedia('(max-width:760px)').matches) return
+        if ((e.target as Element).closest('button') || matchMedia('(max-width:760px)').matches)
+          return
         const el = dialog.current!
         drag.current = { x: e.clientX - el.offsetLeft, y: e.clientY - el.offsetTop }
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -234,8 +245,10 @@ function useWindowPosition() {
       onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
         if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return
         const el = dialog.current!
-        el.style.left = Math.max(0, Math.min(innerWidth - el.offsetWidth, e.clientX - drag.current.x)) + 'px'
-        el.style.top = Math.max(0, Math.min(innerHeight - el.offsetHeight, e.clientY - drag.current.y)) + 'px'
+        el.style.left =
+          Math.max(0, Math.min(innerWidth - el.offsetWidth, e.clientX - drag.current.x)) + 'px'
+        el.style.top =
+          Math.max(0, Math.min(innerHeight - el.offsetHeight, e.clientY - drag.current.y)) + 'px'
       },
       onLostPointerCapture: () => {
         const el = dialog.current!
@@ -273,7 +286,9 @@ function FloatingComposer({
       ? [
           {
             text: request.context,
-            source: repair ? '异常报告 · 仅供诊断' : [panel.title, request.title].filter(Boolean).join(' · '),
+            source: repair
+              ? '异常报告 · 仅供诊断'
+              : [panel.title, request.title].filter(Boolean).join(' · '),
             app: true,
             kind: request.json ? 'json' : 'text',
           },
@@ -331,7 +346,11 @@ function FloatingComposer({
     fail('')
     let quotes: string
     try {
-      const materials = await prepareParts(visibleParts.filter(a => !a.app), target, uploadFile)
+      const materials = await prepareParts(
+        visibleParts.filter((a) => !a.app),
+        target,
+        uploadFile,
+      )
       quotes = serialize(materials, '').replace(/\n\n---$/, '')
     } catch (e) {
       // No message was submitted, so retrying the upload is safe.
@@ -388,21 +407,25 @@ function FloatingComposer({
       {request.stateError && <p role="alert">{request.stateError}，将不带状态发送</p>}
       <Composer
         enterSends={host.overview.defaults.enterSends}
-        stateCards={shared && (
-          <StateCards
-            session={target}
-            items={[shared]}
-            disabled={sending}
-            remove={() => setShared(undefined)}
-          />
-        )}
+        stateCards={
+          shared && (
+            <StateCards
+              session={target}
+              items={[shared]}
+              disabled={sending}
+              remove={() => setShared(undefined)}
+            />
+          )
+        }
         session={rec ? target : undefined}
         floating
         text={text}
         edit={edit}
         title={panel.title}
         parts={visibleParts}
-        change={(next) => change(fresh || repair ? next : [...parts.filter((a) => a.handoff), ...next])}
+        change={(next) =>
+          change(fresh || repair ? next : [...parts.filter((a) => a.handoff), ...next])
+        }
         images={images}
         setImages={setImages}
         model={model}
@@ -421,7 +444,10 @@ function FloatingComposer({
             scope={host.scope || 'standalone'}
             value={target}
             choose={choose}
-            extra={{ value: ids.next, label: repair ? '新建修复对话' : `新建讨论 ${request.title}` }}
+            extra={{
+              value: ids.next,
+              label: repair ? '新建修复对话' : `新建讨论 ${request.title}`,
+            }}
           />
         }
       />

@@ -16,13 +16,28 @@ type Props = {
   back: () => void
 }
 
-export function workspaceContents(scope: string, overview: Pick<Overview, 'items'>, items: Presentation[]) {
+export function workspaceContents(
+  scope: string,
+  overview: Pick<Overview, 'items'>,
+  items: Presentation[],
+) {
   const members = overview.items.filter((s) => (s.scope || s.id) === scope)
-  const resources = items.filter((t) => !t.standalone && t.scope === scope).sort((a, b) => b.seq - a.seq)
+  const resources = items
+    .filter((t) => !t.standalone && t.scope === scope)
+    .sort((a, b) => b.seq - a.seq)
   return { members, resources }
 }
 
-export function WorkspaceWindow({ scope, overview, items, pick, select, refresh, close, back }: Props) {
+export function WorkspaceWindow({
+  scope,
+  overview,
+  items,
+  pick,
+  select,
+  refresh,
+  close,
+  back,
+}: Props) {
   const { members, resources } = workspaceContents(scope, overview, items)
   const path = `/api/lite/workspaces/${scope}`
   const workspace = useQuery({
@@ -68,7 +83,11 @@ export function WorkspaceWindow({ scope, overview, items, pick, select, refresh,
         (name === undefined ? (
           <div className="workspace-name">
             <strong>{title}</strong>
-            <button title="重命名工作区" disabled={!workspace.data || busy} onClick={() => edit(title)}>
+            <button
+              title="重命名工作区"
+              disabled={!workspace.data || busy}
+              onClick={() => edit(title)}
+            >
               <PencilLine size={16} />
             </button>
           </div>
@@ -117,7 +136,8 @@ export function WorkspaceWindow({ scope, overview, items, pick, select, refresh,
               {s.title || '新对话'}
               <small>
                 {s.id === scope ? '初始对话' : s.kind === 'development' ? '应用开发' : '相关讨论'}
-                {s.archived ? ' · 已归档' : ''} · {displayPath(s.cwd || overview.directory, overview.home)}
+                {s.archived ? ' · 已归档' : ''} ·{' '}
+                {displayPath(s.cwd || overview.directory, overview.home)}
               </small>
             </span>
           </button>

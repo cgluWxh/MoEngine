@@ -7,7 +7,11 @@ import { cn } from '@/ui/cn'
 export function Brand() {
   return (
     <>
-      <img src="/console/maskable-icon.png" alt="" className="size-8 shrink-0 rounded-xl shadow-card" />
+      <img
+        src="/console/maskable-icon.png"
+        alt=""
+        className="size-8 shrink-0 rounded-xl shadow-card"
+      />
       <span className="text-lg font-extrabold tracking-tight">MoEngine</span>
     </>
   )
@@ -48,7 +52,9 @@ export function NavigationItem({ to, label, icon: Icon, mobile, active, onClick 
         <>
           {(active ?? isActive) && (
             <motion.span
-              layoutId={reduced || active !== undefined ? undefined : mobile ? 'tab-active' : 'side-active'}
+              layoutId={
+                reduced || active !== undefined ? undefined : mobile ? 'tab-active' : 'side-active'
+              }
               className={
                 mobile
                   ? 'absolute top-0 h-[3px] w-9 rounded-b-full bg-brand'

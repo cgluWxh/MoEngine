@@ -1,5 +1,13 @@
 import { test, expect } from 'vitest'
-import { serialize, parseMessage, draftParts, pack, longPaste, pastedPart, prepareParts } from './attachments'
+import {
+  serialize,
+  parseMessage,
+  draftParts,
+  pack,
+  longPaste,
+  pastedPart,
+  prepareParts,
+} from './attachments'
 
 test('pastes use character and line thresholds, not UTF-8 size', () => {
   expect(longPaste('😀'.repeat(1000))).toBe(false)
@@ -12,7 +20,11 @@ test('pastes use character and line thresholds, not UTF-8 size', () => {
 })
 
 test('only offload pastes over 16 KiB, preserving originals and retry paths', async () => {
-  const parts = [pastedPart('x'.repeat(16384)), pastedPart('字'.repeat(5500)), pastedPart(JSON.stringify(['y'.repeat(17000)]))]
+  const parts = [
+    pastedPart('x'.repeat(16384)),
+    pastedPart('字'.repeat(5500)),
+    pastedPart(JSON.stringify(['y'.repeat(17000)])),
+  ]
   const files: File[] = []
   const upload = async (file: File) => {
     files.push(file)
@@ -21,11 +33,13 @@ test('only offload pastes over 16 KiB, preserving originals and retry paths', as
   const sent = await prepareParts(parts, 'first', upload)
   expect(sent[0]).toBe(parts[0])
   expect(await prepareParts(parts, 'first', upload)).toEqual(sent)
-  expect(files.map(f => f.name)).toEqual(['paste-2.txt', 'paste-3.json'])
+  expect(files.map((f) => f.name)).toEqual(['paste-2.txt', 'paste-3.json'])
   expect(await files[0].text()).toBe(parts[1].text)
   await prepareParts(parts, 'second', upload)
   expect(files).toHaveLength(4)
-  await expect(prepareParts([pastedPart('x'.repeat(4194305))], 'first', upload)).rejects.toThrow('4 MiB')
+  await expect(prepareParts([pastedPart('x'.repeat(4194305))], 'first', upload)).rejects.toThrow(
+    '4 MiB',
+  )
 })
 test('quotes and multiline replies survive text history without consuming the body', () => {
   const parts = [

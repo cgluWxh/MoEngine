@@ -25,12 +25,25 @@ import {
 import { api } from '@/api/client'
 import { DirectoryPicker } from './DirectoryPicker'
 import { toast } from '@/ui/toast'
-import { client, downloadURL, displayPath, type Overview, type Presentation, type Session } from './client'
+import {
+  client,
+  downloadURL,
+  displayPath,
+  type Overview,
+  type Presentation,
+  type Session,
+} from './client'
 import { AppPanel } from './AppPanel'
 import { Conversation } from './Conversation'
 import { QuoteLayer } from './AttachmentCards'
 import { builtinApps, BuiltinRows } from './BuiltinApps'
-import { useSelectedResource, beginDiscussion, showResource, stageRefresh, type ShowRequest } from './shared'
+import {
+  useSelectedResource,
+  beginDiscussion,
+  showResource,
+  stageRefresh,
+  type ShowRequest,
+} from './shared'
 import { WorkspaceWindow } from './WorkspaceWindow'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { RelatedActions } from './NewTask'
@@ -44,7 +57,10 @@ export type Surface = {
   apps: () => void
   chat: () => void
 }
-type Status = Pick<ComposerHost, 'cwd' | 'title' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'>
+type Status = Pick<
+  ComposerHost,
+  'cwd' | 'title' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'
+>
 type View = {
   chats: string[]
   id: string
@@ -97,7 +113,8 @@ export function reconcile(items: Presentation[], old: View, scope: string): View
   for (const t of items) {
     if (t.standalone || t.seq <= old.seen) continue
     seen = Math.max(seen, t.seq)
-    if (t.directed || t.closed || t.unavailable || t.refresh || !scope || t.scope !== scope) continue
+    if (t.directed || t.closed || t.unavailable || t.refresh || !scope || t.scope !== scope)
+      continue
     if (old.seen < 0 && localStorage.getItem('zergit.view:' + scope)) {
       try {
         const prior = JSON.parse(localStorage.getItem('zergit.view:' + scope)!)
@@ -114,7 +131,13 @@ export function reconcile(items: Presentation[], old: View, scope: string): View
     mode = 'split'
   }
   if (!open.includes(active)) active = open.at(-1) || ''
-  return { ...old, open, active, seen: Math.max(0, seen), mode: !active ? 'chat' : !old.id ? 'app' : mode }
+  return {
+    ...old,
+    open,
+    active,
+    seen: Math.max(0, seen),
+    mode: !active ? 'chat' : !old.id ? 'app' : mode,
+  }
 }
 export type ListProps = {
   workspace: (scope: string) => void
@@ -216,7 +239,12 @@ export function Workbench({ core, route, surface, list }: Props) {
       setView((v) =>
         v.id === route
           ? v
-          : { ...v, id: route, chats: add(v.chats, route), mode: mobile() || !v.active ? 'chat' : 'split' },
+          : {
+              ...v,
+              id: route,
+              chats: add(v.chats, route),
+              mode: mobile() || !v.active ? 'chat' : 'split',
+            },
       )
   }, [route])
   useEffect(() => {
@@ -287,7 +315,13 @@ export function Workbench({ core, route, surface, list }: Props) {
       if (!chats.includes(s.id)) continue
       const key = 'zergit.read:' + s.id
       if (s.running && !localStorage.getItem(key)) localStorage.setItem(key, '0')
-      if (!background && s.id === id && !s.running && mode !== 'app' && !(mode === 'split' && mobile()))
+      if (
+        !background &&
+        s.id === id &&
+        !s.running &&
+        mode !== 'app' &&
+        !(mode === 'split' && mobile())
+      )
         localStorage.setItem(key, String(s.at))
     }
   }, [overview, chats, id, mode, background])
@@ -425,7 +459,8 @@ export function Workbench({ core, route, surface, list }: Props) {
       return next
     })
     const remaining = chats.filter((x) => x !== value)
-    const next = value === id ? remaining[Math.min(chats.indexOf(id), remaining.length - 1)] || '' : id
+    const next =
+      value === id ? remaining[Math.min(chats.indexOf(id), remaining.length - 1)] || '' : id
     change({ chats: remaining, id: next, mode: next ? mode : active ? 'app' : 'chat' })
     if (value === id) navigate(next ? '/chat/' + next : '/apps', { replace: true })
   }
@@ -466,7 +501,9 @@ export function Workbench({ core, route, surface, list }: Props) {
   )
   if (!overview || !library.data)
     return (
-      <p className="z-loading">{sessions.error?.message || library.error?.message || '正在读取工作台…'}</p>
+      <p className="z-loading">
+        {sessions.error?.message || library.error?.message || '正在读取工作台…'}
+      </p>
     )
   const currentID = source?.scope === scope ? id : source?.origin || ''
   const member = overview.items.find((s) => s.id === currentID)
@@ -496,11 +533,13 @@ export function Workbench({ core, route, surface, list }: Props) {
       onClickCapture={(event) => {
         const target = event.target as Element
         // Follow the resized divider in split mode. Nested lists keep their anchor.
-        if (target.closest('.sessions') || !target.closest('.chat-tabs, .app-panel > header')) return
+        if (target.closest('.sessions') || !target.closest('.chat-tabs, .app-panel > header'))
+          return
         const bounds = event.currentTarget.getBoundingClientRect()
         const button = target.closest('button')?.getBoundingClientRect()
         const x = event.detail || !button ? event.clientX : button.left + button.width / 2
-        const right = mode === 'split' ? !!target.closest('.app-panel') : x > bounds.left + bounds.width / 2
+        const right =
+          mode === 'split' ? !!target.closest('.app-panel') : x > bounds.left + bounds.width / 2
         setAnchor(right ? 'right' : 'left')
       }}
     >
@@ -577,7 +616,9 @@ export function Workbench({ core, route, surface, list }: Props) {
                 closeChat={closeChat}
                 expand={expand}
                 open={() => (hasResources || current ? workspace(scope) : show('apps'))}
-                label={hasWorkspace ? '查看工作区' : hasResources || current ? '相关资源' : '资源库'}
+                label={
+                  hasWorkspace ? '查看工作区' : hasResources || current ? '相关资源' : '资源库'
+                }
               />
             </Conversation>
           )}
@@ -739,7 +780,9 @@ function unread(s: Session) {
 }
 function TabIcon({ session: s, current = false }: { session?: Session; current?: boolean }) {
   if (s?.running)
-    return <LoaderCircle size={15} aria-label="运行中" className="motion-safe:animate-spin text-brand" />
+    return (
+      <LoaderCircle size={15} aria-label="运行中" className="motion-safe:animate-spin text-brand" />
+    )
   if (s?.failed) return <CircleAlert size={15} aria-label="需要处理" className="text-danger" />
   if (s && !current && unread(s))
     return <CircleCheck size={15} aria-label="已完成待查看" className="text-brand-strong" />
@@ -774,7 +817,11 @@ function ChatTabs({
             title = s?.title || (k === id ? status?.title : '') || '新对话'
           return (
             <div className={k === id ? 'current' : ''} key={k}>
-              <button onClick={() => pick(k)} aria-pressed={k === id} title={title + '\n' + (s?.cwd || '')}>
+              <button
+                onClick={() => pick(k)}
+                aria-pressed={k === id}
+                title={title + '\n' + (s?.cwd || '')}
+              >
                 <TabIcon session={s} current={k === id} />
                 <span>{title}</span>
               </button>
@@ -975,7 +1022,11 @@ function Library({
         </p>
       )}
       {popup === 'apps' && (
-        <button className="favorite-link" aria-pressed={hideHome} onClick={() => setHideHome(!hideHome)}>
+        <button
+          className="favorite-link"
+          aria-pressed={hideHome}
+          onClick={() => setHideHome(!hideHome)}
+        >
           <EyeOff size={15} />
           隐藏已收藏应用
         </button>

@@ -6,7 +6,9 @@ import type { History } from './client'
 test('preview stops before hidden objects and closes a partial code block', () => {
   const code = '```js\n' + 'x()\n'.repeat(80) + '```\n![hidden](/_moe/localfiles/x.png)'
   expect(messagePreview(code, 4)).toBe('```js\nx()\nx()\nx()\n```')
-  expect(messagePreview('abc\n'.repeat(10) + '$x$\n![pic](url)', 10)).toBe('abc\n'.repeat(10).trim())
+  expect(messagePreview('abc\n'.repeat(10) + '$x$\n![pic](url)', 10)).toBe(
+    'abc\n'.repeat(10).trim(),
+  )
   expect(messagePreview('$$a\n+ b$$\nnext', 3)).toBe('$$a\n+ b$$')
   expect(messagePreview('a'.repeat(50) + '[file](very-long-url)', 1)).toBe('a'.repeat(50))
   expect(messagePreview('x'.repeat(5000), 10)).toHaveLength(550)
