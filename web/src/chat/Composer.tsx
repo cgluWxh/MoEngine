@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { DropdownMenu } from 'radix-ui'
 import { requestChatPermission } from '@/layout/chatNotices'
-import { ArrowUp, Paperclip, X } from 'lucide-react'
+import { ArrowUp, Paperclip, X, FileUp, ImagePlus, FolderOpen } from 'lucide-react'
 import { client, message, type Overview } from './client'
 import { Select, type Option } from '@/ui/Select'
 import { Cards, useQuoteTarget } from './AttachmentCards'
@@ -8,16 +9,21 @@ import { isSendKey, mobileInput } from './sendKey'
 import { usePrefixMenu } from './usePrefixMenu'
 import { longPaste, pastedPart, pasteLimit, pasteSize, type Attachment } from './attachments'
 
+export const ManageFiles = createContext<(cwd: string) => void>(() => {})
 const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
-function readImage(f: File) {
-  return new Promise<string>((resolve, reject) => {
-    if (!imageTypes.includes(f.type) || f.size > 12 * 1024 * 1024)
-      return reject(new Error('仅支持 12 MiB 以内的 PNG、JPEG、GIF、WebP'))
-    const r = new FileReader()
-    r.onload = () => resolve(String(r.result))
-    r.onerror = () => reject(r.error)
-    r.readAsDataURL(f)
-  })
+// Preview URLs are local to this mounted composer. Only the File survives tab switches.
+function useImagePreviews(files: File[]) {
+  const [urls, setUrls] = useState<string[]>([])
+  useLayoutEffect(() => {
+    if (!files.length) {
+      setUrls((old) => (old.length ? [] : old))
+      return
+    }
+    const next = files.map((file) => URL.createObjectURL(file))
+    setUrls(next)
+    return () => next.forEach((url) => URL.revokeObjectURL(url))
+  }, [files])
+  return urls
 }
 export async function uploadFile(
   file: File,
@@ -43,8 +49,8 @@ type Props = {
   edit: (s: string) => void
   parts: Attachment[]
   change: (a: Attachment[]) => void
-  images: string[]
-  setImages: React.Dispatch<React.SetStateAction<string[]>>
+  images: File[]
+  setImages: React.Dispatch<React.SetStateAction<File[]>>
   model: string
   effort: string
   setModel: (s: string) => void
@@ -90,7 +96,10 @@ export function Composer({
   footer,
 }: Props) {
   const input = useRef<HTMLTextAreaElement>(null),
-    file = useRef<HTMLInputElement>(null)
+    file = useRef<HTMLInputElement>(null),
+    photo = useRef<HTMLInputElement>(null)
+  const manageFiles = useContext(ManageFiles)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [dragging, drag] = useState(false)
   const [upload, setUpload] = useState(false),
     [error, fail] = useState('')
@@ -106,6 +115,7 @@ export function Composer({
         },
     title,
   )
+  const previews = useImagePreviews(images)
   const [pwd, showPwd] = useState(false)
   const canSend =
     !sending && !disabled && !upload && !!(text.trim() || parts.length || images.length)
@@ -156,8 +166,7 @@ export function Composer({
     try {
       for (const f of files) {
         if (imageTypes.includes(f.type) && f.size <= 12 * 1024 * 1024) {
-          const data = await readImage(f)
-          if (!controller.signal.aborted) setImages((old) => old.concat(data))
+          if (!controller.signal.aborted) setImages((old) => old.concat(f))
         } else added.push(await uploadFile(f, session, controller.signal))
       }
     } catch (e) {
@@ -206,7 +215,7 @@ export function Composer({
       <Cards
         leading={stateCards}
         parts={parts}
-        images={images}
+        images={previews}
         change={sending ? undefined : change}
         moveToBody={(value) => {
           const pos = input.current?.selectionStart ?? text.length
@@ -272,13 +281,48 @@ export function Composer({
             e.target.value = ''
           }}
         />
-        <button
-          title="添加文件或图片（单个最多 100 MiB）"
-          disabled={!session || loading || sending || upload}
-          onClick={() => file.current?.click()}
-        >
-          <Paperclip size={18} />
-        </button>
+        <input
+          hidden
+          ref={photo}
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={(e) => {
+            void attach(Array.from(e.target.files ?? []))
+            e.target.value = ''
+          }}
+        />
+        <DropdownMenu.Root modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
+          <DropdownMenu.Trigger
+            title="添加附件"
+            aria-label="添加附件"
+            disabled={!session || loading || sending || upload}
+          >
+            <Paperclip size={18} />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal container={menuOpen ? file.current?.closest('dialog') : undefined}>
+            <DropdownMenu.Content
+              className="app-more"
+              side="top"
+              align="start"
+              sideOffset={6}
+              collisionPadding={8}
+            >
+              <DropdownMenu.Item onSelect={() => file.current?.click()}>
+                <FileUp size={16} />
+                上传文件
+              </DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => photo.current?.click()}>
+                <ImagePlus size={16} />
+                上传图片
+              </DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => manageFiles(cwd)}>
+                <FolderOpen size={16} />
+                文件管理
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
         <Select
           label="模型"
           value={model}

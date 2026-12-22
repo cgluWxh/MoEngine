@@ -34,6 +34,7 @@ export function DirectoryPicker({
   files,
 }: {
   files?: {
+    manage?: boolean
     handler: string
     open: string[]
     close: () => void
@@ -208,7 +209,8 @@ export function DirectoryPicker({
         <header>
           {files ? (
             <span>
-              {title(files.handler) || '打开文件'} · {data?.node || '当前节点'}
+              {files.manage ? '文件管理' : title(files.handler) || '打开文件'} ·{' '}
+              {data?.node || '当前节点'}
             </span>
           ) : (
             '工作目录'

@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '@/api/client'
+import { ManageFiles } from './Composer'
 import { DirectoryPicker } from './DirectoryPicker'
 import { toast } from '@/ui/toast'
 import {
@@ -159,9 +160,9 @@ export function Workbench({ core, route, surface, list }: Props) {
   const [view, setView] = useState(() => initial(route))
   const { chats, id, mode, width } = view
   // Keep unsent images only in the page, independently of the mounted conversation.
-  const [images, storeImages] = useState<Record<string, string[]>>({})
+  const [images, storeImages] = useState<Record<string, File[]>>({})
   const [popup, setPopup] = useState<Popup>()
-  const [picker, setPicker] = useState<string>()
+  const [picker, setPicker] = useState<{ handler: string; cwd?: string }>()
   const [background, setBackground] = useState(false)
   const show = useCallback(
     (next?: Popup) => {
@@ -400,7 +401,7 @@ export function Workbench({ core, route, surface, list }: Props) {
       if (m?.type === 'moe.dismiss') show(undefined)
       if (m?.type === 'moe.files') {
         show(undefined)
-        setPicker(m.id || '')
+        setPicker({ handler: m.id || '' })
         return
       }
       if (m?.type === 'moe.history') {
@@ -547,10 +548,11 @@ export function Workbench({ core, route, surface, list }: Props) {
         <DirectoryPicker
           api={client}
           overview={overview}
-          value={overview.directory}
+          value={picker.cwd || overview.directory}
           onChange={() => {}}
           files={{
-            handler: picker,
+            handler: picker.handler,
+            manage: picker.cwd !== undefined,
             open: view.open,
             close: () => setPicker(undefined),
             select: async (resource) => {
@@ -586,59 +588,61 @@ export function Workbench({ core, route, surface, list }: Props) {
             : undefined
         }
       >
-        <FloatingLayer host={ask}>
-          {id && (
-            <Conversation
-              key={id}
-              id={id}
-              api={client}
-              items={items}
-              overview={overview}
-              refresh={refresh}
-              report={report}
-              reveal={() => pick(id)}
-              openFork={(next) => pick(next, true)}
-              images={images[id] ?? []}
-              setImages={(update) =>
-                storeImages((old) => ({
-                  ...old,
-                  [id]: typeof update === 'function' ? update(old[id] ?? []) : update,
-                }))
-              }
-              create={create}
-            >
-              <ChatTabs
-                create={create}
-                view={view}
+        <ManageFiles.Provider value={(cwd) => setPicker({ handler: '', cwd })}>
+          <FloatingLayer host={ask}>
+            {id && (
+              <Conversation
+                key={id}
+                id={id}
+                api={client}
+                items={items}
                 overview={overview}
-                status={status}
-                pick={pick}
-                closeChat={closeChat}
-                expand={expand}
-                open={() => (hasResources || current ? workspace(scope) : show('apps'))}
-                label={
-                  hasWorkspace ? '查看工作区' : hasResources || current ? '相关资源' : '资源库'
+                refresh={refresh}
+                report={report}
+                reveal={() => pick(id)}
+                openFork={(next) => pick(next, true)}
+                images={images[id] ?? []}
+                setImages={(update) =>
+                  storeImages((old) => ({
+                    ...old,
+                    [id]: typeof update === 'function' ? update(old[id] ?? []) : update,
+                  }))
                 }
+                create={create}
+              >
+                <ChatTabs
+                  create={create}
+                  view={view}
+                  overview={overview}
+                  status={status}
+                  pick={pick}
+                  closeChat={closeChat}
+                  expand={expand}
+                  open={() => (hasResources || current ? workspace(scope) : show('apps'))}
+                  label={
+                    hasWorkspace ? '查看工作区' : hasResources || current ? '相关资源' : '资源库'
+                  }
+                />
+              </Conversation>
+            )}
+            {active && (
+              <AppPanel
+                key="global-apps"
+                panel={active}
+                tabs={tabs}
+                width={width}
+                resize={(n) => change({ width: Math.max(32, Math.min(68, n)) })}
+                full={mode === 'app'}
+                visible={mode !== 'chat'}
+                expand={() => expand('app')}
+                select={select}
+                close={close}
+                related={() => show('relatedChats')}
+                ask={ask}
               />
-            </Conversation>
-          )}
-          {active && (
-            <AppPanel
-              key="global-apps"
-              panel={active}
-              tabs={tabs}
-              width={width}
-              resize={(n) => change({ width: Math.max(32, Math.min(68, n)) })}
-              full={mode === 'app'}
-              visible={mode !== 'chat'}
-              expand={() => expand('app')}
-              select={select}
-              close={close}
-              related={() => show('relatedChats')}
-              ask={ask}
-            />
-          )}
-        </FloatingLayer>
+            )}
+          </FloatingLayer>
+        </ManageFiles.Provider>
       </QuoteLayer>
       {blank && (
         <Home
@@ -675,7 +679,7 @@ export function Workbench({ core, route, surface, list }: Props) {
               key={popup}
               files={(handler) => {
                 show(undefined)
-                setPicker(handler)
+                setPicker({ handler })
               }}
               popup={popup}
               show={show}

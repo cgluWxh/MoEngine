@@ -295,7 +295,7 @@ function FloatingComposer({
         ]
       : [],
   )
-  const [images, setImages] = useState<string[]>([])
+  const [images, setImages] = useState<File[]>([])
   const [sending, send] = useState(false),
     [error, fail] = useState(''),
     [unknown, setUnknown] = useState(false)
@@ -350,6 +350,7 @@ function FloatingComposer({
         visibleParts.filter((a) => !a.app),
         target,
         uploadFile,
+        images,
       )
       quotes = serialize(materials, '').replace(/\n\n---$/, '')
     } catch (e) {
@@ -372,7 +373,6 @@ function FloatingComposer({
         context,
         json: request.json,
         quotes,
-        images,
         model,
         effort,
       })

@@ -38,11 +38,12 @@ export function longPaste(text: string) {
 }
 // Keep the draft editable. Only materialize large pastes at send time; an
 // unchanged retry must keep the same file path (and therefore the same CID).
-const uploaded = new WeakMap<Attachment, { session: string; file: Attachment }>()
+const uploaded = new WeakMap<Attachment | File, { session: string; file: Attachment }>()
 export async function prepareParts(
   parts: Attachment[],
   session: string,
   upload: (file: File, session: string) => Promise<Attachment>,
+  images: File[] = [],
 ) {
   const result: Attachment[] = []
   for (const part of parts) {
@@ -59,6 +60,14 @@ export async function prepareParts(
       })
       entry = { session, file: await upload(blob, session) }
       uploaded.set(part, entry)
+    }
+    result.push(entry.file)
+  }
+  for (const image of images) {
+    let entry = uploaded.get(image)
+    if (entry?.session !== session) {
+      entry = { session, file: await upload(image, session) }
+      uploaded.set(image, entry)
     }
     result.push(entry.file)
   }

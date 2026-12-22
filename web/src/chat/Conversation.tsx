@@ -21,8 +21,8 @@ interface Props {
     state: Pick<ComposerHost, 'cwd' | 'title' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'>,
     revision?: number,
   ) => void
-  images: string[]
-  setImages: React.Dispatch<React.SetStateAction<string[]>>
+  images: File[]
+  setImages: React.Dispatch<React.SetStateAction<File[]>>
   children: React.ReactNode
   create: () => void
   openFork: (id: string) => void
@@ -105,7 +105,6 @@ export function Conversation({
       return
     }
     const compact = value.trimEnd() === '/compact'
-    const attachments = compact ? [] : images
     setSending(true)
     fail('')
     try {
@@ -121,22 +120,17 @@ export function Conversation({
       }
       const text = compact
         ? '/compact'
-        : serialize(await prepareParts(parts, id, uploadFile), value)
+        : serialize(await prepareParts(parts, id, uploadFile, images), value)
       const key = JSON.stringify([
         id,
         text,
-        attachments,
         model,
         effort,
         cwd,
         states.map((s) => [s.instance, s.version]),
       ])
       if (attempt.current?.key !== key) attempt.current = { key, cid: crypto.randomUUID() }
-      await api.send(
-        id,
-        { text, images: attachments, model, effort, cid: attempt.current.cid, states },
-        cwd,
-      )
+      await api.send(id, { text, model, effort, cid: attempt.current.cid, states }, cwd)
       setSent((n) => n + 1)
       consume(id, states)
       reveal()

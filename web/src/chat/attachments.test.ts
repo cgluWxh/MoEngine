@@ -9,6 +9,27 @@ import {
   prepareParts,
 } from './attachments'
 
+test('previewed images send original named files, not image data', async () => {
+  const images = ['a', 'b'].map((data) => new File([data], '图 1.png', { type: 'image/png' }))
+  const uploaded: File[] = []
+  const upload = async (file: File) => {
+    uploaded.push(file)
+    return {
+      kind: 'file' as const,
+      source: `文件 · ${file.name}`,
+      text: `本地附件：/private/${uploaded.length}/${file.name}`,
+    }
+  }
+  const parts = await prepareParts([], 'chat', upload, images)
+  expect(await prepareParts([], 'chat', upload, images)).toEqual(parts)
+  expect(uploaded).toEqual(images)
+  const prompt = serialize(parts, '看第二张')
+  expect(prompt).toContain('Local attachment: /private/1/图 1.png')
+  expect(prompt).toContain('Local attachment: /private/2/图 1.png')
+  expect(prompt).not.toContain('base64')
+  expect(parseMessage(prompt)).toEqual({ parts, body: '看第二张' })
+})
+
 test('pastes use character and line thresholds, not UTF-8 size', () => {
   expect(longPaste('😀'.repeat(1000))).toBe(false)
   expect(longPaste('字'.repeat(1001))).toBe(true)
