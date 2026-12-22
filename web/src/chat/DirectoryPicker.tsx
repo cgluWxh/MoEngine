@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Folder,
   FolderOpen,
+  FolderPlus,
   House,
   Search,
   X,
@@ -55,6 +56,7 @@ export function DirectoryPicker({
   const [search, setSearch] = useState('')
   const [path, setPath] = useState(value)
   const [input, setInput] = useState(displayPath(value, overview.home))
+  const [folder, setFolder] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [failure, fail] = useState('')
   const { home, directory, dirs, items } = overview
@@ -120,7 +122,26 @@ export function DirectoryPicker({
       setBusy(false)
     }
   }
+  async function createFolder() {
+    const name = folder?.trim()
+    if (!name || !data?.instance || busy || isFetching || error) return
+    setBusy(true)
+    fail('')
+    try {
+      const child = await api.request<string>('/dirs', 'POST', {
+        path: data.path,
+        instance: data.instance,
+        name,
+      })
+      go(child)
+    } catch (e) {
+      fail(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   function go(p: string) {
+    setFolder(null)
     chooseFile('')
     highlight([])
     if (p === path) void refetch()
@@ -177,7 +198,11 @@ export function DirectoryPicker({
           files?.close()
         }}
         onCancel={(e) => {
-          if (busy) e.preventDefault()
+          if (busy || folder !== null) e.preventDefault()
+          if (!busy && folder !== null) {
+            setFolder(null)
+            fail('')
+          }
         }}
       >
         <header>
@@ -197,6 +222,7 @@ export function DirectoryPicker({
             <button
               aria-pressed={!browse}
               onClick={() => {
+                setFolder(null)
                 setBrowse(false)
                 fail('')
               }}
@@ -255,7 +281,49 @@ export function DirectoryPicker({
                   onChange={(e) => setInput(e.target.value)}
                 />
                 <button>前往</button>
+                <button
+                  type="button"
+                  title="新建文件夹"
+                  aria-label="新建文件夹"
+                  aria-expanded={folder !== null}
+                  disabled={!data?.instance || isFetching || !!error}
+                  onClick={() => {
+                    fail('')
+                    setFolder(folder === null ? '' : null)
+                  }}
+                >
+                  <FolderPlus size={17} />
+                </button>
               </form>
+              {folder !== null && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void createFolder()
+                  }}
+                >
+                  <Folder size={16} />
+                  <input
+                    autoFocus
+                    aria-label="文件夹名称"
+                    placeholder="输入文件夹名称"
+                    value={folder}
+                    onChange={(e) => setFolder(e.target.value)}
+                  />
+                  <button disabled={!folder.trim() || !data?.instance || isFetching || !!error}>
+                    创建
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFolder(null)
+                      fail('')
+                    }}
+                  >
+                    取消
+                  </button>
+                </form>
+              )}
               <div
                 className="dir-crumbs"
                 key={path}

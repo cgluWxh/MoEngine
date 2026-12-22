@@ -60,7 +60,11 @@ func (c *chat) sessionDir(id string) string {
 
 func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, gateway *hosts) func() {
 	m := metadata{db, home}
-	m.routes(mux)
+	var instance string
+	if gateway != nil {
+		instance = gateway.fileInstance
+	}
+	m.routes(mux, instance)
 	c := &chat{metadata: m, hosts: gateway, ctx: ctx, index: claude.NewIndex(m.home), sessions: map[string]*run{}, seen: map[string]time.Time{}}
 	c.reconcileForks()
 	c.states = newStateRouter()

@@ -3,6 +3,7 @@ package lite
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -10,6 +11,44 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestCreateDirectory(t *testing.T) {
+	parent := canonicalTempDir(t)
+	mux := http.NewServeMux()
+	metadata{home: parent}.routes(mux, "node")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/chat/dirs?path=~", nil))
+	var listing struct{ Path, Instance string }
+	if json.Unmarshal(w.Body.Bytes(), &listing) != nil || listing.Instance != "node" || listing.Path != parent {
+		t.Fatal(w.Body.String())
+	}
+	create := func(name, instance string, want int) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"path": listing.Path, "name": name, "instance": instance})
+		r := httptest.NewRequest("POST", "/api/chat/dirs", strings.NewReader(string(body)))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatal(name, w.Code, w.Body.String())
+		}
+		if want == 200 {
+			var child string
+			if json.Unmarshal(w.Body.Bytes(), &child) != nil || child != filepath.Join(parent, name) {
+				t.Fatal(w.Body.String())
+			}
+			if st, err := os.Stat(child); err != nil || !st.IsDir() {
+				t.Fatal(child, err)
+			}
+		}
+	}
+	for _, name := range []string{"", " ", ".", "..", "../outside", `a\b`, "a/b"} {
+		create(name, listing.Instance, 400)
+	}
+	create("新项目 1", "other", 409)
+	create("新项目 1", listing.Instance, 200)
+	create("新项目 1", listing.Instance, 409)
+}
 
 func TestNodeFiles(t *testing.T) {
 	home, root := canonicalTempDir(t), canonicalTempDir(t)

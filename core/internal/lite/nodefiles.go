@@ -84,6 +84,11 @@ func (h *hosts) nodeDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	serveFile(w, r, root, name, false, true)
 }
+
+func validNodeName(name string) bool {
+	return filepath.IsLocal(name) && filepath.Base(name) == name && name != "." && !strings.ContainsAny(name, "/\\:\x00") && strings.TrimSpace(name) != ""
+}
+
 func (h *hosts) nodeUpload(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	path, name := q.Get("path"), q.Get("name")
@@ -91,7 +96,7 @@ func (h *hosts) nodeUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "节点已切换，请重新选择目录", 409)
 		return
 	}
-	if !filepath.IsAbs(path) || !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." || strings.ContainsAny(name, "/\\:\x00") || strings.TrimSpace(name) == "" {
+	if !filepath.IsAbs(path) || !validNodeName(name) {
 		http.Error(w, "文件名或目录无效", 400)
 		return
 	}

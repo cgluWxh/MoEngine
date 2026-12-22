@@ -70,7 +70,7 @@ type directoryHistory struct {
 	Hidden []string `json:"hidden"`
 }
 
-func (m metadata) routes(mux *http.ServeMux) {
+func (m metadata) routes(mux *http.ServeMux, instance string) {
 	var dirsMu sync.Mutex
 	mux.HandleFunc("PUT /api/chat/recent-directory", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -129,11 +129,45 @@ func (m metadata) routes(mux *http.ServeMux) {
 			}
 		}
 		// The browser may run on a different OS from Lite.
-		result := map[string]any{"path": path, "parent": filepath.Dir(path), "dirs": dirs}
+		result := map[string]any{"path": path, "parent": filepath.Dir(path), "dirs": dirs, "instance": instance}
+		w.Header().Set("Cache-Control", "no-store")
 		if drives := driveRoots(); len(drives) > 0 {
 			result["drives"] = drives
 		}
 		respond(w, result)
+	})
+	mux.HandleFunc("POST /api/chat/dirs", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Path, Name, Instance string }
+		if !decode(w, r, &req) {
+			return
+		}
+		if instance == "" || req.Instance != instance {
+			http.Error(w, "节点已切换，请重新选择目录", 409)
+			return
+		}
+		if !filepath.IsAbs(req.Path) || !validNodeName(req.Name) {
+			http.Error(w, "请输入单个文件夹名称", 400)
+			return
+		}
+		real, err := filepath.EvalSymlinks(req.Path)
+		if err != nil || real != req.Path {
+			http.Error(w, "目录已变化或为符号链接，请使用实际路径", 409)
+			return
+		}
+		root, err := os.OpenRoot(req.Path)
+		if err != nil {
+			http.Error(w, "无法打开当前目录", 403)
+			return
+		}
+		defer root.Close()
+		if err := root.Mkdir(req.Name, 0700); errors.Is(err, os.ErrExist) {
+			http.Error(w, "已存在同名文件或文件夹", 409)
+			return
+		} else if err != nil {
+			http.Error(w, "无法创建文件夹："+err.Error(), 403)
+			return
+		}
+		respond(w, filepath.Join(req.Path, req.Name))
 	})
 	mux.HandleFunc("PUT /api/chat/directory", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Path string }
