@@ -50,6 +50,8 @@ import {
 import { WorkspaceWindow } from './WorkspaceWindow'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { RelatedActions } from './NewTask'
+import { pack } from './attachments'
+import { resourceChoices } from './resourceChoices'
 import { FloatingLayer, type ComposerHost } from './FloatingComposer'
 
 export type Mode = 'chat' | 'split' | 'app'
@@ -697,6 +699,7 @@ export function Workbench({ core, route, surface, list }: Props) {
             />
           ) : (
             <Library
+              active={active}
               key={popup}
               files={(handler) => {
                 show(undefined)
@@ -969,6 +972,7 @@ function Description({ id, close }: { id: string; close: () => void }) {
   )
 }
 function Library({
+  active,
   files,
   actions,
   popup,
@@ -979,6 +983,7 @@ function Library({
   select,
   pick,
 }: TabActions & {
+  active?: Presentation
   files: (handler: string) => void
   actions: ReactNode
   popup: Popup
@@ -991,6 +996,23 @@ function Library({
   const [saving, setSaving] = useState(false)
   const [error, fail] = useState('')
   const cache = useQueryClient()
+  async function startWith(t: Presentation) {
+    if (saving) return
+    const [card] = resourceChoices([t], overview, '')
+    if (!card) return fail('资源已失效，请重新选择')
+    setSaving(true)
+    fail('')
+    try {
+      const next = crypto.randomUUID()
+      await client.save(next, { rev: 0, text: '', quote: pack([card]), cwd: overview.directory })
+      void cache.invalidateQueries({ queryKey: [client.base, 'sessions'] })
+      pick(next)
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '创建草稿失败')
+    } finally {
+      setSaving(false)
+    }
+  }
   async function favorite(t: Presentation) {
     setSaving(true)
     fail('')
@@ -1034,7 +1056,7 @@ function Library({
             说明
           </button>
         )}
-        {(t.handler || t.single) && (
+        {t.resourceId && (
           <DropdownMenu.Root modal={false}>
             <DropdownMenu.Trigger asChild>
               <button title={`${t.title} 更多`}>
@@ -1052,12 +1074,17 @@ function Library({
                 >
                   关联对话
                 </DropdownMenu.Item>
-                <DropdownMenu.Item asChild>
-                  <a title="下载已保存的文件" href={downloadURL(t.resource)} download>
-                    <Download size={16} />
-                    下载
-                  </a>
+                <DropdownMenu.Item disabled={saving} onSelect={() => void startWith(t)}>
+                  在新任务中使用
                 </DropdownMenu.Item>
+                {(t.handler || t.single) && (
+                  <DropdownMenu.Item asChild>
+                    <a title="下载已保存的文件" href={downloadURL(t.resource)} download>
+                      <Download size={16} />
+                      下载
+                    </a>
+                  </DropdownMenu.Item>
+                )}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -1091,6 +1118,11 @@ function Library({
         </button>
       </header>
       {actions}
+      {popup === 'relatedChats' && active?.resourceId && (
+        <button disabled={saving} onClick={() => void startWith(active)}>
+          在新任务中使用
+        </button>
+      )}
       {(popup !== 'relatedChats' || related.length > 0) && (
         <>
           <label>
