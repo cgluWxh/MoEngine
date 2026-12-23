@@ -30,7 +30,7 @@ func TestHandoffProjectDocs(t *testing.T) {
 	check("CLAUDE.md", "")
 	add("AGENTS.md")
 	add("APP_USAGE_CONTEXT.md")
-	check("AGENTS.md CLAUDE.md", "APP_USAGE_CONTEXT.md")
+	check("AGENTS.md CLAUDE.md", "")
 	p.File = filepath.Join(p.Dir, "quiz.html")
 	check("", "")
 }

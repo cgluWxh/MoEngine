@@ -26,11 +26,7 @@ func projectDocs(p project, names ...string) string {
 
 // 以下三段是用户可编辑的引用，不是 system prompt。
 func discussionPrompt(p project) string {
-	hint := ""
-	if doc := projectDocs(p, "APP_USAGE_CONTEXT.md"); doc != "" {
-		hint = "\nUsage notes, if needed: " + doc
-	}
-	return fmt.Sprintf(`Help the user with the task they are using %q for. Answer from the conversation, selections and shared state when sufficient. If needed, look up relevant files or saved records rather than asking the user to repeat them. Do not change the app's source unless explicitly requested.%s`, p.Title, hint)
+	return fmt.Sprintf(`Help the user with the task they are using %q for. Answer from the conversation, selections and shared state when sufficient. If needed, look up relevant files or saved records rather than asking the user to repeat them. Do not change the app's source unless explicitly requested. Resource details: moe describe res_%s`, p.Title, p.id())
 }
 
 func developmentPrompt(p project) string {
