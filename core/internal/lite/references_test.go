@@ -53,6 +53,15 @@ func TestResourceTargets(t *testing.T) {
 	if route, e := h.route(dest, p); e != nil || route.pending || route.bound {
 		t.Fatal("reference changed route", route, e)
 	}
+	if _, e := h.useRoute(dest, p, ""); e == nil {
+		t.Fatal("ambiguous reference chose data")
+	}
+	if _, e := db.Exec(`DELETE FROM message_resources WHERE session=? AND usage=?`, dest, refs[1].Usage); e != nil {
+		t.Fatal(e)
+	}
+	if d, e := h.useRoute(dest, p, ""); e != nil || !d.pending || d.data != refs[2].Data {
+		t.Fatal(d, e)
+	}
 	if e := h.useFrom(t.Context(), dest, p.Name, "share", "unknown"); e == nil {
 		t.Fatal("accepted unknown usage")
 	}

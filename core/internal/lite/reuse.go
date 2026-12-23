@@ -73,8 +73,23 @@ func (h *hosts) use(ctx context.Context, session, source, mode string) error {
 
 func (h *hosts) useRoute(session string, p project, from string) (dataRoute, error) {
 	d, err := h.route(session, p)
-	if err != nil || d.bound || from == "" {
+	if err != nil || d.bound || session == "" {
 		return d, err
+	}
+	if from == "" {
+		if d.pending {
+			return d, nil
+		}
+		var count int
+		if err = h.store.db.QueryRow(`SELECT count(DISTINCT usage),coalesce(min(usage),'') FROM message_resources WHERE session=? AND resource_id=? AND usage<>''`, session, "res_"+p.id()).Scan(&count, &from); err != nil {
+			return d, err
+		}
+		if count == 0 {
+			return d, nil
+		}
+		if count > 1 {
+			return d, errors.New("有多个引用来源，请使用 moe use <应用> --from <usageId> --fresh|--share|--copy 明确选择")
+		}
 	}
 	var raw string
 	err = h.store.db.QueryRow(`SELECT facts FROM message_resources WHERE session=? AND resource_id=? AND usage=? ORDER BY rowid DESC LIMIT 1`, session, "res_"+p.id(), from).Scan(&raw)

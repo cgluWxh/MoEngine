@@ -1,8 +1,8 @@
 # Using an existing app for another task
 
-The user chose a reference, not a storage mode. Identify what they want to keep. Ask about consequential choices in their terms, not CLI flags. Consult `APP_USAGE_CONTEXT.md` if present and useful.
+The user chose a reference, not a storage mode. Identify what they want to keep. Ask about consequential choices in their terms, not CLI flags. `"$MOE_CLI" describe <resourceId|usageId>` reads the shared description and, for a usage, its directory and data identity.
 
-Run `"$MOE_CLI" context`. Until binding, the source task's KV and Files are read-only and may not use the default space. Stay in this conversation; don't bypass this boundary. See `"$MOE_CLI" guide storage` for data inspection.
+Run `"$MOE_CLI" context`. A tool reference alone selects no source data. An existing workspace binding takes precedence. With one specific source and no binding, its KV and Files are read-only. For multiple sources, add `--from <usageId>` to `use`; do not guess. Stay in this conversation; don't bypass this boundary. See `"$MOE_CLI" guide storage` for data inspection.
 
 To keep the same code, choose **one** command with the actual source path:
 

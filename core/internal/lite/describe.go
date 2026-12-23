@@ -12,13 +12,18 @@ import (
 )
 
 type resourceFact struct {
-	ID          string `json:"resourceId"`
-	Kind        string `json:"kind"`
-	Name        string `json:"name"`
-	Path        string `json:"path,omitempty"`
-	Available   bool   `json:"available"`
-	Description string `json:"description"`
-	Revision    int64  `json:"revision"`
+	Maintenance      string `json:"maintenanceSession,omitempty"`
+	Usage            string `json:"usageId,omitempty"`
+	WorkingDirectory string `json:"workingDirectory,omitempty"`
+	Data             string `json:"dataId,omitempty"`
+	Work             string `json:"work,omitempty"`
+	ID               string `json:"resourceId"`
+	Kind             string `json:"kind"`
+	Name             string `json:"name"`
+	Path             string `json:"path,omitempty"`
+	Available        bool   `json:"available"`
+	Description      string `json:"description"`
+	Revision         int64  `json:"revision"`
 }
 
 // Caller holds hosts.mu. The locator is a lookup key, not a file grant.
@@ -63,7 +68,7 @@ func (h *hosts) resourceFact(id string) (resourceFact, error) {
 
 func (h *hosts) describeID(target, path string) (string, error) {
 	ids := map[string]bool{}
-	rows, err := h.store.db.Query(`SELECT id FROM node_resources WHERE id=? OR (kind='file' AND locator=?)`, target, path)
+	rows, err := h.store.db.Query(`SELECT id FROM node_resources WHERE id=? OR (kind='file' AND locator=?) OR id=(SELECT resource_id FROM resource_links WHERE usage=?)`, target, path, target)
 	if err != nil {
 		return "", err
 	}
@@ -124,6 +129,35 @@ func (h *hosts) describe(w http.ResponseWriter, r *http.Request, local bool) {
 	if err != nil {
 		commandError(w, err.Error(), 400)
 		return
+	}
+	if local && f.Available {
+		if f.Kind == "app" {
+			info, e := h.maintenanceInfo(h.projects[f.Name])
+			if e != nil {
+				commandError(w, e.Error(), 500)
+				return
+			}
+			f.Maintenance = info.Preferred
+		}
+		t, e := scanResource(h.store.db.QueryRow(resourceSQL+`WHERE r.id=? ORDER BY i.seq DESC LIMIT 1`, q.Target))
+		if e == nil {
+			if t.ResourceID != id || !h.matches(t) {
+				commandError(w, "来源已失效", 409)
+				return
+			}
+			f.Usage = t.Resource
+			f.WorkingDirectory = t.Root
+			if f.Kind == "app" {
+				f.Data = t.dataID
+			}
+			if e = h.store.db.QueryRow(`SELECT title FROM workspaces WHERE id=?`, t.Scope).Scan(&f.Work); e != nil && !errors.Is(e, sql.ErrNoRows) {
+				commandError(w, e.Error(), 500)
+				return
+			}
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			commandError(w, e.Error(), 500)
+			return
+		}
 	}
 	if q.Description != nil {
 		if !f.Available {

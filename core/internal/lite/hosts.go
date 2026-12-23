@@ -206,7 +206,7 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 	}
 	var data string
 	if p, ok := h.projects[name]; ok && handler == "" {
-		route, e := h.route(session, p)
+		route, e := h.useRoute(session, p, "")
 		if e != nil {
 			return e
 		}
@@ -678,7 +678,7 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 	var route dataRoute
 	var routeErr error
 	if exists {
-		route, routeErr = h.route(r.Header.Get("X-Moe-Session"), p)
+		route, routeErr = h.useRoute(r.Header.Get("X-Moe-Session"), p, "")
 	}
 	h.mu.Unlock()
 	if routeErr != nil {
