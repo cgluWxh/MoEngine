@@ -28,12 +28,14 @@ export interface Block {
   at?: string
 }
 export interface Draft {
+  discussionOf?: string
   rev: number
   cwd: string
   text: string
   quote: string
 }
 export interface Prompt {
+  discussionOf?: string
   references?: import('./attachments').ResourceTarget[]
   hasAttachments?: boolean
   states?: import('./shared').Snapshot[]
@@ -51,6 +53,7 @@ export interface History {
   window: number
 }
 export interface Presentation {
+  discussions?: string[]
   handler?: string
   fileKey?: string
   single?: boolean

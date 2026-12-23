@@ -148,6 +148,7 @@ export function Conversation({
           states,
           references,
           hasAttachments: materials.length > 0,
+          discussionOf: draft.discussionOf,
         },
         cwd,
       )
@@ -156,7 +157,7 @@ export function Conversation({
       reveal()
       attempt.current = undefined
       if (!compact) setImages([])
-      change({ text: '', quote: compact ? draft.quote : '', cwd }, true)
+      change({ text: '', quote: compact ? draft.quote : '', cwd, discussionOf: undefined }, true)
       refresh()
     } catch (e) {
       fail('未确认发送：' + message(e))
@@ -262,7 +263,8 @@ export function Conversation({
             submit={send}
             reveal={reveal}
           >
-            {!fixed && (
+            {draft?.discussionOf && <small>同一工作 · {cwd}</small>}
+            {!fixed && !draft?.discussionOf && (
               <DirectoryPicker
                 api={api}
                 value={cwd}

@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -375,20 +377,36 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 		States         []stateSnapshot
 		References     []resourceTarget
 		HasAttachments bool
+		DiscussionOf   string
 		Page, Cwd      string
 	}
 	if !decode(w, req, &q) {
 		return
 	}
 	q.Prompt.Page = q.Page
-	if len(q.References) == 0 {
+	if len(q.References) == 0 && q.DiscussionOf == "" {
 		c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(id, q.States, p, nil) })
+		return
+	}
+	if c.hosts == nil {
+		commandError(w, "工作台不可用", 409)
 		return
 	}
 	c.hosts.mu.Lock()
 	defer c.hosts.mu.Unlock()
+	if parent := q.DiscussionOf; parent != "" {
+		if !validID.MatchString(parent) || parent == id {
+			commandError(w, "原对话无效", 409)
+			return
+		}
+		dir := c.sessionDir(parent)
+		if dir == "" || dir != q.Cwd {
+			commandError(w, "原工作目录已变化，请重新打开讨论", 409)
+			return
+		}
+	}
 	body := q.Text
-	if body == "" {
+	if body == "" && len(q.References) > 0 {
 		q.Text = "Resources"
 	}
 	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error {
@@ -396,12 +414,14 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		p.Text = referenceBlocks(refs)
-		if !q.HasAttachments {
-			p.Text += "\n\n---"
-		}
-		if body != "" {
-			p.Text += "\n\n" + body
+		if len(refs) > 0 {
+			p.Text = referenceBlocks(refs)
+			if !q.HasAttachments {
+				p.Text += "\n\n---"
+			}
+			if body != "" {
+				p.Text += "\n\n" + body
+			}
 		}
 		return c.states.admit(id, q.States, p, func(_ *claude.Prompt) error {
 			tx, err := c.db.Begin()
@@ -409,10 +429,25 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 			defer tx.Rollback()
+			if parent := q.DiscussionOf; parent != "" {
+				if c.index.Find(id).Path != "" || c.sessions[id] != nil {
+					return errors.New("目标对话已存在，不能合并工作区")
+				}
+				scope, e := ensureScope(tx, parent, filepath.Base(q.Cwd), q.Cwd)
+				if e != nil {
+					return e
+				}
+				if e = addMember(tx, scope, id, "discussion", q.Cwd, ""); e != nil {
+					return e
+				}
+			}
 			if err = storeReferences(tx, id, p.CID, refs); err != nil {
 				return err
 			}
-			return tx.Commit()
+			if err = tx.Commit(); err == nil && q.DiscussionOf != "" {
+				c.hosts.revision++
+			}
+			return err
 		})
 	})
 }

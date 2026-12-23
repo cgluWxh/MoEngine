@@ -73,10 +73,11 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 type draft struct {
-	Rev   int    `json:"rev"`
-	Text  string `json:"text"`
-	Quote string `json:"quote"`
-	Cwd   string `json:"cwd"`
+	DiscussionOf string `json:"discussionOf,omitempty"`
+	Rev          int    `json:"rev"`
+	Text         string `json:"text"`
+	Quote        string `json:"quote"`
+	Cwd          string `json:"cwd"`
 }
 
 type directoryHistory struct {

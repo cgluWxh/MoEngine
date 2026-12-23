@@ -232,12 +232,18 @@ export function Workbench({ core, route, surface, list }: Props) {
   const source = active?.standalone
     ? (defaults.filter((t) => t.scope === scope).at(-1) ?? defaults.at(-1) ?? active)
     : active
+  const relatedUses =
+    active?.handler && active.resourceId
+      ? items.filter((t) => t.resourceId === active.resourceId)
+      : active?.standalone
+        ? defaults
+        : uses.filter((t) => t.scope === active?.scope)
+  const scopes = new Set(relatedUses.map((t) => t.scope))
   const related =
-    overview?.items.filter((s) =>
-      (active?.standalone ? defaults : uses.filter((t) => t.scope === active?.scope)).some(
-        (t) => t.scope === (s.scope || s.id),
-      ),
-    ) ?? []
+    overview?.items
+      .filter((s) => scopes.has(s.scope || s.id) || active?.discussions?.includes(s.id))
+      .sort((a, b) => Number((b.scope || b.id) === scope) - Number((a.scope || a.id) === scope)) ??
+    []
   const status = info?.id === id ? info.status : undefined
   const change = useCallback((patch: Partial<View>) => setView((v) => ({ ...v, ...patch })), [])
   useLayoutEffect(() => {
@@ -1106,7 +1112,7 @@ function Library({
     <aside className="sessions library">
       {description && <Description id={description} close={() => describe('')} />}
       <header>
-        <strong>{popup === 'apps' ? '资源库' : '关联对话'}</strong>
+        <strong>{popup === 'apps' ? '资源库' : `${active?.title || ''} · 关联对话`}</strong>
         {popup === 'apps' && (
           <button onClick={() => files('')}>
             <FolderOpen size={16} />
@@ -1147,7 +1153,7 @@ function Library({
                       <MessageSquare size={16} />
                       <span>
                         {s.title || '新对话'}
-                        <small>{s.cwd}</small>
+                        <small>{[s.group, s.cwd].filter(Boolean).join(' · ')}</small>
                       </span>
                     </button>
                   ))

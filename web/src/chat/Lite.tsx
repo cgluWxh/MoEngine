@@ -24,6 +24,7 @@ import { Workbench, type Surface, type ListProps } from './Workbench'
 import { Modal } from './Modal'
 import { DirectoryPicker } from './DirectoryPicker'
 import './lite.css'
+import { discussionDraft } from './WorkspaceWindow'
 
 function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) {
   const [search, setSearch] = useState(''),
@@ -71,6 +72,29 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
         .includes(search.trim().toLowerCase()),
     ),
   )
+  function discussion(parent: Overview['items'][number]) {
+    if (archive || parent.pendingFork || (!parent.scope && parent.draft && !parent.at)) return null
+    return (
+      <button
+        title={`在此工作中新建对话：${parent.group || parent.title}`}
+        disabled={saving}
+        onClick={async () => {
+          save(true)
+          try {
+            const next = await discussionDraft(parent)
+            refresh()
+            pick(next)
+          } catch (e) {
+            fail((e as Error).message)
+          } finally {
+            save(false)
+          }
+        }}
+      >
+        <Plus size={16} />
+      </button>
+    )
+  }
   function flag(id: string, action: string) {
     void client
       .control(id, action)
@@ -101,7 +125,7 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
             key = first.scope || first.id
           const show = !!search || expanded[key]
           const header =
-            first.group && !first.pendingFork
+            first.group && group.length > 1 && !first.pendingFork
               ? [
                   <section className="workspace-group" key={'group:' + key}>
                     <button
@@ -112,6 +136,7 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
                       {show ? '▾' : '▸'} {first.group} · {group.length}
                       {group.some((s) => s.running) ? ' · 运行中' : ''}
                     </button>
+                    {discussion(group.find((s) => s.id === key) ?? first)}
                     <button title={`查看工作区：${first.group}`} onClick={() => workspace(key)}>
                       <Boxes size={16} />
                     </button>
@@ -189,6 +214,7 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
                       {displayPath(s.cwd || data.directory, data.home)}
                     </small>
                   </button>
+                  {!header.length && discussion(s)}
                   <div>
                     {s.canRename && (
                       <button

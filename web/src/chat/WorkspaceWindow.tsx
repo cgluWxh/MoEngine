@@ -3,7 +3,27 @@ import { useQuery } from '@tanstack/react-query'
 import { Boxes, FileText, MessageSquare, PencilLine, Plus, X } from 'lucide-react'
 import { api } from '@/api/client'
 import { beginDiscussion } from './shared'
-import { displayPath, type Overview, type Presentation } from './client'
+import { client, displayPath, type Overview, type Presentation, type Session } from './client'
+import { pack } from './attachments'
+
+export async function discussionDraft(parent: Session) {
+  const id = crypto.randomUUID()
+  const initialize = beginDiscussion()
+  await client.save(id, {
+    rev: 0,
+    text: '',
+    cwd: parent.cwd,
+    discussionOf: parent.id,
+    quote: pack([
+      {
+        source: '工作区 · ' + (parent.group || parent.title),
+        text: `Working directory: ${parent.cwd}`,
+      },
+    ]),
+  })
+  initialize(id)
+  return id
+}
 
 type Props = {
   scope: string
@@ -58,10 +78,9 @@ export function WorkspaceWindow({
         edit(undefined)
         refresh()
       } else {
-        const id = crypto.randomUUID()
-        const initialize = beginDiscussion()
-        await api('POST', path + '/members', { id, kind: 'discussion' })
-        initialize(id)
+        const parent = members.find((s) => s.id === scope) ?? members[0]
+        if (!parent) throw Error('原工作不可用')
+        const id = await discussionDraft(parent)
         refresh()
         pick(id)
       }

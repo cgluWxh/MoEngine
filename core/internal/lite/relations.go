@@ -271,12 +271,39 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 			}
 		}
 	}
+	discussions := map[string][]string{}
+	rows, err := h.store.db.Query(`SELECT DISTINCT resource_id,session FROM message_resources`)
+	if err != nil {
+		commandError(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, session string
+		if err = rows.Scan(&id, &session); err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		discussions[id] = append(discussions[id], session)
+	}
+	if err = rows.Err(); err != nil {
+		commandError(w, err.Error(), 500)
+		return
+	}
 	for i, t := range items {
 		if t.Standalone {
 			items[i].LastShown = latest[t.ProjectID]
 		}
 	}
-	respond(w, items)
+	type libraryItem struct {
+		presentation
+		Discussions []string `json:"discussions,omitempty"`
+	}
+	out := make([]libraryItem, 0, len(items))
+	for _, t := range items {
+		out = append(out, libraryItem{t, discussions[t.ResourceID]})
+	}
+	respond(w, out)
 }
 func (h *hosts) resources(session string) ([]presentation, error) {
 	items, err := h.localResources(session)
