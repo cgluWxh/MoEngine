@@ -12,6 +12,9 @@ import (
 )
 
 func (h *hosts) canScript(ref instanceRef) bool {
+	if ref.invitation != "" {
+		return h.validInvitation(ref)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if strings.HasPrefix(ref.resource, "app:") {
@@ -91,7 +94,7 @@ func (h *hosts) javascript(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.mu.Lock(); delete(s.replies, key); s.mu.Unlock() }()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	body, _ := json.Marshal(map[string]any{"op": "js", "id": id, "document": ref.document, "resource": ref.resource, "turn": q.Turn, "code": q.Code, "deadline": time.Now().Add(9 * time.Second).UnixMilli()})
+	body, _ := json.Marshal(map[string]any{"op": "js", "id": id, "session": ref.session, "instance": ref.instance, "invitation": ref.invitation, "document": ref.document, "resource": ref.resource, "turn": q.Turn, "code": q.Code, "deadline": time.Now().Add(9 * time.Second).UnixMilli()})
 	select {
 	case stream <- body:
 	case <-ctx.Done():

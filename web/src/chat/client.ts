@@ -37,6 +37,7 @@ export interface Draft {
   quote: string
 }
 export interface Prompt {
+  invitation?: import('./shared').Invitation
   maintenance?: ToolTarget
   discussionOf?: string
   references?: import('./attachments').ResourceTarget[]

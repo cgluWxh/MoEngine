@@ -5,6 +5,8 @@ import { type ChatClient, type Overview, message, preferredModel } from './clien
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
+import { ActiveTests, TestScene } from './TestCard'
+import { useTests, prepareTest, revokeTest, setTest } from './shared'
 import { StateCards } from './StateCards'
 import { consume, readResources, stateBaseline, useStates, type Snapshot } from './shared'
 import { draftParts, pack, prepareParts, serialize } from './attachments'
@@ -63,6 +65,7 @@ export function Conversation({
   const run = snapshot?.run,
     page = history?.page,
     session = overview.items.find((s) => s.id === id)
+  const { card } = useTests(id)
   const liveStates = useStates(id, session?.scope || id, items)
   const fixed = history?.session.cwd || run?.session.cwd
   const cwd = fixed || draft?.cwd || overview.directory
@@ -104,6 +107,7 @@ export function Conversation({
       create()
       return
     }
+    let token: string | undefined
     const compact = value.trimEnd() === '/compact'
     setSending(true)
     fail('')
@@ -127,8 +131,12 @@ export function Conversation({
             uploadFile,
             images,
           )
+      const { invitation, snapshot: scene } = await prepareTest(id, compact ? undefined : card)
+      token = invitation?.token
+      if (scene) materials.push({ source: 'Test snapshot: ' + scene.title, text: scene.json })
       const text = compact ? '/compact' : serialize(materials, value)
       const key = JSON.stringify([
+        invitation?.state.instance,
         references,
         id,
         text,
@@ -150,9 +158,12 @@ export function Conversation({
           hasAttachments: materials.length > 0,
           discussionOf: draft.discussionOf,
           maintenance: draft.maintenance,
+          invitation,
         },
         cwd,
       )
+      token = undefined
+      if (!compact) setTest(id)
       setSent((n) => n + 1)
       consume(id, states)
       reveal()
@@ -170,6 +181,7 @@ export function Conversation({
       )
       refresh()
     } catch (e) {
+      if (token) revokeTest(token)
       fail('未确认发送：' + message(e))
     } finally {
       setSending(false)
@@ -246,6 +258,8 @@ export function Conversation({
               </div>
             )
           )}
+          <ActiveTests session={id} />
+          <TestScene card={card} change={(next) => setTest(id, next)} disabled={sending} />
           <Composer
             enterSends={overview.defaults.enterSends}
             stateCards={

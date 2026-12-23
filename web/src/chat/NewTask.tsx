@@ -4,7 +4,7 @@ import { api } from '@/api/client'
 import { client, message, type Overview, type Presentation } from './client'
 import { DirectoryPicker } from './DirectoryPicker'
 
-import { beginDiscussion } from './shared'
+import { beginDiscussion, captureTest, setTest } from './shared'
 import { pack } from './attachments'
 
 export function RelatedActions({
@@ -26,6 +26,7 @@ export function RelatedActions({
   async function maintain() {
     const tool = app.tool
     if (!tool) return
+    const test = captureTest(app)
     setBusy(true)
     fail('')
     try {
@@ -35,6 +36,7 @@ export function RelatedActions({
       if (!current || current.version !== tool.version || current.intent !== tool.intent)
         throw Error('应用已变化，请重新打开')
       if (current.preferred) {
+        setTest(current.preferred, test)
         onCreated(current.preferred)
         return
       }
@@ -51,6 +53,7 @@ export function RelatedActions({
         ]),
       })
       initialize(id)
+      setTest(id, test)
       onCreated(id)
     } catch (e) {
       fail(message(e))

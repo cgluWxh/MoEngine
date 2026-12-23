@@ -106,6 +106,7 @@ func (h *hosts) contextCommand(w http.ResponseWriter, r *http.Request) {
 		commandError(w, err.Error(), 500)
 		return
 	}
+	out.WriteString(h.invitationContext(q.Session, q.Page))
 	live := h.liveContext(r.Context(), q.Session, q.Page, resources, nil)
 	escape := strings.NewReplacer("\n", `\n`, "\r", `\r`)
 	for _, item := range resources {

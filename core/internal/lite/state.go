@@ -20,6 +20,8 @@ import (
 // Snapshot values exist only during admission. A reference retains a route and
 // an optimistic version, never a second copy of application state.
 type stateSnapshot struct {
+	invitation                               string
+	tool                                     maintenanceTarget
 	Reloaded                                 bool
 	ControlVersion                           *int64
 	Resource, Document, Fields               string
@@ -29,6 +31,8 @@ type stateSnapshot struct {
 	Writable                                 bool
 }
 type instanceRef struct {
+	invitation                                         string
+	tool                                               maintenanceTarget
 	page, instance, session, resource, document, title string
 	writable, readable                                 bool
 	version                                            int64
@@ -70,6 +74,11 @@ func (s *stateRouter) connect(page string) (<-chan []byte, func()) {
 		s.mu.Lock()
 		if s.pages[page] == ch {
 			delete(s.pages, page)
+			for key, r := range s.refs {
+				if r.invitation != "" && r.page == page {
+					delete(s.refs, key)
+				}
+			}
 		}
 		s.mu.Unlock()
 	}
@@ -186,7 +195,7 @@ func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *
 				return nil, errors.New("无效的控制版本")
 			}
 		}
-		ref := instanceRef{page: a.Page, instance: a.Instance, session: session, resource: a.Resource, document: a.Document, title: name, version: control, writable: readable && a.Writable, readable: readable, until: time.Now().Add(stateTTL)}
+		ref := instanceRef{invitation: a.invitation, tool: a.tool, page: a.Page, instance: a.Instance, session: session, resource: a.Resource, document: a.Document, title: name, version: control, writable: readable && a.Writable, readable: readable, until: time.Now().Add(stateTTL)}
 		title := ""
 		if a.Writable && a.Fields != "" {
 			title += " | Writable: " + claude.Short(strings.Join(strings.Fields(a.Fields), " "), 160)
@@ -239,7 +248,7 @@ func (s *stateRouter) bind(blocks []snapshotBlock, p *claude.Prompt) {
 		key := ""
 		baseline := int64(-1)
 		for id, old := range s.refs {
-			if old.session == r.session && old.page == r.page && old.instance == r.instance && old.resource == r.resource && old.document == r.document {
+			if old.invitation == r.invitation && old.session == r.session && old.page == r.page && old.instance == r.instance && old.resource == r.resource && old.document == r.document {
 				key = id
 				baseline = old.version
 				break
@@ -377,9 +386,13 @@ func (h *hosts) setState(w http.ResponseWriter, r *http.Request) {
 	s.replies[key] = reply
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.replies, key); s.mu.Unlock() }()
+	if h.store.db != nil && !h.workspaceAccess(ref) {
+		commandError(w, "邀请已失效", 409)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	body, _ := json.Marshal(map[string]any{"id": id, "instance": ref.instance, "document": ref.document, "resource": ref.resource, "session": ref.session, "version": ref.version, "patch": q.Patch, "deadline": time.Now().Add(4 * time.Second).UnixMilli()})
+	body, _ := json.Marshal(map[string]any{"id": id, "invitation": ref.invitation, "instance": ref.instance, "document": ref.document, "resource": ref.resource, "session": ref.session, "version": ref.version, "patch": q.Patch, "deadline": time.Now().Add(4 * time.Second).UnixMilli()})
 	select {
 	case stream <- body:
 	case <-ctx.Done():
@@ -403,7 +416,9 @@ func (h *hosts) setState(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		if latest, ok := s.refs[q.Ref]; ok {
 			latest.version = max(latest.version, res.Version)
-			latest.until = time.Now().Add(stateTTL)
+			if latest.invitation == "" {
+				latest.until = time.Now().Add(stateTTL)
+			}
 			s.refs[q.Ref] = latest
 		}
 		s.mu.Unlock()

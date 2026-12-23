@@ -1,5 +1,5 @@
 import { useLayoutEffect, useSyncExternalStore, type RefObject } from 'react'
-import type { Presentation } from './client'
+import type { Presentation, ToolTarget } from './client'
 import { toast } from '@/ui/toast'
 
 export type Snapshot = {
@@ -28,6 +28,7 @@ type Frame = {
   loaded?: number
   initialized?: boolean
   launchID?: string
+  toolVersion?: string
   handler?: string
   refresh?: ShowRequest
   native?: (op: string, payload: Payload) => Reply | Promise<Reply>
@@ -106,6 +107,7 @@ export function useSharedFrame(
       if (frame) {
         if (frame.version > 0 && Math.max(0, ...frame.seen.values()) < frame.version)
           toast(`${frame.title} 已关闭或刷新，原应用状态不可用`)
+        for (const [token, g] of grants) if (g.frame === frame) revokeTest(token)
         frame.script?.port.close()
         frames.delete(frame.instance)
         frame = undefined
@@ -132,6 +134,7 @@ export function useSharedFrame(
         close()
         frame = {
           instance: m.instance,
+          toolVersion: panel.tool?.version,
           script: e.ports?.[0]
             ? { port: e.ports[0], document: crypto.randomUUID(), turns: new Set() }
             : undefined,
@@ -499,7 +502,91 @@ export async function showResource(m: ShowRequest, open: () => Promise<Presentat
   if (res.ok && snapshot) consume(m.session, [snapshot])
 }
 
+export type TestCard = {
+  instance: string
+  document: string
+  resource: string
+  title: string
+  tool: ToolTarget
+  control: boolean
+  readable: boolean
+}
+export type Invitation = { token: string; tool: ToolTarget; state: Snapshot }
+const grants = new Map<string, { frame: Frame; session: string; until: number }>()
+const tests = new Map<string, TestCard>()
+export function captureTest(panel: Presentation) {
+  const f = Array.from(frames.values()).find(
+    (f) =>
+      !f.native &&
+      f.resource === panel.resource &&
+      f.script &&
+      f.toolVersion === panel.tool?.version,
+  )
+  if (!f?.script || !panel.tool) return
+  return {
+    instance: f.instance,
+    document: f.script.document,
+    resource: f.resource,
+    title: panel.title,
+    tool: panel.tool,
+    control: false,
+    readable: !!f.registered,
+  }
+}
+export function setTest(session: string, card?: TestCard) {
+  if (card) tests.set(session, card)
+  else tests.delete(session)
+  emit()
+}
+export function useTests(session: string) {
+  useSyncExternalStore(subscribe, getRevision)
+  return { card: tests.get(session), active: [...grants].filter(([, g]) => g.session === session) }
+}
+export function revokeTest(token: string) {
+  if (!grants.delete(token)) return
+  emit()
+  void fetch('/api/chat/revoke-invitation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ page: page(), token }),
+    keepalive: true,
+  }).catch(() => {})
+}
+function permitted(token: string | undefined, session: string | undefined, f: Frame) {
+  if (!token) return true
+  const g = grants.get(token)
+  return !!g && g.session === session && g.frame === f && g.until > Date.now()
+}
+export async function prepareTest(
+  session: string,
+  card?: TestCard,
+): Promise<{ invitation?: Invitation; snapshot?: Snapshot }> {
+  if (!card || (!card.control && !card.readable)) return {}
+  const f = frames.get(card.instance)
+  if (!f || f.native || f.resource !== card.resource || f.script?.document !== card.document)
+    throw Error('测试现场已关闭或刷新，请移除后重新邀请')
+  const state = await readState(f)
+  if (frames.get(card.instance) !== f) throw Error('测试现场已变化')
+  if (!card.control)
+    return {
+      snapshot: {
+        ...state,
+        document: undefined,
+        writable: false,
+        fields: undefined,
+        resource: undefined,
+      },
+    }
+  const token = crypto.randomUUID()
+  grants.set(token, { frame: f, session, until: Date.now() + 1800000 })
+  setTimeout(() => revokeTest(token), 1800000)
+  emit()
+  return { invitation: { token, tool: card.tool, state } }
+}
 export async function executeScript(m: {
+  invitation?: string
+  session?: string
+  instance?: string
   id: string
   resource: string
   document: string
@@ -508,7 +595,12 @@ export async function executeScript(m: {
   deadline: number
 }) {
   const frame = Array.from(frames.values()).find(
-    (f) => !f.native && f.resource === m.resource && f.script?.document === m.document,
+    (f) =>
+      !f.native &&
+      f.resource === m.resource &&
+      f.script?.document === m.document &&
+      (!m.instance || m.instance === f.instance) &&
+      permitted(m.invitation, m.session, f),
   )
   const script = frame?.script
   let response: { result?: string; error?: string; missing?: boolean } = frame
@@ -553,6 +645,7 @@ export async function executeScript(m: {
 }
 
 export async function inspectContext(m: {
+  invitation?: string
   id: string
   session: string
   resources: string[]
@@ -561,7 +654,12 @@ export async function inspectContext(m: {
   if (Date.now() > m.deadline) return
   const allowed = new Set(m.resources)
   const targets = Array.from(frames.values())
-    .filter((f) => allowed.has(f.resource) && (f.native || f.registered || f.script))
+    .filter(
+      (f) =>
+        allowed.has(f.resource) &&
+        permitted(m.invitation, m.session, f) &&
+        (f.native || f.registered || f.script),
+    )
     .slice(0, 64)
   const results = await readResources(targets, true, m.session)
   const snapshots: { resource: string; state: Snapshot }[] = []
@@ -589,6 +687,7 @@ export async function inspectContext(m: {
 }
 
 export async function applyPatch(m: {
+  invitation?: string
   document: string
   resource: string
   instance: string
@@ -599,7 +698,11 @@ export async function applyPatch(m: {
   deadline: number
 }) {
   const f = frames.get(m.instance)
-  const missing = !f || f.resource !== m.resource || (f.script?.document ?? '') !== m.document
+  const missing =
+    !f ||
+    !permitted(m.invitation, m.session, f) ||
+    f.resource !== m.resource ||
+    (f.script?.document ?? '') !== m.document
   let version = 0,
     error = ''
   try {

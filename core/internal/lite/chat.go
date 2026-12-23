@@ -71,6 +71,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	c.reconcileForks()
 	c.states = newStateRouter()
 	mux.HandleFunc("POST /api/chat/state/{id}", c.states.reply)
+	mux.HandleFunc("POST /api/chat/revoke-invitation", c.states.revokeInvitation)
 	c.notices = &notices{store: m, states: c.states}
 	c.notices.routes(mux)
 	if gateway != nil {
@@ -379,13 +380,14 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 		HasAttachments bool
 		DiscussionOf   string
 		Maintenance    *maintenanceTarget
+		Invitation     *testInvitation
 		Page, Cwd      string
 	}
 	if !decode(w, req, &q) {
 		return
 	}
 	q.Prompt.Page = q.Page
-	if len(q.References) == 0 && q.DiscussionOf == "" && q.Maintenance == nil {
+	if len(q.References) == 0 && q.DiscussionOf == "" && q.Maintenance == nil && q.Invitation == nil {
 		c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(id, q.States, p, nil) })
 		return
 	}
@@ -422,6 +424,13 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 		q.Text = "Resources"
 	}
 	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error {
+		if q.Invitation != nil {
+			a, err := c.hosts.invite(id, q.Page, q.Invitation, q.Maintenance, false)
+			if err != nil {
+				return err
+			}
+			q.States = append(q.States, a)
+		}
 		refs, err := c.hosts.freezeReferences(q.References)
 		if err != nil {
 			return err

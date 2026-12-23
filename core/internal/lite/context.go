@@ -38,6 +38,13 @@ const replacementNotice = "Instance replaced. Command not executed. Review the c
 
 // Resolve only the same authorized resource on the original page. Never forward the command.
 func (h *hosts) currentInstance(ctx context.Context, ref instanceRef) (string, bool) {
+	if ref.invitation != "" {
+		if !h.validInvitation(ref) {
+			return "", false
+		}
+		items := []contextResource{{title: ref.title, keys: []string{ref.resource}}}
+		return h.liveContext(ctx, ref.session, ref.page, items, &instanceQuery{ref: ref})[ref.resource], false
+	}
 	h.mu.Lock()
 	tabs, err := h.localResources(ref.session)
 	h.mu.Unlock()
@@ -108,7 +115,11 @@ func (h *hosts) liveContext(ctx context.Context, session, page string, items []c
 	for k := range allowed {
 		keys = append(keys, k)
 	}
-	event, _ := json.Marshal(map[string]any{"op": "context", "resources": keys, "id": id, "session": session, "deadline": time.Now().Add(4500 * time.Millisecond).UnixMilli()})
+	token := ""
+	if target != nil {
+		token = target.ref.invitation
+	}
+	event, _ := json.Marshal(map[string]any{"op": "context", "invitation": token, "resources": keys, "id": id, "session": session, "deadline": time.Now().Add(4500 * time.Millisecond).UnixMilli()})
 	select {
 	case stream <- event:
 	case <-ctx.Done():
@@ -131,6 +142,13 @@ func (h *hosts) liveContext(ctx context.Context, session, page string, items []c
 		a := item.State
 		entry, ok := allowed[item.Resource]
 		if !ok || a.Page != page || seen[a.Instance] || out[item.Resource] != "" || len(a.JSON) > remaining || len(accepted) >= 64 {
+			continue
+		}
+		if token != "" {
+			if a.Instance == target.ref.instance && a.Document == target.ref.document && a.JSON != "" && json.Valid([]byte(a.JSON)) && h.validInvitation(target.ref) {
+				out[item.Resource] = "state=" + promptJSON(a.JSON)
+				accepted = append(accepted, a.Instance)
+			}
 			continue
 		}
 		if target != nil {

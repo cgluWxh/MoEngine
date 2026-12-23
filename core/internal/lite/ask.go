@@ -18,6 +18,7 @@ import (
 // Only the authenticated console sees or supplies session IDs. The iframe's
 // message ID is not a queue key; the confirmation dialog generates its own CID.
 type askRequest struct {
+	Invitation                                        *testInvitation
 	Tool                                              *maintenanceTarget
 	References                                        []resourceTarget
 	frozen                                            []frozenReference
@@ -167,6 +168,18 @@ func (c *chat) ask(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		cwd = h.workspace(q.Destination)
+	}
+	if q.Invitation != nil {
+		if q.Target != "repair" || q.Tool == nil || q.Tool.Intent != q.Intent {
+			commandError(w, "仅可邀请当前修复现场", 409)
+			return
+		}
+		a, e := h.invite(q.Destination, q.Page, q.Invitation, q.Tool, true)
+		if e != nil {
+			commandError(w, e.Error(), 409)
+			return
+		}
+		q.States = append(q.States, a)
 	}
 	if len(q.References) > 0 {
 		q.frozen, err = h.freezeReferences(q.References)

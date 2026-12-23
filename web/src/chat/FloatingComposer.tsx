@@ -9,7 +9,18 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react'
-import { useSharedFrame, frozen, consume, page, type Snapshot } from './shared'
+import { TestScene } from './TestCard'
+import {
+  captureTest,
+  prepareTest,
+  revokeTest,
+  type Invitation,
+  useSharedFrame,
+  frozen,
+  consume,
+  page,
+  type Snapshot,
+} from './shared'
 import { StateCards } from './StateCards'
 import { GripHorizontal, X } from 'lucide-react'
 import { api } from '@/api/client'
@@ -266,6 +277,7 @@ function FloatingComposer({
   finish,
 }: Omit<Pending, 'reply'> & { finish: (s: Receipt) => void }) {
   const repair = request.target === 'repair'
+  const [scene, setScene] = useState(() => (repair ? captureTest(panel) : undefined))
   const { dialog, handle } = useWindowPosition()
   const [route] = useState(() => ({
     current: host.session,
@@ -345,6 +357,7 @@ function FloatingComposer({
     lock.current = true
     send(true)
     fail('')
+    let invitation: Invitation | undefined
     let quotes: string
     try {
       const materials = await prepareParts(
@@ -353,6 +366,13 @@ function FloatingComposer({
         uploadFile,
         images,
       )
+      const test = await prepareTest(target, scene)
+      invitation = test.invitation
+      if (test.snapshot)
+        materials.push({
+          source: 'Test snapshot: ' + test.snapshot.title,
+          text: test.snapshot.json,
+        })
       quotes = serialize(materials, '').replace(/\n\n---$/, '')
     } catch (e) {
       // No message was submitted, so retrying the upload is safe.
@@ -367,6 +387,7 @@ function FloatingComposer({
         cid: ids.cid,
         page: page(),
         states: shared ? [shared] : [],
+        invitation,
         destination: target,
         new: fresh,
         bind,
@@ -380,6 +401,7 @@ function FloatingComposer({
       })
     } catch (e) {
       fail(message(e))
+      if (invitation) revokeTest(invitation.token)
       setUnknown(true)
       send(false)
       return
@@ -407,6 +429,7 @@ function FloatingComposer({
         </button>
       </header>
       {request.stateError && <p role="alert">{request.stateError}，将不带状态发送</p>}
+      <TestScene card={scene} change={setScene} disabled={sending} />
       <Composer
         enterSends={host.overview.defaults.enterSends}
         stateCards={
