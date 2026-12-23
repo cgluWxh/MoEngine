@@ -12,22 +12,37 @@ async function post(step,data){
  if(!res.ok)throw Error('连接已失效或设备未获授权，请重试。');return res.json();
 }
 const request=r=>new Promise((yes,no)=>{r.onsuccess=()=>yes(r.result);r.onerror=()=>no(r.error)});
-async function identity(){
+async function identity(create){
  const op=indexedDB.open('moe-device',1);op.onupgradeneeded=()=>op.result.createObjectStore('keys');const db=await request(op);
  try{
- const old=await request(db.transaction('keys').objectStore('keys').get(node));if(old)return old;
+ const old=await request(db.transaction('keys').objectStore('keys').get(node));if(old||!create)return old;
  const key=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
  await request(db.transaction('keys','readwrite').objectStore('keys').put(key,node));return key;
  }finally{db.close()}
 }
 const b64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)));
+// Safari keeps a cross-origin iframe's IndexedDB in memory only, so the top-level console holds the key
+// and signs. A key already paired here is handed over; an older Core that cannot sign still uses it here.
+async function prove(challenge,delegate){
+ if(delegate){
+ const old=await identity(false).catch(()=>undefined);
+ const reply=new Promise(yes=>addEventListener('message',function on(e){
+ if(e.source!==parent||e.origin!==core||e.data?.type!=='moe.signed'||e.data.node!==node)return;removeEventListener('message',on);yes(e.data);
+ }));
+ send('sign',{challenge,key:old});const {pub,signature}=await reply;
+ if(!signature)throw Error('此浏览器无法保存设备密钥，请检查站点数据设置后重试。');
+ return {pub,signature};
+ }
+ const key=await identity(true);
+ return {pub:b64(await crypto.subtle.exportKey('raw',key.publicKey)),
+ signature:b64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key.privateKey,new TextEncoder().encode(challenge)))};
+}
 let started=false;
 addEventListener('message',async e=>{
  if(started||e.source!==parent||e.origin!==core||e.data?.type!=='moe.ticket'||e.data.node!==node)return;started=true;
  try{
- const {challenge}=await post('challenge',{ticket:e.data.ticket});const key=await identity();
- const pub=b64(await crypto.subtle.exportKey('raw',key.publicKey));
- const signature=b64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key.privateKey,new TextEncoder().encode(challenge)));
+ const {challenge}=await post('challenge',{ticket:e.data.ticket});
+ const {pub,signature}=await prove(challenge,e.data.sign===true);
  const result=await post('verify',{challenge,pub,signature});
  if(result.code){
  send('pairing');el('title').textContent='首次连接 · '+result.name;el('code').textContent=result.code;back.hidden=false;

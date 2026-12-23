@@ -13,6 +13,7 @@ import { api } from '@/api/client'
 import { requestChatPermission, showHostedNotice } from './chatNotices'
 import type { Entry, Scene } from './Launcher'
 import { browserPermissions } from './browserPermissions'
+import { signChallenge } from './deviceKey'
 
 const local = 'http://hosted.localhost:4533'
 const base = '/api/v1/workbench/'
@@ -130,10 +131,18 @@ function NodeFrame({
           remote: link.origin !== local,
         })
           .then(({ ticket }) => {
-            if (live) post(link, 'ticket', { ticket, node: m.node })
+            if (live) post(link, 'ticket', { ticket, node: m.node, sign: true })
           })
           .catch(() => {
             if (live) receive({ type: 'moe.failed' })
+          })
+        return
+      }
+      if (m?.type === 'moe.sign') {
+        void signChallenge(link.node.id, m.challenge, m.key)
+          .catch(() => ({}))
+          .then((proof) => {
+            if (live) post(link, 'signed', { node: link.node.id, ...proof })
           })
         return
       }

@@ -58,7 +58,7 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 
 - Lite 主动连接 `wss://app.831.moe/api/v1/remote/tunnel`。边缘代理需允许 HTTP/1.1 WebSocket Upgrade，保留 Authorization、X-Moe-Node-Key，读写超时应长于心跳。通配符站点关闭响应缓存和 SSE 缓冲，允许 Range 和所需上传大小。不要在网关统一添加阻止嵌入的 `X-Frame-Options` 或更严格的 `frame-ancestors`。不要记录 Cookie、凭据、请求正文或包含启动票据的查询串。
 - `internal/relay` 定义单层域名和 WebSocket/yamux 协议。Lite 首流发送节点名称、应用 ID、标题、固定状态；Core 按账号在内存聚合。应用展示历史、会话、文件不随目录上报。其他 stream 每条承载一个 HTTP 请求，直接交给 Lite 浏览器入口，不能拨任意 TCP 地址、访问 127.0.0.1 CLI 路由或使用独立登录凭据。传输中断后主动重连，不重放写入请求。重建会话可能丢失未保存的页面内存状态。
-- Core 从已登录的浏览器会话签发一次性票据（20 秒），绑定目标节点和直连/隧道模式，管理员不能代替所有者。同机浏览器探测 `hosted.localhost:4533` 并匹配节点 ID，优先直连。隧道还需 Lite 验证设备：工作台 Origin 的 IndexedDB 存不可导出 Web Crypto 私钥，Lite 验证一次性挑战的签名，未识别的公钥须通过终端六位码确认（两分钟）。Lite 存公钥指纹，Core 不保存设备配对关系。配对与账号登录是两道独立检查。`moe zergit --revoke-devices` 使本机全部远程设备重新配对；`--revoke-core` 关闭 Core 接入，二者均不终止 Claude 任务。
+- Core 从已登录的浏览器会话签发一次性票据（20 秒），绑定目标节点和直连/隧道模式，管理员不能代替所有者。同机浏览器探测 `hosted.localhost:4533` 并匹配节点 ID，优先直连。隧道还需 Lite 验证设备：Core 控制台顶层页面的 IndexedDB 按节点存不可导出 Web Crypto 私钥，代工作台 iframe 签名（Safari 不持久化跨源 iframe 的 IndexedDB；旧版存在 iframe 里的密钥会自动移交），Lite 验证一次性挑战的签名，未识别的公钥须通过终端六位码确认（两分钟）。Lite 存公钥指纹，Core 不保存设备配对关系。配对与账号登录是两道独立检查。`moe zergit --revoke-devices` 使本机全部远程设备重新配对；`--revoke-core` 关闭 Core 接入，二者均不终止 Claude 任务。
 - **信任边界**：HTTPS 在服务器终止，并非浏览器到 Lite 的端到端加密。Core 和前置代理能够看到经过它们的内容；只接入可信服务器。Lite 元数据中的节点密钥决定长期域名，不要让两台同时在线的电脑共用同一份 `lite.db`。
 
 ### Lite 本地托管与实时事件
