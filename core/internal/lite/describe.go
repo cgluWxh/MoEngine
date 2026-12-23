@@ -12,7 +12,7 @@ import (
 )
 
 type resourceFact struct {
-	Maintenance      string `json:"maintenanceSession,omitempty"`
+	Maintenance      string `json:"maintenanceWorkspace,omitempty"`
 	Usage            string `json:"usageId,omitempty"`
 	WorkingDirectory string `json:"workingDirectory,omitempty"`
 	Data             string `json:"dataId,omitempty"`
@@ -137,7 +137,9 @@ func (h *hosts) describe(w http.ResponseWriter, r *http.Request, local bool) {
 				commandError(w, e.Error(), 500)
 				return
 			}
-			f.Maintenance = info.Preferred
+			if info.Preferred != "" {
+				f.Maintenance = scopeFor(h.store.db, info.Preferred)
+			}
 		}
 		t, e := scanResource(h.store.db.QueryRow(resourceSQL+`WHERE r.id=? ORDER BY i.seq DESC LIMIT 1`, q.Target))
 		if e == nil {
