@@ -1,5 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import {
+  captureTest,
+  prepareTest,
+  revokeTest,
+  executeScript,
+  useTests,
   readResources,
   useSelectedResource,
   acceptRefresh,
@@ -85,6 +90,62 @@ test('active metadata is frozen before reads, never adds a state or changes app 
 })
 
 const origin = 'https://pid.localhost'
+
+test('test invitations cannot follow another tab, session, or replacement', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
+  function open(resource: string) {
+    const current = {
+      ...panel,
+      resource,
+      tool: { project: 'tool', name: 'ordinary', version: 'v1', intent: resource },
+    }
+    const win = { postMessage: vi.fn() }
+    const ref = { current: { contentWindow: win } as unknown as HTMLIFrameElement }
+    useSharedFrame(ref, origin, current)
+    const port = { postMessage: vi.fn(), close: vi.fn() }
+    const message = { instance: crypto.randomUUID(), op: 'ready', type: 'moe.state.v1' }
+    window.dispatchEvent(
+      Object.assign(new Event('message'), { source: win, origin, ports: [port], data: message }),
+    )
+    return { card: captureTest(current)!, port }
+  }
+  const a = open('a')
+  const b = open('b')
+  expect(await prepareTest('dev', a.card)).toEqual({})
+  const { invitation } = await prepareTest('dev', { ...a.card, control: true })
+  expect(invitation?.state.resource).toBe('a')
+  expect(useTests('fork').active).toHaveLength(0)
+  const request = {
+    id: 'test',
+    session: 'dev',
+    resource: 'a',
+    instance: a.card.instance,
+    document: a.card.document,
+    turn: '1',
+    code: '1',
+    deadline: Date.now() + 1000,
+    invitation: invitation!.token,
+  }
+  await executeScript({ ...request, session: 'fork' })
+  await executeScript({
+    ...request,
+    resource: 'b',
+    instance: b.card.instance,
+    document: b.card.document,
+  })
+  expect(b.port.postMessage).not.toHaveBeenCalled()
+  expect(a.port.postMessage).not.toHaveBeenCalled()
+  revokeTest(invitation!.token)
+  await executeScript(request)
+  expect(a.port.postMessage).not.toHaveBeenCalled()
+  expect(useTests('dev').active).toHaveLength(0)
+  cleanups.pop()!()
+  cleanups.pop()!()
+  open('a')
+  await expect(prepareTest('dev', { ...a.card, control: true })).rejects.toThrow('关闭或刷新')
+})
 function mount(id: string, reloaded = false) {
   const win = { postMessage: vi.fn() }
   const ref = { current: { contentWindow: win } as unknown as HTMLIFrameElement }
