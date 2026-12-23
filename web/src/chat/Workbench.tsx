@@ -721,7 +721,7 @@ export function Workbench({ core, route, surface, list }: Props) {
                 active && (
                   <RelatedActions
                     key={source.resource}
-                    app={source}
+                    app={active}
                     instanceResource={active.resource}
                     overview={overview}
                     directory={status?.cwd || current?.cwd || member?.cwd || overview.directory}
@@ -999,6 +999,7 @@ function Library({
   const [filter, search] = useState('')
   const [hideHome, setHideHome] = useState(false)
   const [description, describe] = useState('')
+  const [details, setDetails] = useState<Presentation>()
   const [saving, setSaving] = useState(false)
   const [error, fail] = useState('')
   const cache = useQueryClient()
@@ -1074,8 +1075,7 @@ function Library({
                 <DropdownMenu.Item onSelect={() => select(t.resource)}>打开</DropdownMenu.Item>
                 <DropdownMenu.Item
                   onSelect={() => {
-                    select(t.resource)
-                    show('relatedChats')
+                    setDetails(t)
                   }}
                 >
                   关联对话
@@ -1123,13 +1123,37 @@ function Library({
           <X size={16} />
         </button>
       </header>
+      {details && (
+        <>
+          <button onClick={() => setDetails(undefined)}>返回资源库</button>
+          <RelatedActions
+            app={details}
+            instanceResource={details.resource}
+            directory={overview.directory}
+            overview={overview}
+            onCreated={pick}
+          />
+          {overview.items
+            .filter(
+              (s) =>
+                details.discussions?.includes(s.id) ||
+                s.id === details.scope ||
+                (s.scope && s.scope === details.scope),
+            )
+            .map((s) => (
+              <button key={s.id} onClick={() => pick(s.id)}>
+                {s.title}
+              </button>
+            ))}
+        </>
+      )}
       {actions}
       {popup === 'relatedChats' && active?.resourceId && (
         <button disabled={saving} onClick={() => void startWith(active)}>
           在新任务中使用
         </button>
       )}
-      {(popup !== 'relatedChats' || related.length > 0) && (
+      {!details && (popup !== 'relatedChats' || related.length > 0) && (
         <>
           <label>
             <Search size={15} />

@@ -27,7 +27,9 @@ export interface Block {
   images?: string[]
   at?: string
 }
+export type ToolTarget = { project: string; name: string; version: string; intent: string }
 export interface Draft {
+  maintenance?: ToolTarget
   discussionOf?: string
   rev: number
   cwd: string
@@ -35,6 +37,7 @@ export interface Draft {
   quote: string
 }
 export interface Prompt {
+  maintenance?: ToolTarget
   discussionOf?: string
   references?: import('./attachments').ResourceTarget[]
   hasAttachments?: boolean
@@ -53,6 +56,7 @@ export interface History {
   window: number
 }
 export interface Presentation {
+  tool?: ToolTarget & { sessions?: string[]; preferred?: string; shared?: boolean }
   discussions?: string[]
   handler?: string
   fileKey?: string

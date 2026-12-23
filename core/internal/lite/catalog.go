@@ -9,6 +9,8 @@ import (
 )
 
 const catalogSchema = `
+CREATE TABLE IF NOT EXISTS maintenance(project TEXT NOT NULL,dir TEXT NOT NULL,scope TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS maintenance_project ON maintenance(project,dir);
 CREATE TABLE IF NOT EXISTS message_resources(session TEXT NOT NULL,cid TEXT NOT NULL,resource_id TEXT NOT NULL,usage TEXT NOT NULL,facts TEXT NOT NULL,PRIMARY KEY(session,cid,resource_id,usage));
 CREATE TABLE IF NOT EXISTS node_resources(id TEXT PRIMARY KEY,kind TEXT NOT NULL,locator TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',revision INTEGER NOT NULL DEFAULT 0, UNIQUE(kind,locator));
 CREATE TABLE IF NOT EXISTS resource_links(usage TEXT PRIMARY KEY, resource_id TEXT NOT NULL REFERENCES node_resources(id));

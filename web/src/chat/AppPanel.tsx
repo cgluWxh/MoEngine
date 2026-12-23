@@ -282,6 +282,11 @@ export function AppPanel({
                 <RefreshCw size={16} />
                 刷新
               </DropdownMenu.Item>
+              {active.handler && active.tool && (
+                <DropdownMenu.Item onSelect={() => notices.fix(active.resource)}>
+                  <Wrench size={16} />让 AI 修复打开器
+                </DropdownMenu.Item>
+              )}
               {active.handler ? (
                 <DropdownMenu.Item asChild>
                   <a href={downloadURL(active.id)} download>

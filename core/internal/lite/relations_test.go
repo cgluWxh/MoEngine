@@ -154,15 +154,22 @@ func TestRelatedActions(t *testing.T) {
 	if err := h.use(t.Context(), second, p.Name, "fresh"); err != nil {
 		t.Fatal(err)
 	}
-	create(dev, second, "development", "", home)
-	if err := h.present(dev, p.Name, true); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err = startMaintenance(tx, p, dev); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	route, err := h.route(dev, p)
-	if err != nil || !route.bound || route.data == p.id() || route.root != task {
+	if err != nil || route.bound || route.pending {
 		t.Fatal(route, err)
 	}
-	if scopeFor(db, dev) != second || scopeFor(db, second) != second || h.panel(dev).Resource == h.panel(testID).Resource {
+	if scopeFor(db, dev) != dev || scopeFor(db, second) != second || h.panel(dev).ID != "" {
 		t.Fatal("incorrect task association")
 	}
 }
@@ -187,6 +194,15 @@ func TestRepairRequiresConfirmation(t *testing.T) {
 	var kind string
 	if err = db.QueryRow(`SELECT kind FROM workspace_sessions WHERE session=?`, testID).Scan(&kind); err != nil || kind != "development" {
 		t.Fatal(kind, err)
+	}
+	if h.panel(testID).ID != "" {
+		t.Fatal("maintenance must not present")
+	}
+	if _, rec, err = h.resolveAsk(q); err != nil || rec.Session != testID {
+		t.Fatal(rec, err)
+	}
+	if err = h.show(testID, p.Name); err != nil {
+		t.Fatal(err)
 	}
 	q.Intent = h.panel(testID).ID
 	q.Current = testID

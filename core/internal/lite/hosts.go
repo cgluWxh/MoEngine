@@ -29,6 +29,7 @@ import (
 // Registered projects are explicit. Never scan the user's work tree or execute build/run.
 type project struct {
 	Registration string `json:"registration,omitempty"`
+	Open         string `json:"open,omitempty"`
 	Name         string `json:"name"`
 	Dir          string `json:"dir"`
 	Title        string `json:"title"`
@@ -68,6 +69,8 @@ func (p project) call(internal bool) *appctx.Call {
 }
 
 type presentation struct {
+	Editor           string `json:"editor,omitempty"`
+	Open             string `json:"open,omitempty"`
 	ID               string `json:"id"`
 	Name             string `json:"name"`
 	Title            string `json:"title"`

@@ -18,6 +18,7 @@ import (
 // Only the authenticated console sees or supplies session IDs. The iframe's
 // message ID is not a queue key; the confirmation dialog generates its own CID.
 type askRequest struct {
+	Tool                                              *maintenanceTarget
 	References                                        []resourceTarget
 	frozen                                            []frozenReference
 	Page                                              string
@@ -38,6 +39,42 @@ type recommendation struct {
 func (h *hosts) resolveAsk(q askRequest) (presentation, recommendation, error) {
 	db := h.store.db
 	var rec recommendation
+	if q.Target == "repair" {
+		var t presentation
+		if strings.HasPrefix(q.Intent, "app:") {
+			for _, p := range h.projects {
+				if q.Intent == "app:"+p.id() {
+					t = presentation{Standalone: true, Name: p.Name, ID: q.Intent, project: p.id()}
+					break
+				}
+			}
+		} else {
+			var ok bool
+			t, ok = h.findTab(q.Intent)
+			if !ok {
+				return t, rec, errors.New("修复来源已失效")
+			}
+		}
+		p, ok := h.tool(t)
+		if !ok || q.Tool != nil && (q.Tool.Intent != q.Intent || q.Tool.Project != p.id() || q.Tool.Version != referenceVersion(p, presentation{})) || t.Handler != "" && q.Tool == nil {
+			return t, rec, errors.New("应用已变化，请重新选择")
+		}
+		info, err := h.maintenanceInfo(p)
+		if err != nil {
+			return t, rec, err
+		}
+		rec.Session = info.Preferred
+		rec.Cwd = p.Dir
+		rec.Handoff = h.handoff(p, "repair", p.Dir)
+		if rec.Session == "" && t.Handler == "" && validID.MatchString(t.Origin) && scopeFor(db, t.Origin) == t.Scope {
+			flags := map[string]string{}
+			h.store.get("flags", &flags)
+			if flags[t.Origin] != "archive" {
+				rec.Session = t.Origin
+			}
+		}
+		return t, rec, nil
+	}
 	if strings.HasPrefix(q.Intent, "app:") && q.Current == "" && len(q.Topic) <= 512 && len(q.Title) <= 1024 {
 		for _, p := range h.projects {
 			if q.Intent != "app:"+p.id() {
@@ -50,9 +87,6 @@ func (h *hosts) resolveAsk(q askRequest) (presentation, recommendation, error) {
 			t.Standalone = true
 			rec.Cwd = p.Dir
 			rec.Handoff = h.handoff(p, "discussion", rec.Cwd)
-			if q.Target == "repair" {
-				rec.Handoff = h.handoff(p, "repair", p.Dir)
-			}
 			rec.Bind = q.Target == "topic" && strings.TrimSpace(q.Topic) != ""
 			return t, rec, nil
 		}
@@ -76,10 +110,6 @@ func (h *hosts) resolveAsk(q askRequest) (presentation, recommendation, error) {
 		rec.Session = q.Current
 	case "return":
 		rec.Session = origin
-	case "repair":
-		p := h.projects[t.Name]
-		rec.Cwd = p.Dir
-		rec.Handoff = h.handoff(p, "repair", p.Dir)
 	case "new", "":
 	case "topic":
 		if strings.TrimSpace(q.Topic) == "" {
@@ -175,11 +205,16 @@ func (h *hosts) acceptAsk(q askRequest, t presentation, cwd string, p *claude.Pr
 	if _, err = tx.Exec(`INSERT INTO ask_receipts VALUES(?,?,?)`, q.CID, q.Destination, now); err != nil {
 		return err
 	}
-	if q.New {
-		kind := "discussion"
-		if q.Target == "repair" {
-			kind = "development"
+	if q.New && q.Target == "repair" {
+		tool, ok := h.tool(t)
+		if !ok || tool.Dir != cwd {
+			return errors.New("修复目标已失效")
 		}
+		if err = startMaintenance(tx, tool, q.Destination); err != nil {
+			return err
+		}
+	} else if q.New {
+		kind := "discussion"
 		if t.Standalone {
 			var count int
 			if err = tx.QueryRow(`SELECT count(*) FROM workspace_sessions WHERE session=?`, q.Destination).Scan(&count); err != nil {
@@ -193,11 +228,6 @@ func (h *hosts) acceptAsk(q askRequest, t presentation, cwd string, p *claude.Pr
 			}
 			if err = tx.QueryRow(`SELECT resource FROM presentation_intents WHERE id=?`, t.ID).Scan(&t.Resource); err != nil {
 				return err
-			}
-			if kind == "development" {
-				if _, err = tx.Exec(`UPDATE workspace_sessions SET kind=?,title=? WHERE session=?`, kind, q.Title, q.Destination); err != nil {
-					return err
-				}
 			}
 		} else if err = addMember(tx, scopeFor(tx, q.Current), q.Destination, kind, cwd, q.Title); err != nil {
 			return err

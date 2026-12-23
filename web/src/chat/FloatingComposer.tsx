@@ -134,7 +134,7 @@ export function useRepair() {
         id: crypto.randomUUID(),
         target: 'repair',
         topic: '',
-        title: `修复 · ${panel.title}`.slice(0, 240),
+        title: `修复 · ${panel.tool?.name || panel.title}`.slice(0, 240),
         message: '请帮我修复这个应用。',
         context: report,
         json: false,
@@ -269,7 +269,8 @@ function FloatingComposer({
   const { dialog, handle } = useWindowPosition()
   const [route] = useState(() => ({
     current: host.session,
-    intent: host.intent || panel.id,
+    intent: repair ? panel.id : host.intent || panel.id,
+    tool: repair ? panel.tool : undefined,
     target: request.target,
     topic: request.topic,
     title: request.title,

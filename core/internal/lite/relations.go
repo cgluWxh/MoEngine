@@ -297,11 +297,45 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 	}
 	type libraryItem struct {
 		presentation
-		Discussions []string `json:"discussions,omitempty"`
+		Discussions []string         `json:"discussions,omitempty"`
+		Tool        *maintenanceInfo `json:"tool,omitempty"`
 	}
 	out := make([]libraryItem, 0, len(items))
+	tools := map[string]maintenanceInfo{}
+	uses := map[string]map[string]bool{}
 	for _, t := range items {
-		out = append(out, libraryItem{t, discussions[t.ResourceID]})
+		if t.Standalone || t.Unavailable {
+			continue
+		}
+		name := t.Name
+		if t.Handler != "" {
+			name = t.Editor
+		}
+		if name == "" {
+			continue
+		}
+		if uses[name] == nil {
+			uses[name] = map[string]bool{}
+		}
+		uses[name][t.Scope] = true
+	}
+	for _, t := range items {
+		row := libraryItem{presentation: t, Discussions: discussions[t.ResourceID]}
+		if p, ok := h.tool(t); ok {
+			info, found := tools[p.Name]
+			if !found {
+				info, err = h.maintenanceInfo(p)
+				if err != nil {
+					commandError(w, err.Error(), 500)
+					return
+				}
+				info.Shared = len(uses[p.Name]) > 1
+				tools[p.Name] = info
+			}
+			info.Intent = t.ID
+			row.Tool = &info
+		}
+		out = append(out, row)
 	}
 	respond(w, out)
 }
@@ -438,7 +472,7 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
-	if !validID.MatchString(q.ID) || q.ID == session || !(q.Kind == "discussion" || q.Kind == "development" || q.Kind == "reuse") {
+	if !validID.MatchString(q.ID) || q.ID == session || !(q.Kind == "discussion" || q.Kind == "reuse") {
 		commandError(w, "无效的新会话", 400)
 		return
 	}
@@ -488,8 +522,7 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 				commandError(w, "无效的工作目录", 400)
 				return
 			}
-		} else if q.Kind == "development" {
-			cwd = h.projects[t.Name].Dir
+
 		} else if picked {
 			cwd = h.discussionDir(t.Root)
 			if q.Cwd != "" {

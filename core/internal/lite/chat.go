@@ -378,13 +378,14 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 		References     []resourceTarget
 		HasAttachments bool
 		DiscussionOf   string
+		Maintenance    *maintenanceTarget
 		Page, Cwd      string
 	}
 	if !decode(w, req, &q) {
 		return
 	}
 	q.Prompt.Page = q.Page
-	if len(q.References) == 0 && q.DiscussionOf == "" {
+	if len(q.References) == 0 && q.DiscussionOf == "" && q.Maintenance == nil {
 		c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(id, q.States, p, nil) })
 		return
 	}
@@ -394,6 +395,17 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	}
 	c.hosts.mu.Lock()
 	defer c.hosts.mu.Unlock()
+	var tool project
+	if q.Maintenance != nil {
+		var err error
+		tool, err = c.hosts.resolveTool(*q.Maintenance)
+		if err != nil || q.DiscussionOf != "" {
+			commandError(w, "维护目标已变化，请重新选择", 409)
+			return
+		}
+		q.Cwd = tool.Dir
+		q.References = append(q.References, resourceTarget{ResourceID: "res_" + tool.id(), Version: q.Maintenance.Version})
+	}
 	if parent := q.DiscussionOf; parent != "" {
 		if !validID.MatchString(parent) || parent == id {
 			commandError(w, "原对话无效", 409)
@@ -441,10 +453,18 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 					return e
 				}
 			}
+			if q.Maintenance != nil {
+				if c.index.Find(id).Path != "" || c.sessions[id] != nil {
+					return errors.New("目标对话已存在")
+				}
+				if err = startMaintenance(tx, tool, id); err != nil {
+					return err
+				}
+			}
 			if err = storeReferences(tx, id, p.CID, refs); err != nil {
 				return err
 			}
-			if err = tx.Commit(); err == nil && q.DiscussionOf != "" {
+			if err = tx.Commit(); err == nil && (q.DiscussionOf != "" || q.Maintenance != nil) {
 				c.hosts.revision++
 			}
 			return err
