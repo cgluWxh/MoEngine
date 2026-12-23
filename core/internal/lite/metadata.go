@@ -31,6 +31,20 @@ func (m metadata) put(key string, value any) error {
 	if err != nil {
 		return err
 	}
+	if key == "projects" {
+		tx, err := m.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = indexProjects(tx, raw); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`INSERT OR REPLACE INTO metadata VALUES(1,?,?)`, key, string(raw)); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	_, err = m.db.Exec(`INSERT OR REPLACE INTO metadata VALUES(1,?,?)`, key, string(raw))
 	return err
 }

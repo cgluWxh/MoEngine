@@ -93,6 +93,7 @@ Workspace
   moe state get <ref>             read one live snapshot
   moe state set <ref> '<json>'    adjust supported state
   moe js <ref> [javascript]       run in a live workspace app (default: stdin)
+  moe describe <path|app|resourceId> [text|--stdin]   read or write a resource description (UTF-8, 16 KiB; '' clears)
   moe context [--session UUID]    inspect workspace resources and live state on the sending page
   moe unhost <app>                remove a project from Lite without deleting data
   moe guide [topic]               start with moe guide lite for shared work
@@ -138,6 +139,12 @@ func run(args []string) error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
 		return lite.Serve(ctx, cli.OpenBrowser, args[1:]...)
+	case "describe":
+		cfg, err := cli.LocalConfig()
+		if err != nil {
+			return err
+		}
+		return cli.New(cfg, os.Stdout).Describe(context.Background(), args[1:], os.Stdin)
 	case "dev":
 		return runDev(args[1:])
 	case "js", "state", "host", "show", "use", "migrate", "context", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":

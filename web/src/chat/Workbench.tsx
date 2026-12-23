@@ -890,6 +890,84 @@ export function libraryChoices(items: Presentation[], hideHome: boolean) {
         (b.lastShown || 0) - (a.lastShown || 0),
     )
 }
+export function groupLibrary(items: Presentation[]) {
+  const sources = new Map(items.filter((t) => t.sourceKey).map((t) => [t.sourceKey, t.resourceId]))
+  const groups = new Map<string, Presentation[]>()
+  for (const t of items) {
+    const key = (t.fileKey && sources.get(t.fileKey)) || t.resourceId || t.resource
+    const rows = groups.get(key) ?? []
+    if (t.standalone) rows.unshift(t)
+    else rows.push(t)
+    groups.set(key, rows)
+  }
+  return Array.from(groups.values())
+}
+function Description({ id, close }: { id: string; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [value, set] = useState<{
+    name: string
+    description: string
+    revision: number
+    available: boolean
+  }>()
+  const [error, fail] = useState('')
+  const [busy, saving] = useState(false)
+  const path = '/api/lite/resource-description'
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    let live = true
+    api<NonNullable<typeof value>>('POST', path, { target: id }).then(
+      (v) => {
+        if (live) set(v)
+      },
+      (e) => {
+        if (live) fail(e.message)
+      },
+    )
+    return () => {
+      live = false
+      dialog.close()
+    }
+  }, [id])
+  async function save() {
+    if (!value || busy) return
+    saving(true)
+    try {
+      await api('POST', path, {
+        target: id,
+        revision: value.revision,
+        description: value.description,
+      })
+      close()
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '保存失败')
+      saving(false)
+    }
+  }
+  return (
+    <dialog ref={ref} onCancel={close} aria-label="资源说明">
+      <strong>{value?.name} · 资源说明</strong>
+      <p>所有工作共用，最多 16 KiB。留空保存即可清除。</p>
+      {value && (
+        <textarea
+          aria-label="说明"
+          style={{ width: '100%' }}
+          rows={8}
+          disabled={busy || !value.available}
+          value={value.description}
+          onChange={(e) => set({ ...value, description: e.target.value })}
+        />
+      )}
+      {value && !value.available && <p>资源暂不可用</p>}
+      {error && <p role="alert">{error}</p>}
+      <button onClick={close}>取消</button>
+      <button disabled={busy || !value?.available} onClick={() => void save()}>
+        保存
+      </button>
+    </dialog>
+  )
+}
 function Library({
   files,
   actions,
@@ -909,6 +987,7 @@ function Library({
 }) {
   const [filter, search] = useState('')
   const [hideHome, setHideHome] = useState(false)
+  const [description, describe] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, fail] = useState('')
   const cache = useQueryClient()
@@ -950,6 +1029,11 @@ function Library({
             </span>
           </button>
         </WorkspaceMenu>
+        {t.resourceId && (
+          <button title="资源说明" onClick={() => describe(t.resourceId!)}>
+            说明
+          </button>
+        )}
         {(t.handler || t.single) && (
           <DropdownMenu.Root modal={false}>
             <DropdownMenu.Trigger asChild>
@@ -993,6 +1077,7 @@ function Library({
   }
   return (
     <aside className="sessions library">
+      {description && <Description id={description} close={() => describe('')} />}
       <header>
         <strong>{popup === 'apps' ? '资源库' : '关联对话'}</strong>
         {popup === 'apps' && (
@@ -1034,7 +1119,20 @@ function Library({
                       </span>
                     </button>
                   ))
-              : choices.map(appChoice)}
+              : groupLibrary(choices).map(([first, ...others]) => {
+                  const primary = appChoice(first)
+                  const extra = others.map(appChoice).filter(Boolean)
+                  if (!extra.length) return primary
+                  return (
+                    <div key={first.resource}>
+                      {primary}
+                      <details open={filter.trim() ? true : undefined}>
+                        <summary>其他来源与打开方式（{extra.length}）</summary>
+                        {extra}
+                      </details>
+                    </div>
+                  )
+                })}
             {popup === 'apps' && category !== '文件' && (
               <BuiltinRows apps={builtinApps(filter)} open={files} />
             )}

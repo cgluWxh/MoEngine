@@ -16,7 +16,7 @@ import (
 // The first session UUID is also the stable view key before promotion. It is
 // not an authority: membership, not the continued existence of that session,
 // determines access. Documents can use their source UUID without a workspace.
-const relationsSchema = `
+const relationsSchema = catalogSchema + `
 CREATE TABLE IF NOT EXISTS text_intents(id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pending_forks(session TEXT PRIMARY KEY,parent TEXT NOT NULL,boundary TEXT NOT NULL,history_end INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,origin TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT NOT NULL,promoted INTEGER NOT NULL DEFAULT 0);
@@ -105,6 +105,9 @@ func recordShow(tx *sql.Tx, session, projectID string, t presentation, refresh b
 	if err != nil {
 		return err
 	}
+	if err = linkUsage(tx, resource); err != nil {
+		return err
+	}
 	if !refresh {
 		origin = session
 	}
@@ -124,6 +127,9 @@ func migrateRelations(db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	if _, err = tx.Exec(relationsSchema); err != nil {
+		return err
+	}
+	if err = backfillCatalog(tx); err != nil {
 		return err
 	}
 	var marker int
@@ -180,14 +186,14 @@ func migrateRelations(db *sql.DB) error {
 	return tx.Commit()
 }
 
-const resourceSQL = `SELECT i.id,r.asset,r.name,r.title,r.markdown,r.root,r.id,i.seq,i.refresh,r.legacy_closed,r.project,r.scope,i.origin,i.created,r.data_id,EXISTS(SELECT 1 FROM text_intents te WHERE te.id=i.id) FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id `
+const resourceSQL = `SELECT COALESCE((SELECT resource_id FROM resource_links WHERE usage=r.id),''),i.id,r.asset,r.name,r.title,r.markdown,r.root,r.id,i.seq,i.refresh,r.legacy_closed,r.project,r.scope,i.origin,i.created,r.data_id,EXISTS(SELECT 1 FROM text_intents te WHERE te.id=i.id) FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id `
 
 type scanner interface{ Scan(...any) error }
 
 func scanResource(row scanner) (presentation, error) {
 	var t presentation
 	var text bool
-	err := row.Scan(&t.ID, &t.AppID, &t.Name, &t.Title, &t.Markdown, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.Closed, &t.project, &t.Scope, &t.Origin, &t.LastShown, &t.dataID, &text)
+	err := row.Scan(&t.ResourceID, &t.ID, &t.AppID, &t.Name, &t.Title, &t.Markdown, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.Closed, &t.project, &t.Scope, &t.Origin, &t.LastShown, &t.dataID, &text)
 	// Resolve the default on reopen; the resource identity belongs to the file.
 	if t.Markdown {
 		t.Handler = fileHandler(t.Name)
@@ -243,7 +249,14 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 	}
 	for _, p := range h.projects {
 		key := "app:" + p.id()
-		items = append(items, presentation{ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true})
+		global := "res_" + p.id()
+		var source string
+		if p.File != "" {
+			if root, name, ok := h.nodePath(p.File); ok {
+				source = fileKey(root, name)
+			}
+		}
+		items = append(items, presentation{ResourceID: global, SourceKey: source, ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true})
 	}
 	var favorites map[string]bool
 	h.store.get("favoriteApps", &favorites)

@@ -166,9 +166,15 @@ func (c *Client) Host(ctx context.Context, arg string, remove bool, showIn strin
 		}
 		body["dir"] = dir
 	}
-	var out struct{ Name string }
+	var out struct {
+		Name   string
+		Reused bool
+	}
 	if err := c.call(ctx, method, "/api/lite/hosts", body, &out); err != nil {
 		return err
+	}
+	if out.Reused {
+		fmt.Fprintf(c.Out, "Existing resource restored. Run moe describe %s and reconcile any stale description or data assumptions with the current source before reuse.\n", out.Name)
 	}
 	if showIn != "" {
 		return c.Show(ctx, out.Name, showIn, false, "", "")

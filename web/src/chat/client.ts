@@ -56,6 +56,8 @@ export interface Presentation {
   directed?: boolean
   markdown?: boolean
   resource: string
+  resourceId?: string
+  sourceKey?: string
   scope?: string
   origin?: string
   projectId?: string

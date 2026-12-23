@@ -80,6 +80,8 @@ type presentation struct {
 	Closed        bool   `json:"closed,omitempty"`
 	Root          string `json:"root,omitempty"`
 	Resource      string `json:"resource"`
+	ResourceID    string `json:"resourceId,omitempty"`
+	SourceKey     string `json:"sourceKey,omitempty"`
 	Seq           int64  `json:"seq"`
 	Refresh       bool   `json:"refresh,omitempty"`
 	Unavailable   bool   `json:"unavailable,omitempty"`
@@ -154,6 +156,7 @@ func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.St
 	mux.HandleFunc("GET /api/lite/apps", h.list)
 	mux.HandleFunc("GET /api/lite/library", h.library)
 	mux.HandleFunc("PUT /api/lite/apps/{name}/favorite", h.favoriteApp)
+	mux.HandleFunc("POST /api/lite/resource-description", func(w http.ResponseWriter, r *http.Request) { h.describe(w, r, false) })
 	mux.HandleFunc("POST /api/lite/apps/{name}/open", h.launch)
 	return h
 }
@@ -606,6 +609,10 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 		h.useCommand(w, r)
 		return
 	}
+	if r.Method == "POST" && r.URL.Path == "/api/lite/describe" {
+		h.describe(w, r, true)
+		return
+	}
 	if r.Method == "POST" && r.URL.Path == "/api/lite/context" {
 		h.contextCommand(w, r)
 		return
@@ -632,11 +639,28 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		var reused bool
+		if !remove {
+			h.mu.Lock()
+			_, active := h.projects[p.Name]
+			if !active {
+				err := h.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_resources WHERE kind='app' AND locator=?)`, p.id()).Scan(&reused)
+				if err != nil {
+					h.mu.Unlock()
+					commandError(w, err.Error(), 500)
+					return
+				}
+			}
+			h.mu.Unlock()
+		}
 		if err := h.update(p, remove); err != nil {
 			commandError(w, err.Error(), 409)
 			return
 		}
-		respond(w, p)
+		respond(w, struct {
+			project
+			Reused bool `json:"reused,omitempty"`
+		}{p, reused})
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/api/v1/apps/")
