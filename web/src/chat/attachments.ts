@@ -1,4 +1,6 @@
+export type ResourceTarget = { resourceId: string; usageId?: string; version?: string }
 export type Attachment = {
+  reference?: ResourceTarget
   text: string
   source?: string
   reply?: string

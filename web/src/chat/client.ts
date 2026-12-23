@@ -34,6 +34,8 @@ export interface Draft {
   quote: string
 }
 export interface Prompt {
+  references?: import('./attachments').ResourceTarget[]
+  hasAttachments?: boolean
   states?: import('./shared').Snapshot[]
   cid: string
   text: string
@@ -57,6 +59,7 @@ export interface Presentation {
   markdown?: boolean
   resource: string
   resourceId?: string
+  referenceVersion?: string
   sourceKey?: string
   scope?: string
   origin?: string

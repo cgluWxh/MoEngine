@@ -372,14 +372,49 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	var q struct {
 		claude.Prompt
-		States    []stateSnapshot
-		Page, Cwd string
+		States         []stateSnapshot
+		References     []resourceTarget
+		HasAttachments bool
+		Page, Cwd      string
 	}
 	if !decode(w, req, &q) {
 		return
 	}
 	q.Prompt.Page = q.Page
-	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(id, q.States, p, nil) })
+	if len(q.References) == 0 {
+		c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(id, q.States, p, nil) })
+		return
+	}
+	c.hosts.mu.Lock()
+	defer c.hosts.mu.Unlock()
+	body := q.Text
+	if body == "" {
+		q.Text = "Resources"
+	}
+	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error {
+		refs, err := c.hosts.freezeReferences(q.References)
+		if err != nil {
+			return err
+		}
+		p.Text = referenceBlocks(refs)
+		if !q.HasAttachments {
+			p.Text += "\n\n---"
+		}
+		if body != "" {
+			p.Text += "\n\n" + body
+		}
+		return c.states.admit(id, q.States, p, func(_ *claude.Prompt) error {
+			tx, err := c.db.Begin()
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			if err = storeReferences(tx, id, p.CID, refs); err != nil {
+				return err
+			}
+			return tx.Commit()
+		})
+	})
 }
 func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, commit func(*claude.Prompt) error) {
 	if p.Page != "" && !validID.MatchString(p.Page) || !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !validInference(p.Model, p.Effort) {

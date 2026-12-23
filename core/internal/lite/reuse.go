@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -56,17 +57,46 @@ func dataSite(p project, root, data string) string {
 var needUse = errors.New("当前仅参考来源应用，数据只读。请先用 moe use <应用> --fresh、--share 或 --copy 绑定数据空间")
 
 func (h *hosts) useCommand(w http.ResponseWriter, r *http.Request) {
-	var q struct{ Session, Source, Mode string }
+	var q struct{ Session, Source, Mode, From string }
 	if !decode(w, r, &q) {
 		return
 	}
-	if err := h.use(r.Context(), q.Session, q.Source, q.Mode); err != nil {
+	if err := h.useFrom(r.Context(), q.Session, q.Source, q.Mode, q.From); err != nil {
 		commandError(w, err.Error(), 409)
 		return
 	}
 	w.WriteHeader(204)
 }
 func (h *hosts) use(ctx context.Context, session, source, mode string) error {
+	return h.useFrom(ctx, session, source, mode, "")
+}
+
+func (h *hosts) useRoute(session string, p project, from string) (dataRoute, error) {
+	d, err := h.route(session, p)
+	if err != nil || d.bound || from == "" {
+		return d, err
+	}
+	var raw string
+	err = h.store.db.QueryRow(`SELECT facts FROM message_resources WHERE session=? AND resource_id=? AND usage=? ORDER BY rowid DESC LIMIT 1`, session, "res_"+p.id(), from).Scan(&raw)
+	var ref frozenReference
+	if err != nil || json.Unmarshal([]byte(raw), &ref) != nil || ref.Data == "" {
+		return d, errors.New("当前对话没有引用该应用来源，请用 & 重新选择")
+	}
+	if _, err = h.freezeReferences([]resourceTarget{{ref.ID, from, ref.Version}}); err != nil {
+		return d, err
+	}
+	if h.workspace == nil {
+		return d, errors.New("无法确定当前工作目录")
+	}
+	d.root = h.workspace(session)
+	if d.root == "" {
+		return d, errors.New("无法确定当前工作目录")
+	}
+	d.data = ref.Data
+	d.pending = true
+	return d, nil
+}
+func (h *hosts) useFrom(ctx context.Context, session, source, mode, from string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p, ok := h.projects[source]
@@ -76,7 +106,7 @@ func (h *hosts) use(ctx context.Context, session, source, mode string) error {
 	if !ok {
 		return errors.New("应用未登记")
 	}
-	d, err := h.route(session, p)
+	d, err := h.useRoute(session, p, from)
 	if err != nil {
 		return err
 	}
@@ -114,7 +144,7 @@ func (h *hosts) use(ctx context.Context, session, source, mode string) error {
 			}
 		}()
 		var current dataRoute
-		current, err = h.route(session, p)
+		current, err = h.useRoute(session, p, from)
 		if err != nil {
 			return err
 		}

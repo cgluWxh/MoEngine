@@ -28,13 +28,14 @@ import (
 
 // Registered projects are explicit. Never scan the user's work tree or execute build/run.
 type project struct {
-	Name   string `json:"name"`
-	Dir    string `json:"dir"`
-	Title  string `json:"title"`
-	Static string `json:"static"`
-	SPA    bool   `json:"spa"`
-	File   string `json:"file,omitempty"`
-	Stable string `json:"stable,omitempty"`
+	Registration string `json:"registration,omitempty"`
+	Name         string `json:"name"`
+	Dir          string `json:"dir"`
+	Title        string `json:"title"`
+	Static       string `json:"static"`
+	SPA          bool   `json:"spa"`
+	File         string `json:"file,omitempty"`
+	Stable       string `json:"stable,omitempty"`
 }
 
 func (p project) id() string {
@@ -67,33 +68,34 @@ func (p project) call(internal bool) *appctx.Call {
 }
 
 type presentation struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Title         string `json:"title"`
-	AppID         string `json:"appId"`
-	Markdown      bool   `json:"markdown,omitempty"`
-	Handler       string `json:"handler,omitempty"`
-	FileKey       string `json:"fileKey,omitempty"`
-	DiscussionDir string `json:"discussionDir,omitempty"`
-	Single        bool   `json:"single,omitempty"`
-	Directed      bool   `json:"directed,omitempty"`
-	Closed        bool   `json:"closed,omitempty"`
-	Root          string `json:"root,omitempty"`
-	Resource      string `json:"resource"`
-	ResourceID    string `json:"resourceId,omitempty"`
-	SourceKey     string `json:"sourceKey,omitempty"`
-	Seq           int64  `json:"seq"`
-	Refresh       bool   `json:"refresh,omitempty"`
-	Unavailable   bool   `json:"unavailable,omitempty"`
-	Scope         string `json:"scope,omitempty"`
-	Origin        string `json:"origin,omitempty"`
-	ProjectID     string `json:"projectId,omitempty"`
-	Standalone    bool   `json:"standalone,omitempty"`
-	Favorite      bool   `json:"favorite,omitempty"`
-	LastShown     int64  `json:"lastShown,omitempty"`
-	project       string
-	dataID        string
-	DefaultData   bool `json:"defaultData,omitempty"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Title            string `json:"title"`
+	AppID            string `json:"appId"`
+	Markdown         bool   `json:"markdown,omitempty"`
+	Handler          string `json:"handler,omitempty"`
+	FileKey          string `json:"fileKey,omitempty"`
+	DiscussionDir    string `json:"discussionDir,omitempty"`
+	Single           bool   `json:"single,omitempty"`
+	Directed         bool   `json:"directed,omitempty"`
+	Closed           bool   `json:"closed,omitempty"`
+	Root             string `json:"root,omitempty"`
+	Resource         string `json:"resource"`
+	ResourceID       string `json:"resourceId,omitempty"`
+	ReferenceVersion string `json:"referenceVersion,omitempty"`
+	SourceKey        string `json:"sourceKey,omitempty"`
+	Seq              int64  `json:"seq"`
+	Refresh          bool   `json:"refresh,omitempty"`
+	Unavailable      bool   `json:"unavailable,omitempty"`
+	Scope            string `json:"scope,omitempty"`
+	Origin           string `json:"origin,omitempty"`
+	ProjectID        string `json:"projectId,omitempty"`
+	Standalone       bool   `json:"standalone,omitempty"`
+	Favorite         bool   `json:"favorite,omitempty"`
+	LastShown        int64  `json:"lastShown,omitempty"`
+	project          string
+	dataID           string
+	DefaultData      bool `json:"defaultData,omitempty"`
 }
 
 type grant struct {
@@ -365,6 +367,9 @@ func (h *hosts) update(p project, remove bool) error {
 	} else {
 		if exists {
 			p.Stable = old.Stable
+			p.Registration = old.Registration
+		} else {
+			p.Registration = rand.Text()
 		}
 		next[p.Name] = p
 	}

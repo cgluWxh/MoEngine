@@ -91,7 +91,7 @@ func (c *Client) SetLocalSession(session string) {
 		c.SetTransport(localSession(session))
 	}
 }
-func (c *Client) Use(ctx context.Context, source, session, mode string) error {
+func (c *Client) Use(ctx context.Context, source, session, mode, from string) error {
 	if session == "" {
 		return fmt.Errorf("请在 Lite 对话中执行或指定 --session")
 	}
@@ -99,7 +99,7 @@ func (c *Client) Use(ctx context.Context, source, session, mode string) error {
 	if err != nil {
 		return err
 	}
-	return c.call(ctx, "POST", "/api/lite/use", map[string]string{"session": session, "source": path, "mode": mode}, nil)
+	return c.call(ctx, "POST", "/api/lite/use", map[string]string{"session": session, "source": path, "mode": mode, "from": from}, nil)
 }
 func (c *Client) LocalContext(ctx context.Context, session string) error {
 	var out struct{ Text string }

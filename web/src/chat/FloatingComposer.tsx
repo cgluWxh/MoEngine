@@ -347,7 +347,7 @@ function FloatingComposer({
     let quotes: string
     try {
       const materials = await prepareParts(
-        visibleParts.filter((a) => !a.app),
+        visibleParts.filter((a) => !a.app && !a.reference),
         target,
         uploadFile,
         images,
@@ -373,6 +373,7 @@ function FloatingComposer({
         context,
         json: request.json,
         quotes,
+        references: visibleParts.flatMap((a) => (a.reference ? [a.reference] : [])),
         model,
         effort,
       })

@@ -7,7 +7,10 @@ import {
   type RefObject,
 } from 'react'
 import { File, Folder, Plus, Minimize2 } from 'lucide-react'
-import type { ChatClient } from './client'
+import type { ChatClient, Overview, Presentation } from './client'
+import type { Attachment } from './attachments'
+import { useQueryClient } from '@tanstack/react-query'
+import { resourceChoices, resourceQuery } from './resourceChoices'
 
 const commands = ['/compact', '/new', '/fork', '/pwd']
 
@@ -18,21 +21,36 @@ export function usePrefixMenu(
   text: string,
   replace: (text: string) => void,
   command: (name: string) => void,
+  attach?: (part: Attachment) => void,
+  floating = false,
 ) {
+  const cache = useQueryClient()
+  const [trigger, setTrigger] = useState(-1)
   const [cursor, setCursor] = useState(-1)
   const [index, setIndex] = useState(0)
   const [paths, setPaths] = useState<string[]>([])
   const selected = useRef<HTMLButtonElement>(null)
   const caret = useRef<number | null>(null)
   const before = cursor < 0 ? '' : text.slice(0, cursor)
-  const mention = /(?:^|\s)@("[^"\r\n]*|[^\s"]*)$/.exec(before)?.[1]
+  const term = resourceQuery(before)
+  const searching = term !== undefined && trigger === cursor - term.length - 1
+  const choices = searching
+    ? resourceChoices(
+        cache.getQueryData<Presentation[]>(['lite-library']) ?? [],
+        cache.getQueryData<Overview>([api.base, 'sessions']),
+        term,
+      )
+    : []
+  const mention = floating ? undefined : /(?:^|\s)@("[^"\r\n]*|[^\s"]*)$/.exec(before)?.[1]
   const query = mention?.replace(/^"/, '')
-  const slash = /^\/\w*$/.test(before) && cursor === text.length
-  const items = slash
-    ? commands.filter((c) => c.startsWith(before))
-    : query !== undefined
-      ? paths
-      : []
+  const slash = !floating && /^\/\w*$/.test(before) && cursor === text.length
+  const items = searching
+    ? choices.map((a) => a.text)
+    : slash
+      ? commands.filter((c) => c.startsWith(before))
+      : query !== undefined
+        ? paths
+        : []
   const active = index < items.length ? index : 0
 
   useLayoutEffect(() => {
@@ -64,7 +82,14 @@ export function usePrefixMenu(
     selected.current?.scrollIntoView({ block: 'nearest' })
   }, [active, paths])
 
-  function pick(value: string) {
+  function pick(value: string, i: number) {
+    if (searching) {
+      setTrigger(-1)
+      caret.current = trigger
+      replace(text.slice(0, trigger) + text.slice(cursor))
+      attach?.(choices[i])
+      return
+    }
     if (slash) {
       setCursor(-1)
       command(value)
@@ -89,58 +114,97 @@ export function usePrefixMenu(
       e.altKey
     )
       return
-    if (e.key === 'Escape') setCursor(-1)
+    if (e.key === 'Escape') {
+      if (searching) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+      setTrigger(-1)
+      setCursor(-1)
+      return
+    }
     if (!items.length) return
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       setIndex((active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length)
     } else if (e.key === 'Enter' || e.key === 'Tab') {
       e.preventDefault()
-      pick(items[active])
+      pick(items[active], active)
     }
   }
   function track(el: HTMLTextAreaElement) {
     setCursor(el.selectionStart === el.selectionEnd ? el.selectionStart : -1)
   }
-  const menu = items.length > 0 && (
-    <div className="z-prefix" role="listbox" aria-label={slash ? '命令' : '文件'}>
-      {items.map((value, i) => {
-        const Icon = slash
-          ? value === '/new'
-            ? Plus
-            : value === '/pwd'
-              ? Folder
-              : Minimize2
-          : value.endsWith('/')
-            ? Folder
-            : File
-        return (
-          <button
-            key={value}
-            ref={active === i ? selected : null}
-            role="option"
-            aria-selected={active === i}
-            tabIndex={-1}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => pick(value)}
-          >
-            <Icon size={16} />
-            <span>{value}</span>
-            {slash && (
-              <small>
-                {value === '/new'
-                  ? '新对话'
-                  : value === '/fork'
-                    ? '从最后一个已完成轮次分叉'
-                    : value === '/pwd'
-                      ? '显示工作目录'
-                      : '压缩上下文'}
-              </small>
-            )}
-          </button>
-        )
-      })}
-    </div>
-  )
-  return { menu, keyDown, track, close: () => setCursor(-1) }
+  function typed(el: HTMLTextAreaElement, event: InputEvent) {
+    track(el)
+    const start = el.selectionStart
+    const q = resourceQuery(el.value.slice(0, start))
+    if (event.inputType === 'insertText' && event.data === '&' && q === '') setTrigger(start - 1)
+    else if (
+      q === undefined ||
+      start - q.length - 1 !== trigger ||
+      /Paste|Drop|history/.test(event.inputType)
+    )
+      setTrigger(-1)
+  }
+  const menu =
+    searching && !items.length ? (
+      <div className="z-prefix">没有匹配的资源</div>
+    ) : (
+      items.length > 0 && (
+        <div
+          className="z-prefix"
+          role="listbox"
+          aria-label={searching ? '资源' : slash ? '命令' : '文件'}
+        >
+          {items.map((value, i) => {
+            const Icon = slash
+              ? value === '/new'
+                ? Plus
+                : value === '/pwd'
+                  ? Folder
+                  : Minimize2
+              : value.endsWith('/')
+                ? Folder
+                : File
+            return (
+              <button
+                key={`${i}:${value}`}
+                ref={active === i ? selected : null}
+                role="option"
+                aria-selected={active === i}
+                tabIndex={-1}
+                onMouseDown={(e) => e.preventDefault()}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => pick(value, i)}
+              >
+                <Icon size={16} />
+                <span>{value}</span>
+                {slash && (
+                  <small>
+                    {value === '/new'
+                      ? '新对话'
+                      : value === '/fork'
+                        ? '从最后一个已完成轮次分叉'
+                        : value === '/pwd'
+                          ? '显示工作目录'
+                          : '压缩上下文'}
+                  </small>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      )
+    )
+  return {
+    menu,
+    keyDown,
+    track,
+    typed,
+    close: () => {
+      setTrigger(-1)
+      setCursor(-1)
+    },
+  }
 }

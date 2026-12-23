@@ -118,10 +118,18 @@ export function Conversation({
         })
         if (errors.length && !confirm(errors.join('\n') + '\n不附带以上状态继续发送？')) return
       }
-      const text = compact
-        ? '/compact'
-        : serialize(await prepareParts(parts, id, uploadFile, images), value)
+      const references = compact ? [] : parts.flatMap((a) => (a.reference ? [a.reference] : []))
+      const materials = compact
+        ? []
+        : await prepareParts(
+            parts.filter((a) => !a.reference),
+            id,
+            uploadFile,
+            images,
+          )
+      const text = compact ? '/compact' : serialize(materials, value)
       const key = JSON.stringify([
+        references,
         id,
         text,
         model,
@@ -130,7 +138,19 @@ export function Conversation({
         states.map((s) => [s.instance, s.version]),
       ])
       if (attempt.current?.key !== key) attempt.current = { key, cid: crypto.randomUUID() }
-      await api.send(id, { text, model, effort, cid: attempt.current.cid, states }, cwd)
+      await api.send(
+        id,
+        {
+          text,
+          model,
+          effort,
+          cid: attempt.current.cid,
+          states,
+          references,
+          hasAttachments: materials.length > 0,
+        },
+        cwd,
+      )
       setSent((n) => n + 1)
       consume(id, states)
       reveal()

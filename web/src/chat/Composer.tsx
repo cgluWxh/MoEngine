@@ -132,7 +132,22 @@ export function Composer({
       submit(value)
     }
   }
-  const prefix = usePrefixMenu(client, cwd, input, floating ? '' : text, edit, send)
+  const prefix = usePrefixMenu(
+    client,
+    cwd,
+    input,
+    text,
+    edit,
+    send,
+    (part) => {
+      const ref = part.reference!
+      const i = parts.findIndex(
+        (a) => a.reference?.resourceId === ref.resourceId && a.reference.usageId === ref.usageId,
+      )
+      change(i < 0 ? [...parts, part] : parts.map((a, j) => (j === i ? part : a)))
+    },
+    floating,
+  )
   function fitInput() {
     const el = input.current
     if (!el?.clientWidth) return
@@ -240,11 +255,11 @@ export function Composer({
         placeholder={busy ? '继续输入，发送后加入队列…' : '给 Claude 发消息…'}
         value={text}
         onChange={(e) => {
-          if (!floating) prefix.track(e.currentTarget)
+          prefix.typed(e.currentTarget, e.nativeEvent as InputEvent)
           edit(e.target.value)
         }}
         onSelect={(e) => {
-          if (!floating) prefix.track(e.currentTarget)
+          prefix.track(e.currentTarget)
         }}
         onBlur={prefix.close}
         onPaste={(e) => {
@@ -264,8 +279,9 @@ export function Composer({
           change([...parts, pastedPart(value)])
         }}
         onKeyDown={(e) => {
+          prefix.keyDown(e)
+          if (e.defaultPrevented) return
           if (e.key === 'Enter' && !e.ctrlKey && mobileInput()) return
-          if (!floating) prefix.keyDown(e)
           if (isSendKey(e, enterSends)) {
             e.preventDefault()
             if (!e.repeat) send(text)

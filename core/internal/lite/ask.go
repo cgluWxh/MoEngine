@@ -18,6 +18,8 @@ import (
 // Only the authenticated console sees or supplies session IDs. The iframe's
 // message ID is not a queue key; the confirmation dialog generates its own CID.
 type askRequest struct {
+	References                                        []resourceTarget
+	frozen                                            []frozenReference
 	Page                                              string
 	States                                            []stateSnapshot
 	Current, Intent, Target, Topic, Title             string
@@ -113,7 +115,7 @@ func (c *chat) ask(w http.ResponseWriter, r *http.Request) {
 		respond(w, rec)
 		return
 	}
-	if r.PathValue("action") != "submit" || !validID.MatchString(q.Destination) || !validID.MatchString(q.CID) || (strings.TrimSpace(q.Message+q.Quotes+q.Context) == "" && len(q.Images) == 0) || len(q.Message) > 32000 || len(q.Context) > 4<<20 || q.JSON && q.Context != "" && !json.Valid([]byte(q.Context)) {
+	if r.PathValue("action") != "submit" || !validID.MatchString(q.Destination) || !validID.MatchString(q.CID) || (strings.TrimSpace(q.Message+q.Quotes+q.Context) == "" && len(q.Images) == 0 && len(q.References) == 0) || len(q.Message) > 32000 || len(q.Context) > 4<<20 || q.JSON && q.Context != "" && !json.Valid([]byte(q.Context)) {
 		commandError(w, "请检查问题、目标与应用上下文", 400)
 		return
 	}
@@ -135,6 +137,14 @@ func (c *chat) ask(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		cwd = h.workspace(q.Destination)
+	}
+	if len(q.References) > 0 {
+		q.frozen, err = h.freezeReferences(q.References)
+		if err != nil {
+			commandError(w, err.Error(), 409)
+			return
+		}
+		q.Quotes = strings.TrimSpace(referenceBlocks(q.frozen) + "\n\n" + q.Quotes)
 	}
 	p := claude.Prompt{Page: q.Page, CID: q.CID, Model: q.Model, Effort: q.Effort, Images: q.Images, Text: strings.TrimSpace(q.Message)}
 	if p.Text == "" && (q.Context != "" || q.Quotes != "") {
@@ -159,6 +169,9 @@ func (h *hosts) acceptAsk(q askRequest, t presentation, cwd string, p *claude.Pr
 	}
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
+	if err = storeReferences(tx, q.Destination, q.CID, q.frozen); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(`INSERT INTO ask_receipts VALUES(?,?,?)`, q.CID, q.Destination, now); err != nil {
 		return err
 	}

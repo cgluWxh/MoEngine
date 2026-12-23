@@ -256,7 +256,7 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 				source = fileKey(root, name)
 			}
 		}
-		items = append(items, presentation{ResourceID: global, SourceKey: source, ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true})
+		items = append(items, presentation{ReferenceVersion: referenceVersion(p, presentation{}), ResourceID: global, SourceKey: source, ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true})
 	}
 	var favorites map[string]bool
 	h.store.get("favoriteApps", &favorites)
@@ -305,6 +305,7 @@ func (h *hosts) localResources(session string) ([]presentation, error) {
 		}
 		t.Unavailable = !h.matches(t)
 		if t.Handler == "" && !t.Unavailable {
+			t.ReferenceVersion = referenceVersion(h.projects[t.Name], t)
 			t.ProjectID = h.projects[t.Name].id()
 			t.DefaultData = t.dataID == "" || t.dataID == t.ProjectID
 		}
