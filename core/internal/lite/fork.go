@@ -6,8 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
+	"time"
 
 	"moengine/core/internal/lite/claude"
 )
@@ -108,11 +108,9 @@ func (c *chat) fork(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	c.listVersion++
 	c.mu.Unlock()
-	if c.hosts != nil {
-		c.hosts.mu.Lock()
-		c.hosts.revision++
-		c.hosts.mu.Unlock()
-	}
+	c.hosts.mu.Lock()
+	c.hosts.revision++
+	c.hosts.mu.Unlock()
 	w.WriteHeader(204)
 }
 
@@ -122,14 +120,13 @@ func (c *chat) createFork(id, child string, rev int, cwd string, p claude.ForkPo
 		return err
 	}
 	defer tx.Rollback()
-	scope, err := ensureScope(tx, id, filepath.Base(cwd), cwd)
-	if err != nil {
+	// A fork of an unsent fork joins the same work as the conversation it came
+	// from. Nothing joins until the first message is accepted.
+	source := id
+	if err = tx.QueryRow(`SELECT source FROM pending_forks WHERE session=?`, id).Scan(&source); err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	if err = addMember(tx, scope, child, "fork", cwd, ""); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`INSERT INTO pending_forks(session,parent,boundary,history_end) VALUES(?,?,?,?)`, child, p.Parent, p.Boundary, p.End); err != nil {
+	if _, err = tx.Exec(`INSERT INTO pending_forks(session,source,parent,boundary,history_end,created) VALUES(?,?,?,?,?,?)`, child, source, p.Parent, p.Boundary, p.End, time.Now().UnixMilli()); err != nil {
 		return err
 	}
 	var d draft
@@ -161,9 +158,10 @@ func saveDraftCard(tx *sql.Tx, id string, d draft, source, text string) error {
 	var parts struct {
 		Quotes []json.RawMessage `json:"quotes"`
 	}
-	if d.Quote != "" && (json.Unmarshal([]byte(d.Quote), &parts) != nil || parts.Quotes == nil) {
-		legacy, _ := json.Marshal(map[string]string{"text": d.Quote})
-		parts.Quotes = []json.RawMessage{legacy}
+	if d.Quote != "" {
+		if err := json.Unmarshal([]byte(d.Quote), &parts); err != nil {
+			return err
+		}
 	}
 	card, _ := json.Marshal(map[string]string{"source": source, "text": text})
 	parts.Quotes = append(parts.Quotes, card)

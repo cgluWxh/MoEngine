@@ -16,6 +16,8 @@ export interface Session {
   group?: string
   kind?: string
   resources?: string
+  discussionOf?: string
+  about?: string
 }
 export interface Block {
   offset?: number
@@ -31,6 +33,7 @@ export type ToolTarget = { project: string; name: string; version: string; inten
 export interface Draft {
   maintenance?: ToolTarget
   discussionOf?: string
+  about?: string
   rev: number
   cwd: string
   text: string
@@ -40,6 +43,7 @@ export interface Prompt {
   invitation?: import('./shared').Invitation
   maintenance?: ToolTarget
   discussionOf?: string
+  about?: string
   references?: import('./attachments').ResourceTarget[]
   hasAttachments?: boolean
   states?: import('./shared').Snapshot[]
@@ -57,18 +61,16 @@ export interface History {
   window: number
 }
 export interface Presentation {
-  tool?: ToolTarget & { sessions?: string[]; preferred?: string; shared?: boolean }
-  discussions?: string[]
+  tool?: ToolTarget
+  editor?: string
+  open?: string
   handler?: string
   fileKey?: string
   single?: boolean
-  discussionDir?: string
   directed?: boolean
-  markdown?: boolean
   resource: string
   resourceId?: string
   referenceVersion?: string
-  sourceKey?: string
   scope?: string
   origin?: string
   projectId?: string
@@ -77,13 +79,18 @@ export interface Presentation {
   favorite?: boolean
   lastShown?: number
   seq: number
-  closed?: boolean
   unavailable?: boolean
   refresh?: boolean
   id: string
   appId: string
   name: string
   title: string
+}
+// Read when someone opens one resource, not for the whole library.
+export interface ResourceDetails {
+  related: string[]
+  discussionDir?: string
+  tool?: ToolTarget & { sessions?: string[]; preferred?: string; shared?: boolean }
 }
 export interface Snapshot {
   workspaceRevision: number
@@ -113,6 +120,7 @@ export interface QuotaWindow {
   resetsAt: number | null
 }
 export interface Overview {
+  viewer: string
   defaults: Inference & { autoCompact: number; enterSends?: boolean }
   directory: string
   dirs: { recent: string[] | null; hidden: string[] | null }

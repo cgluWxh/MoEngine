@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"moengine/core/internal/moeapi"
@@ -59,6 +57,7 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	join(t, db, testID)
 	stores := moeapi.NewStores(home)
 	defer stores.Close()
 	mux := http.NewServeMux()
@@ -104,7 +103,7 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 	if before.Handler != markdownEditor || before.Resource != doc.Resource || doc.Handler != markdownEditor || tabs[0].Handler != "" {
 		t.Fatal("handler changed file identity or attached to an application", tabs)
 	}
-	if len(tabs) != 2 || !doc.Markdown || doc.Root != "" || tabs[0].AppID == p.id() {
+	if len(tabs) != 2 || doc.Editor != markdownEditor || tabs[0].AppID == p.id() {
 		t.Fatal(tabs)
 	}
 	request := func(method, path, cookie, span string, code int) *httptest.ResponseRecorder {
@@ -155,27 +154,6 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	endpoint := origin + "/api/lite/document/" + doc.ID
-	request("GET", endpoint, "", "", 401)
-	tag := request("GET", endpoint, console, "", 200).Header().Get("ETag")
-	for _, code := range []int{204, 412} {
-		req := httptest.NewRequest("PUT", endpoint, strings.NewReader("updated"))
-		req.Header.Set("Origin", origin)
-		req.Header.Set("Cookie", console)
-		req.Header.Set("If-Match", tag)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != code {
-			t.Fatalf("write %d: %s", rec.Code, rec.Body.String())
-		}
-	}
-	if got := request("GET", endpoint, console, "", 200).Body.String(); got != "updated" {
-		t.Fatal(got)
-	}
-	if w := request("GET", endpoint+"?image="+url.QueryEscape("../a%20b.png?v=1"), console, "", 200); w.Body.String() != "picture" {
-		t.Fatal(w.Body.String())
-	}
-	request("GET", endpoint+"?image=../../outside.png", console, "", 404)
 	app := tabs[0]
 	w := request("POST", origin+"/api/lite/apps/player/open?tab="+app.ID+"&appId="+app.AppID, console, "", 200)
 	var launch struct{ URL string }
@@ -201,42 +179,27 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 	if w = request("GET", site+"/localfiles/a.txt", auth, "", 200); w.Body.String() != "static" {
 		t.Fatal("reserved ordinary app path")
 	}
-	request("DELETE", origin+"/api/lite/tabs/"+doc.ID, console, "", 204)
-	request("GET", endpoint, console, "", 404)
-	if h.panel(testID) != app {
-		t.Fatal("lost remaining tab")
-	}
-	request("DELETE", origin+"/api/lite/tabs/"+app.ID, console, "", 204)
+	// Closing is a browser matter. After a restart both uses still resolve, but
+	// an unregistered or replaced project no longer does.
 	mux = http.NewServeMux()
 	h = newHosts(metadata{db, home}, &loginGate{next: mux, login: t.Context(), cookie: "console"}, mux, stores)
 	stopAfterRestart := routes(t.Context(), mux, db, home, h)
 	defer stopAfterRestart()
-	latest, entries, _ := h.snapshot(testID)
-	if latest.ID != "" || len(entries) != 2 || !entries[0].Closed || !entries[1].Closed {
-		t.Fatal("closed associations not restored", entries)
+	if latest, entries, _ := h.snapshot(testID); latest.ID != doc.ID || len(entries) != 2 {
+		t.Fatal(entries)
 	}
-	reopen := origin + "/api/lite/sessions/" + testID + "/reopen/"
-	request("POST", origin+"/api/lite/sessions/other/reopen/"+app.AppID, console, "", 404)
-	request("POST", reopen+doc.AppID, console, "", 204)
-	restored := h.panel(testID)
-	if restored.ID == doc.ID || restored.AppID != doc.AppID || restored.Handler != markdownEditor {
-		t.Fatal(restored)
-	}
-	request("GET", origin+"/api/lite/document/"+restored.ID, console, "", 200)
-	request("POST", reopen+app.AppID, console, "", 204)
-	if h.panel(testID).AppID != app.AppID {
-		t.Fatal("lost workspace binding")
-	}
+	reopen := origin + "/api/lite/apps/player/open?embed=1&tab=" + app.ID
+	request("POST", reopen, console, "", 200)
 	if err = h.update(p, true); err != nil {
 		t.Fatal(err)
 	}
-	request("POST", reopen+app.AppID, console, "", 409)
+	request("POST", reopen, console, "", 404)
 	replacement := p
 	replacement.Dir = root
 	if err = h.update(replacement, false); err != nil {
 		t.Fatal(err)
 	}
-	request("POST", reopen+app.AppID, console, "", 409)
+	request("POST", reopen, console, "", 404)
 	h.workspace = func(string) string { return root }
 	for _, dir := range []string{"notes", "clips"} {
 		name := dir + "/paper.PDF"
@@ -247,20 +210,13 @@ func TestWorkspaceTabsAndStreams(t *testing.T) {
 			t.Fatal(err)
 		}
 		pdf := h.panel(testID)
-		if pdf.Handler != pdfReader || pdf.Markdown {
+		if pdf.Handler != pdfReader {
 			t.Fatal(pdf)
 		}
 		file := request("GET", download+pdf.ID, console, "", 200)
 		if file.Body.String() != "%PDF-"+dir || file.Header().Get("Content-Disposition") != "attachment; filename=paper.PDF" {
 			t.Fatal(file)
 		}
-		url := origin + "/api/lite/document/" + pdf.ID
-		res := request("GET", url, console, "bytes=5-9", 206)
-		if res.Body.String() != dir || res.Header().Get("Content-Type") != "application/pdf" {
-			t.Fatal(res)
-		}
-		request("PUT", url, console, "", 405)
-		request("GET", url+"?image=../outside.png", console, "", 404)
 	}
 	if h.show(testID, pdfReader) == nil {
 		t.Fatal("direct PDF launch")

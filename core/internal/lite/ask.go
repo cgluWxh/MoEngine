@@ -38,24 +38,12 @@ type recommendation struct {
 }
 
 func (h *hosts) resolveAsk(q askRequest) (presentation, recommendation, error) {
-	db := h.store.db
 	var rec recommendation
+	t, err := h.target(q.Intent)
+	if err != nil {
+		return t, rec, errors.New("提问来源已失效，请重新提问")
+	}
 	if q.Target == "repair" {
-		var t presentation
-		if strings.HasPrefix(q.Intent, "app:") {
-			for _, p := range h.projects {
-				if q.Intent == "app:"+p.id() {
-					t = presentation{Standalone: true, Name: p.Name, ID: q.Intent, project: p.id()}
-					break
-				}
-			}
-		} else {
-			var ok bool
-			t, ok = h.findTab(q.Intent)
-			if !ok {
-				return t, rec, errors.New("修复来源已失效")
-			}
-		}
 		p, ok := h.tool(t)
 		if !ok || q.Tool != nil && (q.Tool.Intent != q.Intent || q.Tool.Project != p.id() || q.Tool.Version != referenceVersion(p, presentation{})) || t.Handler != "" && q.Tool == nil {
 			return t, rec, errors.New("应用已变化，请重新选择")
@@ -66,57 +54,52 @@ func (h *hosts) resolveAsk(q askRequest) (presentation, recommendation, error) {
 		}
 		rec.Session = info.Preferred
 		rec.Cwd = p.Dir
-		rec.Handoff = h.handoff(p, "repair", p.Dir)
-		if rec.Session == "" && t.Handler == "" && validID.MatchString(t.Origin) && scopeFor(db, t.Origin) == t.Scope {
-			flags := map[string]string{}
-			h.store.get("flags", &flags)
-			if flags[t.Origin] != "archive" {
-				rec.Session = t.Origin
-			}
+		if rec.Session == "" && t.Handler == "" && h.available(t.Origin, t.Scope) {
+			rec.Session = t.Origin
 		}
-		return t, rec, nil
+		rec.Handoff, err = h.handoff(p, "repair", p.Dir)
+		return t, rec, err
 	}
-	if strings.HasPrefix(q.Intent, "app:") && q.Current == "" && len(q.Topic) <= 512 && len(q.Title) <= 1024 {
-		for _, p := range h.projects {
-			if q.Intent != "app:"+p.id() {
-				continue
-			}
-			t, err := h.presentation(p.Dir, p.Name)
-			if err != nil {
-				return t, rec, err
-			}
-			t.Standalone = true
-			rec.Cwd = p.Dir
-			rec.Handoff = h.handoff(p, "discussion", rec.Cwd)
-			rec.Bind = q.Target == "topic" && strings.TrimSpace(q.Topic) != ""
-			return t, rec, nil
-		}
-	}
-	t, ok := h.findTab(q.Intent)
-	if !ok || t.Handler != "" || !validID.MatchString(q.Current) || len(q.Topic) > 512 || len(q.Title) > 1024 {
+	if !h.matches(t) || len(q.Topic) > 512 || len(q.Title) > 1024 {
 		return t, rec, errors.New("无效的提问来源")
 	}
-	var origin, scope string
-	err := db.QueryRow(`SELECT i.origin,r.scope FROM presentation_intents i JOIN workspace_resources r ON r.id=i.resource WHERE r.id=? AND (i.id=? OR r.id=?) ORDER BY seq DESC LIMIT 1`, t.Resource, q.Intent, q.Intent).Scan(&origin, &scope)
-	if err != nil || scopeFor(db, q.Current) != scope {
-		return t, rec, errors.New("工作区已切换，请重新提问")
-	}
 	rec.Cwd = t.Root
-	if rec.Cwd == "" {
-		rec.Cwd = h.projects[t.Name].Dir
+	if t.Handler != "" {
+		// A reader or editor asks about the file it has open, not about itself.
+		if _, _, err = h.discussionTarget(q.Intent); err != nil {
+			return t, rec, err
+		}
+		if t.Scope == "" {
+			rec.Cwd = h.discussionDir(t.Root)
+		}
+		rec.Handoff = "Document: " + filepath.Join(t.Root, t.Name)
+	} else {
+		if rec.Cwd == "" {
+			rec.Cwd = h.projects[t.Name].Dir
+		}
+		if rec.Handoff, err = h.handoff(h.projects[t.Name], "discussion", rec.Cwd); err != nil {
+			return t, rec, err
+		}
 	}
-	rec.Handoff = h.handoff(h.projects[t.Name], "discussion", rec.Cwd)
 	switch q.Target {
 	case "current":
-		rec.Session = q.Current
+		// The most recently used conversation of this work, wherever it is shown.
+		// A chat that merely happens to be visible is not a related one.
+		if h.available(q.Current, t.Scope) {
+			rec.Session = q.Current
+		} else if h.available(t.Origin, t.Scope) {
+			rec.Session = t.Origin
+		}
 	case "return":
-		rec.Session = origin
+		if h.available(t.Origin, t.Scope) {
+			rec.Session = t.Origin
+		}
 	case "new", "":
 	case "topic":
 		if strings.TrimSpace(q.Topic) == "" {
 			return t, rec, errors.New("主题不能为空")
 		}
-		err = db.QueryRow(`SELECT session FROM topic_bindings WHERE resource=? AND topic=?`, t.Resource, q.Topic).Scan(&rec.Session)
+		err = h.store.db.QueryRow(`SELECT session FROM topic_bindings WHERE usage=? AND topic=?`, t.Resource, q.Topic).Scan(&rec.Session)
 		if errors.Is(err, sql.ErrNoRows) {
 			rec.Bind = true
 		} else if err != nil {
@@ -126,6 +109,19 @@ func (h *hosts) resolveAsk(q askRequest) (presentation, recommendation, error) {
 		return t, rec, errors.New("不支持的提问目标")
 	}
 	return t, rec, nil
+}
+
+// An unarchived member of this work.
+func (h *hosts) available(session, scope string) bool {
+	if session == "" || scope == "" {
+		return false
+	}
+	if s, err := memberScope(h.store.db, session); err != nil || s != scope {
+		return false
+	}
+	flags := map[string]string{}
+	h.store.get("flags", &flags)
+	return flags[session] != "archive"
 }
 
 // ask resolves a recommendation or processes one explicit confirmation.
@@ -193,19 +189,24 @@ func (c *chat) ask(w http.ResponseWriter, r *http.Request) {
 	if p.Text == "" && (q.Context != "" || q.Quotes != "") {
 		p.Text = "Material from " + t.Name
 	}
-	c.enqueue(w, q.Destination, cwd, p, func(p *claude.Prompt) error {
-		if err := c.states.admit(q.Destination, q.States, p, func(prompt *claude.Prompt) error { return h.acceptAsk(q, t, cwd, prompt) }); err != nil {
+	c.enqueue(w, q.Destination, cwd, p, func(p *claude.Prompt, s claude.Session) error {
+		if err := c.states.admit(q.Destination, q.States, p, func(prompt *claude.Prompt) error { return h.acceptAsk(q, t, s, prompt) }); err != nil {
 			return err
 		}
-		if q.New {
-			h.revision++
-		}
+		h.revision++
 		return nil
 	})
 }
 
 // Called after validation and deduplication, immediately before queue insertion.
-func (h *hosts) acceptAsk(q askRequest, t presentation, cwd string, p *claude.Prompt) error {
+func (h *hosts) acceptAsk(q askRequest, t presentation, s claude.Session, p *claude.Prompt) error {
+	var parent string
+	var err error
+	if q.New && q.Target != "repair" && t.Scope != "" {
+		if _, parent, err = h.discussionTarget(t.Resource); err != nil {
+			return err
+		}
+	}
 	tx, err := h.store.db.Begin()
 	if err != nil {
 		return err
@@ -215,40 +216,36 @@ func (h *hosts) acceptAsk(q askRequest, t presentation, cwd string, p *claude.Pr
 	if err = storeReferences(tx, q.Destination, q.CID, q.frozen); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`INSERT INTO ask_receipts VALUES(?,?,?)`, q.CID, q.Destination, now); err != nil {
+	if _, err = tx.Exec(`INSERT INTO ask_receipts(cid,session,created) VALUES(?,?,?)`, q.CID, q.Destination, now); err != nil {
 		return err
 	}
-	if q.New && q.Target == "repair" {
+	join := joinRequest{Cwd: s.Cwd, Title: s.Title}
+	switch {
+	case !q.New:
+	case q.Target == "repair":
 		tool, ok := h.tool(t)
-		if !ok || tool.Dir != cwd {
+		if !ok || tool.Dir != s.Cwd {
 			return errors.New("修复目标已失效")
 		}
-		if err = startMaintenance(tx, tool, q.Destination); err != nil {
-			return err
+		join.Tool = &tool
+	default:
+		join.Kind, join.Name = "discussion", q.Title
+		if t.Scope == "" {
+			join.Title, join.Use = t.Title, &t
+		} else {
+			join.Parent = parent
 		}
-	} else if q.New {
-		kind := "discussion"
-		if t.Standalone {
-			var count int
-			if err = tx.QueryRow(`SELECT count(*) FROM workspace_sessions WHERE session=?`, q.Destination).Scan(&count); err != nil {
-				return err
-			}
-			if count != 0 {
-				return errors.New("目标会话已存在")
-			}
-			if err = recordShow(tx, q.Destination, t.project, t, false); err != nil {
-				return err
-			}
-			if err = tx.QueryRow(`SELECT resource FROM presentation_intents WHERE id=?`, t.ID).Scan(&t.Resource); err != nil {
-				return err
-			}
-		} else if err = addMember(tx, scopeFor(tx, q.Current), q.Destination, kind, cwd, q.Title); err != nil {
+	}
+	_, created, err := h.admitSession(tx, q.Destination, join)
+	if err != nil {
+		return err
+	}
+	if q.New && !created {
+		return errors.New("目标会话已存在")
+	}
+	if q.Bind {
+		if _, err = tx.Exec(`INSERT INTO topic_bindings(usage,topic,session) VALUES(?,?,?)`, t.Resource, q.Topic, q.Destination); err != nil {
 			return err
-		}
-		if q.Bind {
-			if _, err = tx.Exec(`INSERT INTO topic_bindings VALUES(?,?,?)`, t.Resource, q.Topic, q.Destination); err != nil {
-				return err
-			}
 		}
 	}
 	var blocks []string
@@ -287,7 +284,7 @@ func (h *hosts) acceptAsk(q askRequest, t presentation, cwd string, p *claude.Pr
 					os.Remove(path)
 				}
 			}()
-			if _, err = tx.Exec(`INSERT INTO chat_attachments VALUES(?,?,?,?,?)`, q.CID, q.Destination, path, len(q.Context), now); err != nil {
+			if _, err = tx.Exec(`INSERT INTO chat_attachments(cid,session,path,size,created) VALUES(?,?,?,?,?)`, q.CID, q.Destination, path, len(q.Context), now); err != nil {
 				return err
 			}
 			block += fmt.Sprintf("Local attachment: %q (UTF-8 %s, %d bytes). Read only what you need.", path, ext, len(q.Context))

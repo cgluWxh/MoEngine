@@ -1,6 +1,6 @@
 import { Modal } from './Modal'
 import { NodeUpload } from './NodeUpload'
-import { builtinApps } from './BuiltinApps'
+import { openers } from './openers'
 import { useEffect, useRef, useState } from 'react'
 import {
   Download,
@@ -37,6 +37,7 @@ export function DirectoryPicker({
     manage?: boolean
     session?: string
     handler: string
+    kind?: string // What a registered opener's manifest declares.
     open: string[]
     close: () => void
     select: (id: string) => Promise<void>
@@ -77,14 +78,15 @@ export function DirectoryPicker({
     retry: false,
     staleTime: 0,
   })
-  const textOnly = files?.handler === 'builtin:text'
+  const textOnly = files?.kind === 'text'
+  const wanted = openers.find((o) => o.kind === files?.kind)?.handler ?? files?.handler
   const list =
     data?.files?.filter((f) =>
       textOnly
-        ? (!f.handler || f.handler === 'builtin:markdown') &&
+        ? (!f.handler || f.handler === 'markdown-editor') &&
           f.size <= 4 << 20 &&
           !/\.(png|jpe?g|gif|webp|zip|gz|mp[34]|docx?|xlsx?|exe|woff2?)$/i.test(f.name)
-        : !files?.handler || f.handler === files.handler,
+        : !wanted || f.handler === wanted,
     ) ?? []
   const file = list.find((f) => f.name === selected)
   const [method, setMethod] = useState('')
@@ -92,7 +94,7 @@ export function DirectoryPicker({
     queryKey: [api.base, 'file-type', data?.instance, path, selected],
     enabled:
       !!file &&
-      (!file.handler || file.handler === 'builtin:markdown') &&
+      (!file.handler || file.handler === 'markdown-editor') &&
       file.size <= 4 << 20 &&
       !files?.handler,
     retry: false,
@@ -103,8 +105,8 @@ export function DirectoryPicker({
       }),
   })
   const text = probe.data?.text && !/\.html?$/i.test(selected)
-  const handler = method || file?.handler || (text ? 'builtin:text' : '')
-  const title = (handler: string) => builtinApps('').find((app) => app.id === handler)?.title
+  const handler = method || file?.handler || (text ? 'text-editor' : '')
+  const title = (handler: string) => openers.find((o) => o.handler === handler)?.title ?? handler
   function full(name: string) {
     const dir = data!.path
     return dir + (/[\\/]$/.test(dir) ? '' : home.startsWith('/') ? '/' : '\\') + name
@@ -404,7 +406,7 @@ export function DirectoryPicker({
                           onChange={(e) => setMethod(e.target.value)}
                         >
                           <option value={file.handler}>{title(file.handler)}</option>
-                          <option value="builtin:text">文本编辑器</option>
+                          <option value="text-editor">文本编辑器</option>
                         </select>
                       ) : handler ? (
                         title(handler)

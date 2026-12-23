@@ -2,9 +2,11 @@ package lite
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,9 +18,43 @@ const refreshNotice = "Refresh requested. The user must accept it first. The cur
 var errOfflineRefresh = errors.New("Refresh with initial state requires a connected originating workspace. No update offered.")
 
 type showTarget struct {
-	tab      presentation
-	stream   chan []byte
-	hasState bool
+	tab         presentation
+	stream      chan []byte
+	hasState    bool
+	description string
+	noteResult  string
+}
+
+// Fill only empty notes in the same transaction as the presentation. A plain
+// document refresh has no new usage and must not register an unseen file.
+func (t *showTarget) describe(tx *sql.Tx) error {
+	var id string
+	var err error
+	if t.tab.Resource != "" {
+		err = tx.QueryRow(`SELECT resource_id FROM workspace_resources WHERE id=?`, t.tab.Resource).Scan(&id)
+	} else {
+		id, err = resourceID(tx, "file", filepath.Join(t.tab.Root, t.tab.Name))
+		if errors.Is(err, sql.ErrNoRows) {
+			t.noteResult = "Notes not saved: document not registered. Show it without --refresh first."
+			return nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(`UPDATE node_resources SET description=?,revision=revision+1 WHERE id=? AND description=''`, t.description, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	t.noteResult = "Initial notes saved."
+	if n == 0 {
+		t.noteResult = `New notes not appended or saved. Existing notes unchanged. Read before updating: "$MOE_CLI" describe ` + id
+	}
+	return nil
 }
 
 func documentHint(handler string, refresh, positioned bool) string {
@@ -64,14 +100,18 @@ func documentHint(handler string, refresh, positioned bool) string {
 
 func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		Session, Name, With, Page string
-		Refresh                   bool
-		State                     json.RawMessage
+		Session, Name, With, Page, Describe string
+		Refresh                             bool
+		State                               json.RawMessage
 	}
 	if !decode(w, r, &q) {
 		return
 	}
-	target := showTarget{hasState: len(q.State) > 0}
+	if len(q.Describe) > 16384 {
+		commandError(w, "--describe accepts at most 16384 UTF-8 bytes", 400)
+		return
+	}
+	target := showTarget{hasState: len(q.State) > 0, description: strings.TrimSpace(q.Describe)}
 	if target.hasState {
 		var fields map[string]json.RawMessage
 		if len(q.State) > 4<<20 || json.Unmarshal(q.State, &fields) != nil || fields == nil || fields["__proto__"] != nil || fields["constructor"] != nil || fields["prototype"] != nil {
@@ -93,15 +133,26 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 		commandError(w, err.Error(), status)
 		return
 	}
+	// Notes are committed before the browser acknowledges any state change.
+	reply := func(msg string, status int) {
+		if target.noteResult != "" {
+			msg += " | " + target.noteResult
+		}
+		if status != 200 {
+			commandError(w, msg, status)
+			return
+		}
+		respond(w, map[string]string{"message": msg})
+	}
 	if target.tab.Handler != "" && q.Refresh {
 		if !target.hasState {
-			respond(w, map[string]string{"message": documentHint(target.tab.Handler, true, false)})
+			reply(documentHint(target.tab.Handler, true, false), 200)
 			return
 		}
 		q.Refresh = false
 	}
 	if target.stream == nil {
-		if q.Page == "" && len(q.State) == 0 {
+		if q.Page == "" && len(q.State) == 0 && target.noteResult == "" {
 			w.WriteHeader(204)
 			return
 		}
@@ -109,7 +160,7 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 		if q.Refresh {
 			msg = refreshNotice
 		}
-		respond(w, map[string]string{"message": msg})
+		reply(msg, 200)
 		return
 	}
 	// Never wait for a browser under the hosts or database lock.
@@ -129,10 +180,10 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 	event, _ := json.Marshal(map[string]any{"op": op, "id": id, "session": q.Session, "resource": target.tab.Resource, "intent": target.tab.ID, "initial": q.State, "deadline": time.Now().Add(4500 * time.Millisecond).UnixMilli()})
 	timeout := func() {
 		if q.Refresh {
-			commandError(w, "Refresh recorded, but the browser did not confirm staging the initial state. Do not retry automatically.", 409)
+			reply("Refresh recorded, but the browser did not confirm staging the initial state. Do not retry automatically.", 409)
 			return
 		}
-		respond(w, map[string]string{"message": "Request recorded. Browser confirmation timed out; state unconfirmed, no reference issued."})
+		reply("Request recorded. Browser confirmation timed out; state unconfirmed, no reference issued.", 200)
 	}
 	select {
 	case target.stream <- event:
@@ -149,15 +200,15 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 		timeout()
 	case result := <-replies:
 		if result.Error != "" {
-			commandError(w, "Request recorded; state unconfirmed. Browser report: "+claude.Short(strings.Join(strings.Fields(result.Error), " "), 200), 409)
+			reply("Request recorded; state unconfirmed. Browser report: "+claude.Short(strings.Join(strings.Fields(result.Error), " "), 200), 409)
 			return
 		}
 		if q.Refresh {
 			if !result.Staged {
-				commandError(w, "Refresh recorded but initial state not staged.", 409)
+				reply("Refresh recorded but initial state not staged.", 409)
 				return
 			}
-			respond(w, map[string]string{"message": refreshNotice + " Initial values staged for this update only, subject to the new app's writable fields."})
+			reply(refreshNotice+" Initial values staged for this update only, subject to the new app's writable fields.", 200)
 			return
 		}
 		msg := "Opened: " + strings.Join(strings.Fields(target.tab.Title), " ")
@@ -171,16 +222,16 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 			a.Title = target.tab.Title
 			line, err := s.receipt(q.Session, *a, target.tab.Handler, hint)
 			if err != nil {
-				commandError(w, err.Error(), 400)
+				reply(err.Error(), 400)
 				return
 			}
 			msg += " | " + line
 		} else if len(q.State) > 0 {
-			commandError(w, "Opened, but the app did not confirm the initial state.", 409)
+			reply("Opened, but the app did not confirm the initial state.", 409)
 			return
 		} else if hint != "" {
 			msg += " | " + hint
 		}
-		respond(w, map[string]string{"message": msg})
+		reply(msg, 200)
 	}
 }

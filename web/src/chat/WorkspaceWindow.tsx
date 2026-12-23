@@ -41,7 +41,7 @@ export function workspaceContents(
   overview: Pick<Overview, 'items'>,
   items: Presentation[],
 ) {
-  const members = overview.items.filter((s) => (s.scope || s.id) === scope)
+  const members = overview.items.filter((s) => s.scope === scope)
   const resources = items
     .filter((t) => !t.standalone && t.scope === scope)
     .sort((a, b) => b.seq - a.seq)
@@ -64,7 +64,7 @@ export function WorkspaceWindow({
     queryKey: ['workspace', scope],
     queryFn: () => api<{ title: string }>('GET', path),
   })
-  const title = workspace.data?.title || members[0]?.group
+  const title = members[0]?.group && (workspace.data?.title || members[0].group)
   const [name, edit] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState('')

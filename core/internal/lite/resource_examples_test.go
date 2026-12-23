@@ -2,15 +2,13 @@ package lite
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
-
-	"moengine/core/internal/lite/claude"
 )
 
 // Reproduce the actual model-facing text without a provider, browser or user DB.
@@ -22,8 +20,7 @@ func TestResourceExamples(t *testing.T) {
 	}
 	defer db.Close()
 	h := &hosts{store: metadata{db, home}, workspace: func(string) string { return home }, fileInstance: "test-node", secret: "test"}
-	const second = "ae967a56-279e-475c-a2d0-a606473dce5c"
-	const dest = "c3c9eb8e-6f5e-4985-a483-121a9d281199"
+	const second, dest = secondID, thirdID
 	request := func(data any) *bytes.Reader {
 		b, e := json.Marshal(data)
 		if e != nil {
@@ -41,11 +38,8 @@ func TestResourceExamples(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	var count int
-	if err = db.QueryRow(`SELECT count(*) FROM workspace_sessions`).Scan(&count); err != nil || count != 0 {
-		t.Fatal(count, err)
-	}
-	rows, err := h.localResources("")
+	count(t, db, 0, `SELECT count(*) FROM workspace_sessions`)
+	rows, err := h.latestUses("1")
 	if err != nil || len(rows) != 1 {
 		t.Fatal(rows, err)
 	}
@@ -60,6 +54,7 @@ func TestResourceExamples(t *testing.T) {
 		}
 		log("moe describe", w.Body.String())
 	}
+	join(t, db, testID, second)
 	describe(map[string]string{"target": pdf.ResourceID})
 	describe(map[string]string{"target": pdf.ResourceID, "description": "答辩参考\n保留原件"})
 	if err = h.show(testID, path); err != nil {
@@ -70,7 +65,11 @@ func TestResourceExamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = h.projects[p.Name]
-	targets := []resourceTarget{{ResourceID: pdf.ResourceID}, {ResourceID: "res_" + p.id(), Version: referenceVersion(p, presentation{})}}
+	quiz, err := h.projectResource(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets := []resourceTarget{{ResourceID: pdf.ResourceID}, {ResourceID: quiz, Version: referenceVersion(p, presentation{})}}
 	for i, session := range []string{testID, second} {
 		tab, e := h.presentation(home, p.Name)
 		if e != nil {
@@ -78,18 +77,11 @@ func TestResourceExamples(t *testing.T) {
 		}
 		tab.dataID = []string{"d-first", "d-second"}[i]
 		tab.AppID = dataSite(p, home, tab.dataID)
-		tx, e := db.Begin()
-		if e != nil {
-			t.Fatal(e)
-		}
-		if e = recordShow(tx, session, p.id(), tab, false); e != nil {
-			tx.Rollback()
-			t.Fatal(e)
-		}
-		if e = tx.Commit(); e != nil {
-			t.Fatal(e)
-		}
-		items, e := h.localResources(session)
+		commit(t, db, func(tx *sql.Tx) error {
+			_, e := h.recordUse(tx, session, session, tab, false)
+			return e
+		})
+		items, e := h.sessionUses(session)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -101,47 +93,33 @@ func TestResourceExamples(t *testing.T) {
 			targets = append(targets, resourceTarget{row.ResourceID, row.Resource, row.ReferenceVersion})
 		}
 	}
-	runState := &run{Queue: []claude.Prompt{{Text: "paused"}}}
-	c := chat{metadata: h.store, hosts: h, index: claude.NewIndex(home), ctx: t.Context(), sessions: map[string]*run{dest: runState}, seen: map[string]time.Time{}}
+	c := pausedChat(t, h, dest)
 	for range 2 {
-		r := httptest.NewRequest("POST", "/", request(map[string]any{"cwd": home, "cid": second, "references": targets, "model": "sonnet", "effort": "high", "text": "对比两套题库"}))
-		r.SetPathValue("id", dest)
-		w = httptest.NewRecorder()
-		c.send(w, r)
-		if w.Code != 204 {
-			t.Fatal(w.Body.String())
-		}
+		c.testSend(t, dest, second, map[string]any{
+			"references": targets, "text": "对比两套题库",
+		}, 204)
 	}
+	runState := c.sessions[dest]
+	count(t, db, 1, `SELECT count(*) FROM workspace_sessions WHERE session=?`, dest)
 	if len(runState.Queue) != 2 {
 		t.Fatal("duplicate queue entry")
 	}
 	text := runState.Queue[1].Text
 	log("queued message", text)
-	if !strings.Contains(text, "d-first") || !strings.Contains(text, "d-second") || strings.Contains(text, "答辩参考") {
+	if !strings.Contains(text, "d-first") || !strings.Contains(text, "d-second") || !strings.Contains(text, `> Usage notes: "答辩参考\n保留原件"`) {
 		t.Fatal(text)
 	}
-	if err = db.QueryRow(`SELECT count(*) FROM message_resources WHERE session=?`, dest).Scan(&count); err != nil || count != 4 {
-		t.Fatal(count, err)
-	}
+	count(t, db, 4, `SELECT count(*) FROM message_resources WHERE session=?`, dest)
 	q := askRequest{Intent: h.panel(second).ID, Target: "repair"}
 	_, rec, err := h.resolveAsk(q)
 	if err != nil || rec.Session != second {
 		t.Fatal(rec, err)
 	}
 	log("repair before maintenance", rec.Session)
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err = startMaintenance(tx, p, dest); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	const maintainer = cidOne
+	commit(t, db, func(tx *sql.Tx) error { return startMaintenance(tx, p, maintainer) })
 	_, rec, err = h.resolveAsk(q)
-	if err != nil || rec.Session != dest {
+	if err != nil || rec.Session != maintainer {
 		t.Fatal(rec, err)
 	}
 	log("repair after maintenance", rec.Session)

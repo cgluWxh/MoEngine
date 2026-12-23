@@ -15,16 +15,9 @@ func (h *hosts) workspaceAccess(ref instanceRef) bool {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	tabs, err := h.localResources(ref.session)
-	if err != nil {
-		return false
-	}
-	for _, t := range tabs {
-		if !t.Unavailable && (t.Resource == ref.resource || t.DefaultData && "app:"+t.ProjectID == ref.resource) {
-			return true
-		}
-	}
-	return false
+	allowed, err := h.sessionAccess(ref.session)
+	_, ok := allowed[ref.resource]
+	return err == nil && ok
 }
 
 type testInvitation struct {

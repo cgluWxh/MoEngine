@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>文本编辑器</title>
+    <link rel="stylesheet" href="/_moe/theme.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script src="./vendor/codemirror.js"></script>
+    <script type="module" src="./editor.js"></script>
+  </head>
+  <body class="text-editor">
+    <div class="text-controls">
+      <button id="position" title="跳转行" disabled>1:1</button>
+      <button id="search" title="搜索和替换" disabled>
+        <svg viewBox="0 0 24 24">
+          <circle cx="10" cy="10" r="7" />
+          <path d="m15 15 6 6" />
+        </svg>
+      </button>
+      <button id="undo" title="撤销" disabled>
+        <svg viewBox="0 0 24 24"><path d="M3 11h12a5 5 0 0 1 0 10H9M9 5l-6 6 6 6" /></svg>
+      </button>
+      <button id="redo" title="重做" disabled>
+        <svg viewBox="0 0 24 24"><path d="M21 11H9a5 5 0 0 0 0 10h6M15 5l6 6-6 6" /></svg>
+      </button>
+      <button id="wrap" title="自动换行">
+        <svg viewBox="0 0 24 24">
+          <path d="M3 5h18M3 11h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 17h4" />
+        </svg>
+      </button>
+      <button id="reload" title="重新读取磁盘文件">
+        <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7" /></svg>
+      </button>
+      <button id="save" title="保存 (Ctrl/⌘+S)" disabled>保存</button>
+    </div>
+    <div role="alert" id="error"></div>
+    <div role="status" id="warning"></div>
+    <div id="editor" class="text-mount"></div>
+  </body>
+</html>

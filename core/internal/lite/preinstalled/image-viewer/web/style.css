@@ -1,0 +1,63 @@
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--surface);
+  color: var(--ink);
+  font: 13px var(--moe-sans);
+}
+button {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover {
+  background: var(--bg);
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 0;
+}
+.controls span {
+  min-width: 46px;
+  text-align: center;
+}
+#error {
+  margin: 4px;
+  color: var(--danger);
+}
+#error:empty {
+  display: none;
+}
+#stage {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+#stage:active {
+  cursor: grabbing;
+}
+#stage img {
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+}

@@ -27,7 +27,7 @@ func TestMediaLinksAndWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	const child = "00000000-0000-4000-a000-000000000055"
-	if _, err = ensureScope(tx, testID, "Study", dir); err != nil {
+	if err = createWork(tx, testID, "Study", dir, "general", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err = addMember(tx, testID, child, "general", dir, ""); err != nil {
@@ -92,8 +92,7 @@ func TestMediaLinksAndWorkspace(t *testing.T) {
 			mux.ServeHTTP(w, r)
 		} else {
 			r.URL.RawQuery = ""
-			r.SetPathValue("id", res)
-			h.document(w, r)
+			serveDocument(w, r, tab)
 		}
 		if w.Code != 206 || w.Body.String() != "2345" || w.Header().Get("Content-Type") != "video/mp4" || w.Header().Get("Content-Disposition") != "" {
 			t.Fatal(w)

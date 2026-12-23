@@ -1,6 +1,7 @@
 package lite
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -8,8 +9,8 @@ import (
 	"strings"
 )
 
-const imageViewer = "builtin:image"
-const mediaPlayer = "builtin:media"
+const imageViewer = "image-viewer"
+const mediaPlayer = "media-player"
 
 var mediaTypes = map[string]string{
 	".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac", ".weba": "audio/webm",
@@ -73,19 +74,29 @@ func (c *chat) openLink(w http.ResponseWriter, r *http.Request) {
 	h.bindFile(w, q.Session, t)
 }
 
-// Caller holds h.mu. Keep the scope of the initiating conversation even if another
-// workspace already has this path open.
+// Caller holds h.mu. A file opened from a member conversation belongs to its
+// work even if another one already has the path open. From a draft or external
+// history it is only an independent record; viewing is not joining.
 func (h *hosts) bindFile(w http.ResponseWriter, session string, t presentation) {
+	scope, err := memberScope(h.store.db, session)
+	if errors.Is(err, errNotMember) {
+		scope, session, err = "", "", nil
+	}
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	h.openUse(w, scope, session, t)
+}
+
+func (h *hosts) openUse(w http.ResponseWriter, scope, origin string, t presentation) {
 	tx, err := h.store.db.Begin()
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	defer tx.Rollback()
-	var resource string
-	if err = recordShow(tx, session, "", t, false); err == nil {
-		err = tx.QueryRow(`SELECT resource FROM presentation_intents WHERE id=?`, t.ID).Scan(&resource)
-	}
+	usage, err := h.recordUse(tx, scope, origin, t, false)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -93,14 +104,9 @@ func (h *hosts) bindFile(w http.ResponseWriter, session string, t presentation) 
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	// The initiating picker selects this resource explicitly. Other devices
-	// should see the association, not an invitation to switch tabs.
-	if h.directed == nil {
-		h.directed = make(map[string]string)
-	}
-	h.directed[resource] = t.ID
+	h.markDirected(usage, t.ID)
 	h.revision++
-	respond(w, map[string]string{"resource": resource})
+	respond(w, map[string]string{"resource": usage})
 }
 
 // Only call after openLocal has admitted this relative path.

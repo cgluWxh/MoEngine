@@ -11,7 +11,7 @@ func TestHandoffProjectDocs(t *testing.T) {
 	p := project{Dir: t.TempDir()}
 	check := func(dev, discussion string) {
 		t.Helper()
-		for _, c := range []struct{ prompt, want string }{{developmentPrompt(p), dev}, {discussionPrompt(p), discussion}, {reusePrompt(p), ""}} {
+		for _, c := range []struct{ prompt, want string }{{developmentPrompt(p), dev}, {discussionPrompt(p, "res_quiz"), discussion}} {
 			for _, name := range []string{"AGENTS.md", "CLAUDE.md", "APP_USAGE_CONTEXT.md"} {
 				if strings.Contains(c.prompt, name) != strings.Contains(c.want, name) || strings.Contains(c.prompt, "private document body") {
 					t.Fatalf("want references %q, got %s", c.want, c.prompt)

@@ -32,17 +32,7 @@
 .workspace-history [role='alert'] {
   color: var(--danger);
 }
-.app-panel {
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  border-left: 1px solid var(--line);
-  background: var(--bg);
-}
-.app-panel > header,
-.chat-tabs {
+.panel-bar {
   display: flex;
   gap: 7px;
   align-items: center;
@@ -83,121 +73,14 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.tab-content:not([hidden]) {
+.tab-content {
   display: flex;
-  flex: 1;
   flex-direction: column;
-  min-height: 0;
-}
-.tab-content[hidden] {
-  display: none;
-}
-.panel-doc {
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
-  background: var(--surface);
-  padding: 8px 16px 36px;
-  container-type: inline-size;
-  overscroll-behavior: contain;
-}
-.doc-actions {
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  pointer-events: none;
-}
-.doc-actions :is(button, p) {
-  pointer-events: auto;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 5px 10px;
-  font-size: 13px;
-}
-.doc-actions p {
-  color: var(--danger);
-}
-.doc-editor .milkdown {
-  --crepe-color-background: var(--surface);
-  --crepe-color-on-background: var(--ink);
-  --crepe-color-surface: var(--surface-2);
-  --crepe-color-on-surface: var(--ink);
-  --crepe-color-primary: var(--brand-strong);
-  --crepe-color-outline: var(--line-strong);
-  --crepe-color-inline-code: var(--ink);
-  --crepe-font-title: var(--font-sans, system-ui, sans-serif);
-  --crepe-font-default: var(--crepe-font-title);
-  --crepe-font-code: var(--font-mono);
-  max-width: 800px;
-  margin: auto;
-  font-family: inherit;
-}
-.doc-editor .milkdown .ProseMirror.editor {
-  padding: 8px 0;
-  min-height: 55dvh;
-  outline: none;
-}
-.doc-editor .milkdown .ProseMirror p {
-  padding: 0;
-  line-height: inherit;
-}
-.doc-editor .milkdown .ProseMirror :is(li, td, th) p {
-  margin: 0;
-}
-.doc-editor .milkdown .ProseMirror li {
-  margin: 0.23em 0;
-}
-.doc-editor .milkdown .ProseMirror blockquote:before {
-  display: none;
-}
-.doc-editor[data-source] :is(.milkdown-block-handle, .milkdown-toolbar, .milkdown-slash-menu) {
-  display: none;
-}
-.doc-editor .milkdown .milkdown-code-block {
-  margin: 0.75em 0;
-  border-radius: 14px;
-  font-size: 14px;
-}
-.doc-editor[data-source] .milkdown .milkdown-code-block:has(.preview .katex) {
-  background: transparent;
-  border: 0;
-  padding: 0;
-}
-.doc-editor[data-source] .milkdown-code-block:has(.preview .katex) .tools {
-  display: none;
-}
-.doc-editor .milkdown .cm-content {
-  font-family: var(--font-mono);
-  line-height: 1.65;
-}
-@container (min-width: 500px) {
-  .doc-editor {
-    padding: 0 20px;
-  }
-}
-.panel-doc img {
-  max-width: 100%;
-  height: auto;
-  border-radius: 8px;
-}
-.panel-doc .milkdown-image-block > .image-wrapper {
-  max-width: 100%;
   min-width: 0;
-}
-.panel-doc .milkdown-image-block > .image-wrapper img {
   min-height: 0;
-  object-fit: contain;
+  background: var(--bg);
 }
-.panel-doc pre {
-  overflow: auto;
-}
-.app-panel iframe {
+.tab-content iframe {
   width: 100%;
   min-height: 0;
   flex: 1;
@@ -207,7 +90,7 @@
 .panel-divider {
   position: absolute;
   z-index: 3;
-  inset: 0 auto 0 -6px;
+  inset: 0 calc(var(--panel-width) - 6px) 0 auto;
   width: 12px;
   touch-action: none;
   cursor: col-resize;
@@ -239,10 +122,10 @@
   inset: 0 0 0 auto;
 }
 @media (min-width: 761px) {
-  .z-chat.split.lists-left .sessions {
+  .z-chat:not([data-single]).lists-left .sessions {
     max-width: calc(100% - var(--panel-width));
   }
-  .z-chat.split.lists-right .sessions {
+  .z-chat:not([data-single]).lists-right .sessions {
     max-width: var(--panel-width);
   }
 }
@@ -256,18 +139,47 @@
   gap: 10px;
   padding: 9px 12px;
 }
-.related-actions > strong,
-.related-actions > small {
-  padding: 4px 12px;
-  overflow-wrap: anywhere;
-}
-.related-actions > small {
-  color: var(--muted);
-}
 .related-actions > div {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+.related-chats {
+  display: grid;
+  gap: 3px;
+}
+.zergit .related-chats > button {
+  justify-content: flex-start;
+  text-align: left;
+  gap: 10px;
+  padding: 9px 12px;
+}
+.related-actions > button {
+  text-align: left;
+}
+:is(.related-actions, .related-chats) > button svg {
+  flex: none;
+}
+:is(.related-actions, .related-chats) > button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:is(.related-actions, .related-chats) small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+:is(.related-actions, .related-chats) h3,
+.related-chats p {
+  padding: 2px 12px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tool-actions {
+  margin-top: 6px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-strong);
 }
 .sessions.library:has(.related-actions) {
   overflow-y: auto;
@@ -291,6 +203,47 @@
 .library-row > button:first-child {
   min-width: 0;
   flex: 1;
+}
+.z-dialog.resource-note[open] {
+  height: fit-content;
+}
+.library-items summary {
+  padding: 4px 12px 8px 40px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.resource-note p {
+  color: var(--ink-soft);
+}
+.resource-note strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.resource-note textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  resize: none;
+}
+.resource-note footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 760px) {
+  .z-dialog.resource-note[open] {
+    height: 100dvh;
+  }
+  .resource-note textarea {
+    font-size: 16px;
+  }
 }
 .app-more {
   z-index: 100;
@@ -413,31 +366,44 @@
   }
 }
 
+/* Two sides, one parent. A tab is placed by its data-side alone, so moving it
+   never touches the DOM node that holds a running view. */
 .z-chat {
   position: relative;
   overflow: hidden;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, var(--panel-width));
 }
-.z-chat.chat > .app-panel,
-.z-chat.app > .conversation,
-.z-chat.app .panel-divider {
-  display: none;
+.z-chat[data-single] {
+  grid-template-columns: minmax(0, 1fr);
 }
-.z-chat.app > .app-panel {
-  flex: 1;
-  border: 0;
+.z-chat > [data-side] {
+  grid-area: 2 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+.z-chat > .panel-bar {
+  grid-row: 1;
+}
+.z-chat:not([data-single]) > [data-side='right'] {
+  grid-column: 2;
+  border-left: 1px solid var(--line);
+}
+.z-chat > .bench-home {
+  grid-area: 1 / 1 / 3 / 2;
+}
+/* Covered views keep their real size and scroll position. Outside the viewport
+   the browser may still throttle them. */
+.z-chat > [data-off] {
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-200vw);
 }
 @media (max-width: 760px) {
-  .z-chat.split > .conversation,
-  .panel-divider,
   .zergit .expand-panel {
     display: none;
   }
-  .z-chat.split > .app-panel {
-    flex: 1;
-    border: 0;
-  }
-  .app-panel > header,
-  .chat-tabs {
+  .panel-bar {
     padding: 0 6px;
     height: 42px;
     gap: 2px;

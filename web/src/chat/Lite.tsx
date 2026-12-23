@@ -91,7 +91,7 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
           }
         }}
       >
-        <Plus size={16} />
+        <Plus size={14} />
       </button>
     )
   }
@@ -214,8 +214,8 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
                       {displayPath(s.cwd || data.directory, data.home)}
                     </small>
                   </button>
-                  {!header.length && discussion(s)}
                   <div>
+                    {!header.length && discussion(s)}
                     {s.canRename && (
                       <button
                         title="重命名对话"
@@ -339,9 +339,9 @@ export default function Lite({ core }: { core?: string }) {
   function toolbar(mobile: boolean) {
     return (
       <>
-        {(['apps', 'chat'] as const).map((side) => {
+        {(['chat', 'apps'] as const).map((side) => {
           const Icon = side === 'apps' ? Boxes : MessageSquare
-          const label = side === 'apps' ? '资源库' : '对话'
+          const label = side === 'apps' ? '资源' : '对话'
           const expanded = surface?.menu === side
           const active = mobile ? surface?.visible === side : expanded
           return (

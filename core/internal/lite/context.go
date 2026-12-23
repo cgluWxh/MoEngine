@@ -46,21 +46,16 @@ func (h *hosts) currentInstance(ctx context.Context, ref instanceRef) (string, b
 		return h.liveContext(ctx, ref.session, ref.page, items, &instanceQuery{ref: ref})[ref.resource], false
 	}
 	h.mu.Lock()
-	tabs, err := h.localResources(ref.session)
+	allowed, err := h.sessionAccess(ref.session)
 	h.mu.Unlock()
-	if err != nil {
+	t, ok := allowed[ref.resource]
+	if err != nil || !ok {
 		return "", false
 	}
-	for _, t := range tabs {
-		if t.Unavailable || (t.Resource != ref.resource && !(t.DefaultData && "app:"+t.ProjectID == ref.resource)) {
-			continue
-		}
-		items := []contextResource{{title: t.Title, handler: t.Handler, keys: []string{ref.resource}}}
-		target := instanceQuery{ref: ref}
-		text := h.liveContext(ctx, ref.session, ref.page, items, &target)[ref.resource]
-		return text, text != "" && target.replaced
-	}
-	return "", false
+	items := []contextResource{{title: t.Title, handler: t.Handler, keys: []string{ref.resource}}}
+	target := instanceQuery{ref: ref}
+	text := h.liveContext(ctx, ref.session, ref.page, items, &target)[ref.resource]
+	return text, text != "" && target.replaced
 }
 
 type instanceQuery struct {

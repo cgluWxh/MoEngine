@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -13,72 +14,201 @@ import { X, Quote, Reply } from 'lucide-react'
 import { pastedPart, pasteStats, pasteSize, pasteLimit, type Attachment } from './attachments'
 import { Code } from './Code'
 import { isSendKey } from './sendKey'
-import { quoteMarkdown, copyChatSelection } from './selectionMarkdown'
+import { clearSelection, readSelection } from './shared'
+import { message } from './client'
+import { toast } from '@/ui/toast'
+import { chatMarkdown, copyChatSelection } from './selectionMarkdown'
 import './composer.css'
 
 type Sink = (a: Attachment) => void
-type Slots = {
-  discuss?: Sink
-  chat?: Sink
-  floating?: Sink
-  focus: 'chat' | 'floating'
-  chatTitle?: string
+// Where selected material came from. A chat's own text stays with that chat; a
+// resource asks for a recommendation instead of using whichever chat is visible.
+type From = { session?: string; resource?: string }
+export type QuoteRoute = {
+  recommend: (resource: string) => {
+    value: string // Empty means a new discussion.
+    options: { value: string; label: string }[]
+  }
+  open: (session: string) => void
+  discuss: (resource: string, a: Attachment) => void
 }
-const Quotes = createContext<Slots>({ focus: 'chat' })
-export function useQuoteTarget(floating: boolean, receive?: Sink, title?: string) {
-  const slots = useContext(Quotes),
-    key = floating ? 'floating' : 'chat'
+type FrameSelection = {
+  instance: string
+  dismiss?: boolean
+  first?: DOMRectInit
+  last?: DOMRectInit
+  backwards?: boolean
+}
+type OfferSelection = (
+  frame: HTMLIFrameElement,
+  resource: string,
+  title: string,
+  selection?: FrameSelection,
+) => void
+type Slots = {
+  chats: Map<string, Sink>
+  titles: Map<string, string>
+  waiting: Map<string, Attachment[]>
+  floating?: Sink
+  offer?: OfferSelection
+  focus: 'chat' | 'floating'
+  route: QuoteRoute
+}
+const createSlots = (route: QuoteRoute): Slots => ({
+  chats: new Map(),
+  titles: new Map(),
+  waiting: new Map(),
+  focus: 'chat',
+  route,
+})
+const none: QuoteRoute = {
+  recommend: () => ({ value: '', options: [] }),
+  open: () => {},
+  discuss: () => {},
+}
+const Quotes = createContext<Slots>(createSlots(none))
+export function useQuoteTarget(floating: boolean, receive?: Sink, session = '', title = '') {
+  const slots = useContext(Quotes)
   useLayoutEffect(() => {
-    slots[key] = receive
-    if (!floating) slots.chatTitle = title
-    return () => {
-      delete slots[key]
+    if (floating) {
+      slots.floating = receive
+      return () => {
+        delete slots.floating
+      }
     }
-  }, [receive, title, slots, key, floating])
+    if (!session) return
+    slots.titles.set(session, title)
+    if (!receive) return
+    slots.chats.set(session, receive)
+    return () => {
+      slots.chats.delete(session)
+    }
+  }, [receive, session, title, slots, floating])
+  // Material chosen for a chat that was not open yet. One per render: the next
+  // receiver already includes the previous card.
+  useEffect(() => {
+    if (floating || !receive) return
+    const next = slots.waiting.get(session)?.shift()
+    if (next) receive(next)
+    else slots.waiting.delete(session)
+  })
   useLayoutEffect(() => {
-    if (floating) slots.focus = 'floating'
+    if (!floating) return
+    slots.focus = 'floating'
+    return () => {
+      slots.focus = 'chat'
+    }
   }, [floating, slots])
   return () => {
-    slots.focus = key
+    slots.focus = floating ? 'floating' : 'chat'
   }
 }
 export function useQuote() {
   const slots = useContext(Quotes)
-  return (text: string, source?: string) => deliver(slots, { text, source })
+  return (a: Attachment, from: From) => deliver(slots, a, from)
 }
-function deliver(slots: Slots, a: Attachment) {
-  const floating = slots.floating && (slots.focus === 'floating' || !slots.chat)
-  if (floating && slots.floating)
-    slots.floating({
-      ...a,
-      source: a.source || (slots.chatTitle ? `来自《${slots.chatTitle}》` : undefined),
-    })
-  else (slots.chat ?? slots.discuss)?.(a)
+// Apps that hand over their selections use the same popup as chat text.
+export function useFrameSelection() {
+  const slots = useContext(Quotes)
+  return useCallback<OfferSelection>((...args) => slots.offer?.(...args), [slots])
+}
+function deliver(slots: Slots, a: Attachment, from: From, chosen?: string) {
+  if (slots.floating && slots.focus === 'floating') {
+    const title = from.session && slots.titles.get(from.session)
+    return slots.floating({ ...a, source: a.source || (title ? `来自《${title}》` : undefined) })
+  }
+  const { route } = slots
+  const target =
+    chosen ?? from.session ?? (from.resource ? route.recommend(from.resource).value : '')
+  if (!target) {
+    if (from.resource) route.discuss(from.resource, a)
+    return
+  }
+  const sink = slots.chats.get(target)
+  if (sink) return sink(a)
+  slots.waiting.set(target, [...(slots.waiting.get(target) ?? []), a])
+  route.open(target)
 }
 export function QuoteLayer({
   children,
   enterSends,
-  discuss,
+  route,
 }: {
   children: ReactNode
   enterSends?: boolean
-  discuss?: Sink
+  route: QuoteRoute
 }) {
-  const [slots] = useState<Slots>(() => ({ focus: 'chat' }))
+  const [slots] = useState<Slots>(() => createSlots(route))
   useLayoutEffect(() => {
-    slots.discuss = discuss
-  }, [slots, discuss])
+    slots.route = route
+  })
   const [selection, set] = useState<{
     text: string
     range?: Range
     source?: string
+    from: From
+    // Fixed when the text is selected. Later layout changes do not redirect it.
+    target?: string
+    options: { value: string; label: string }[]
     first: DOMRect
     last: DOMRect
     backwards: boolean
     reply?: string
+    // Text stays in the app until the person quotes it.
+    frame?: { element: HTMLIFrameElement; instance: string; title: string }
   }>()
+  // Using the popup can collapse a selection in another frame, notably on touch.
+  const held = useRef(false)
   const editing = selection?.reply !== undefined
   const popup = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    slots.offer = (element, resource, title, next) => {
+      if (editing) return
+      const box = element.getBoundingClientRect()
+      const rect = (r?: DOMRectInit) =>
+        r && [r.x, r.y, r.width, r.height].every(Number.isFinite)
+          ? new DOMRect(box.x + r.x!, box.y + r.y!, r.width, r.height)
+          : undefined
+      const first = rect(next?.first),
+        last = rect(next?.last)
+      if (!next || !first || !last || element.closest('[data-off]')) {
+        if (next && !next.dismiss && held.current) return
+        return set((old) => (old?.frame?.element === element ? undefined : old))
+      }
+      held.current = false
+      const { value, options } = route.recommend(resource)
+      set({
+        text: '',
+        from: { resource },
+        target: value,
+        options,
+        first,
+        last,
+        backwards: next.backwards === true,
+        frame: { element, instance: next.instance, title },
+      })
+    }
+    return () => {
+      delete slots.offer
+    }
+  })
+  const owner = selection?.frame?.element
+  useEffect(() => {
+    if (!owner || editing) return
+    const close = () => set(undefined)
+    // Covering or moving the tab leaves the popup without its text.
+    const observer = new MutationObserver(close)
+    const tab = owner.closest('.tab-content')
+    if (tab) observer.observe(tab, { attributes: true })
+    function outside(e: Event) {
+      if (!(e.target instanceof Node && popup.current?.contains(e.target))) close()
+    }
+    document.addEventListener('pointerdown', outside, true)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('pointerdown', outside, true)
+    }
+  }, [owner, editing])
   useLayoutEffect(() => {
     const el = popup.current
     if (!el || !selection) return
@@ -128,17 +258,11 @@ export function QuoteLayer({
         text = s?.toString().trim(),
         node = s?.anchorNode
       const root = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(
-        '.turn-text,.doc-editor[data-source],.pdf-sheet[data-source]',
+        '.turn-text',
       )
-      if (
-        !s ||
-        !text ||
-        !s.rangeCount ||
-        !root?.contains(s.focusNode) ||
-        (!slots.chat && !slots.floating && !discuss)
-      ) {
+      if (!s || !text || !s.rangeCount || !root?.contains(s.focusNode)) {
         previous = undefined
-        set(undefined)
+        set((old) => (old?.frame ? old : undefined))
         return
       }
       const range = s.getRangeAt(0)
@@ -158,9 +282,17 @@ export function QuoteLayer({
       const first = rects[0],
         last = rects.at(-1)
       if (!first || !last) return set(undefined)
+      const from: From = {
+        session: root.closest<HTMLElement>('[data-session]')?.dataset.session,
+        resource: root.closest<HTMLElement>('[data-resource]')?.dataset.resource,
+      }
+      const advice = from.resource ? slots.route.recommend(from.resource) : undefined
       set({
         text,
         range: previous,
+        from,
+        target: advice?.value,
+        options: advice?.options ?? [],
         source: root.dataset.source,
         first,
         last,
@@ -169,7 +301,8 @@ export function QuoteLayer({
     }
     function dismiss(e: Event) {
       if (e.target instanceof Element && e.target.closest('.quote-popup')) return
-      if (!editing) set(undefined)
+      // Scrolling the workbench does not move text inside an app.
+      if (!editing) set((old) => (old?.frame ? old : undefined))
     }
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape') set(undefined)
@@ -184,22 +317,63 @@ export function QuoteLayer({
       document.removeEventListener('scroll', dismiss, true)
       document.removeEventListener('keydown', key)
     }
-  }, [editing, slots, discuss])
-  function attach() {
-    if (!selection) return
-    const { text, source, reply } = selection
-    const markdown = selection.range && quoteMarkdown(selection.range)
-    const part = { text: markdown || text, source, reply: reply?.trim() }
-    if (discuss && !slots.chat && !slots.floating) discuss(part)
-    else deliver(slots, part)
-    set(undefined)
-    window.getSelection()?.removeAllRanges()
+  }, [editing, slots])
+  async function read() {
+    const { text, source, range, frame } = selection!
+    if (!frame || text) return { text: (range && chatMarkdown(range)) || text, source }
+    const { text: quoted, location } = await readSelection(frame.instance)
+    const from = `来自《${frame.title}》`
+    // Page labels read as one phrase, and keep their own prompt format.
+    const joined = /^第 .+ 页$/.test(location) ? from + location : from + ' · ' + location
+    return { text: quoted, source: location ? joined : from }
   }
+  async function attach() {
+    if (!selection) return
+    const { reply, from, target, frame } = selection
+    try {
+      deliver(slots, { ...(await read()), reply: reply?.trim() }, from, target)
+      if (frame) clearSelection(frame.instance)
+      else window.getSelection()?.removeAllRanges()
+    } catch (e) {
+      toast(message(e))
+    }
+    set(undefined)
+  }
+  async function respond() {
+    if (!selection) return
+    try {
+      set({ ...selection, ...(await read()), range: undefined, reply: '' })
+    } catch (e) {
+      toast(message(e))
+      set(undefined)
+    }
+  }
+  const destination =
+    slots.floating && slots.focus === 'floating' ? (
+      <small>浮窗</small>
+    ) : selection?.target !== undefined ? (
+      <select
+        aria-label="发送到"
+        value={selection.target}
+        onChange={(e) => set({ ...selection, target: e.target.value })}
+      >
+        {selection.options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    ) : null
   return (
     <Quotes.Provider value={slots}>
       {children}
       {selection && (
-        <div className="quote-popup" data-editing={editing || undefined} ref={popup}>
+        <div
+          className="quote-popup"
+          data-editing={editing || undefined}
+          ref={popup}
+          onPointerDown={() => (held.current = true)}
+        >
           {editing ? (
             <div>
               <small>{selection.text.slice(0, 70)}</small>
@@ -221,6 +395,7 @@ export function QuoteLayer({
                   }
                 }}
               />
+              {destination}
               <button onClick={() => set(undefined)}>取消</button>
               <button className="z-primary" onClick={attach}>
                 添加回复
@@ -232,21 +407,11 @@ export function QuoteLayer({
                 <Quote size={14} />
                 引用
               </button>
-              <button
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() =>
-                  set({
-                    ...selection,
-                    text: (selection.range && quoteMarkdown(selection.range)) || selection.text,
-                    range: undefined,
-                    reply: '',
-                  })
-                }
-              >
+              <button onMouseDown={(e) => e.preventDefault()} onClick={respond}>
                 <Reply size={14} />
                 回复
               </button>
-              {slots.floating && <small>{slots.focus === 'floating' ? '浮窗' : '对话'}</small>}
+              {destination}
             </>
           )}
         </div>

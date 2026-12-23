@@ -68,10 +68,20 @@ test('quotes and multiline replies survive text history without consuming the bo
     { text: '2', source: '来自《notes.md》' },
   ]
   expect(draftParts(pack(parts))).toEqual(parts)
-  expect(draftParts('legacy')).toEqual([{ text: 'legacy' }])
   for (const body of ['', '> body\n\n---\n\nmore'])
     expect(parseMessage(serialize(parts, body))).toEqual({ parts, body })
   expect(serialize([], 'hello')).toBe('hello')
+})
+test('app selection labels survive the prompt format', () => {
+  for (const [source, prompt] of [
+    ['来自《a.pdf》第 3 页', 'PDF selection (page 3): a.pdf'],
+    ['来自《a.pdf》第 3–4 页', 'PDF selection (page 3–4): a.pdf'],
+    ['来自《a.typ》 · L12–18（未保存）', 'Selection (L12–18（未保存）): a.typ'],
+  ]) {
+    const text = serialize([{ text: 'quoted', source }], 'why')
+    expect(text).toContain(`[${prompt}]`)
+    expect(parseMessage(text).parts).toEqual([{ text: 'quoted', source }])
+  }
 })
 test('uploaded paths survive mixed quotes and drafts', () => {
   const parts = [

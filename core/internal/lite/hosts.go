@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -75,18 +77,14 @@ type presentation struct {
 	Name             string `json:"name"`
 	Title            string `json:"title"`
 	AppID            string `json:"appId"`
-	Markdown         bool   `json:"markdown,omitempty"`
 	Handler          string `json:"handler,omitempty"`
 	FileKey          string `json:"fileKey,omitempty"`
-	DiscussionDir    string `json:"discussionDir,omitempty"`
 	Single           bool   `json:"single,omitempty"`
 	Directed         bool   `json:"directed,omitempty"`
-	Closed           bool   `json:"closed,omitempty"`
 	Root             string `json:"root,omitempty"`
 	Resource         string `json:"resource"`
 	ResourceID       string `json:"resourceId,omitempty"`
 	ReferenceVersion string `json:"referenceVersion,omitempty"`
-	SourceKey        string `json:"sourceKey,omitempty"`
 	Seq              int64  `json:"seq"`
 	Refresh          bool   `json:"refresh,omitempty"`
 	Unavailable      bool   `json:"unavailable,omitempty"`
@@ -102,6 +100,7 @@ type presentation struct {
 }
 
 type grant struct {
+	document           *presentation
 	name, root, dataID string
 	cookie             string
 	tickets            map[string]time.Time
@@ -109,6 +108,7 @@ type grant struct {
 	cancel             context.CancelFunc
 }
 type hosts struct {
+	watches      documentWatches
 	states       *stateRouter
 	directed     map[string]string // resource -> latest directed invitation, no browser identity
 	bridge       *hosted
@@ -132,13 +132,9 @@ func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.St
 	var favorites map[string]bool
 	m.get("favoriteApps", &favorites)
 	if favorites == nil {
-		var archived map[string]bool
-		m.get("archivedApps", &archived)
 		favorites = map[string]bool{}
 		for _, p := range h.projects {
-			if !archived[p.id()] {
-				favorites[p.id()] = true
-			}
+			favorites[p.id()] = true
 		}
 		if err := m.put("favoriteApps", favorites); err != nil {
 			slog.Warn("初始化应用收藏失败", "error", err)
@@ -150,14 +146,10 @@ func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.St
 	mux.HandleFunc("POST /api/chat/files/open", h.openNode)
 	mux.HandleFunc("POST /api/chat/files/upload", h.nodeUpload)
 	mux.HandleFunc("GET /api/chat/download", h.nodeDownload)
-	mux.HandleFunc("GET /api/lite/workspaces/{session}", h.workbench)
-	mux.HandleFunc("POST /api/lite/workspaces/{session}/members", h.member)
-	mux.HandleFunc("POST /api/lite/apps/{name}/members", h.member)
-	mux.HandleFunc("PATCH /api/lite/workspaces/{session}", h.member)
-	mux.HandleFunc("GET /api/lite/document/{id}", h.document)
-	mux.HandleFunc("PUT /api/lite/document/{id}", h.document)
-	mux.HandleFunc("DELETE /api/lite/tabs/{id}", h.legacyTab)
-	mux.HandleFunc("POST /api/lite/sessions/{session}/reopen/{asset}", h.legacyTab)
+	mux.HandleFunc("GET /api/lite/workspaces/{scope}", h.workspaceInfo)
+	mux.HandleFunc("PATCH /api/lite/workspaces/{scope}", h.workspaceInfo)
+	mux.HandleFunc("POST /api/lite/discussions", h.discussionDraft)
+	mux.HandleFunc("GET /api/lite/resources/{id}", h.resourceDetails)
 	mux.HandleFunc("GET /api/lite/apps", h.list)
 	mux.HandleFunc("GET /api/lite/library", h.library)
 	mux.HandleFunc("PUT /api/lite/apps/{name}/favorite", h.favoriteApp)
@@ -175,17 +167,8 @@ func (h *hosts) presentWith(session, name string, refresh bool, handler string) 
 	return h.presentRequest(session, name, refresh, handler, nil)
 }
 func (h *hosts) presentRequest(session, name string, refresh bool, handler string, target *showTarget) error {
-	if name == pdfReader {
-		return errors.New("内置 PDF 阅读器不能单独启动，请打开 .pdf 文件")
-	}
-	if name == markdownEditor {
-		return errors.New("内置 Markdown 编辑器不能单独启动，请打开 .md 或 .markdown 文件")
-	}
-	if name == imageViewer || name == mediaPlayer {
-		return errors.New("Open a supported media file, not the built-in viewer itself.")
-	}
-	if name == textEditor || handler == textEditor && binaryViewer(fileHandler(name)) || handler != "" && handler != textEditor && handler != fileHandler(name) {
-		return errors.New("所选打开方式不可用或不支持此文件")
+	if name == textEditor || name == markdownEditor || binaryViewer(name) {
+		return errors.New("请指定要打开的文件")
 	}
 	if !validID.MatchString(session) {
 		return errors.New("请指定有效的 --session UUID，或在 Lite 对话中执行")
@@ -197,6 +180,14 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	db := h.store.db
+	scope, err := memberScope(db, session)
+	if err != nil {
+		return err
+	}
+	handler, editor := h.opener(handler)
+	if handler == textEditor && binaryViewer(fileHandler(name)) || handler != "" && handler != textEditor && handler != fileHandler(name) {
+		return errors.New("所选打开方式不可用或不支持此文件")
+	}
 	if filepath.IsAbs(name) && handler == "" && appSource(name) {
 		var err error
 		name, err = h.showSource(name)
@@ -206,12 +197,9 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 	}
 	var data string
 	if p, ok := h.projects[name]; ok && handler == "" {
-		route, e := h.useRoute(session, p, "")
+		route, e := h.route(session, p)
 		if e != nil {
 			return e
-		}
-		if route.pending {
-			return needUse
 		}
 		if route.bound {
 			root = route.root
@@ -219,6 +207,9 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 		data = route.data
 	}
 	tab, err := h.presentationWith(root, name, handler)
+	if editor != "" {
+		tab.Editor = editor
+	}
 	if err == nil && data != "" {
 		tab.dataID = data
 		tab.AppID = dataSite(h.projects[name], tab.Root, data)
@@ -240,13 +231,10 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 				}
 			}
 		}
-		if target.stream == nil {
-			target = nil // Record an undirected presentation for offline callers.
-		}
 	}
-	// Readers revalidate visible documents themselves. Don't replace the
-	// presentation or create an invitation just to acknowledge a rebuild.
-	if refresh && tab.Handler != "" {
+	// A document refresh can fill existing notes, but never creates a presentation.
+	documentRefresh := refresh && tab.Handler != ""
+	if documentRefresh && (target == nil || target.description == "") {
 		return nil
 	}
 	tx, err := db.Begin()
@@ -254,31 +242,27 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 		return err
 	}
 	defer tx.Rollback()
-	if err = recordShow(tx, session, tab.project, tab, refresh); err != nil {
-		return err
-	}
-	if target != nil {
-		if err = tx.QueryRow(`SELECT resource FROM presentation_intents WHERE id=?`, tab.ID).Scan(&tab.Resource); err != nil {
+	if !documentRefresh {
+		if tab.Resource, err = h.recordUse(tx, scope, session, tab, refresh); err != nil {
 			return err
 		}
+	}
+	if target != nil {
 		target.tab = tab
+		if target.description != "" {
+			if err := target.describe(tx); err != nil {
+				return err
+			}
+		}
 	}
 	if err = tx.Commit(); err == nil {
-		if target != nil {
-			if h.directed == nil {
-				h.directed = make(map[string]string)
-			}
-			h.directed[tab.Resource] = tab.ID
+		if target != nil && target.stream != nil && !documentRefresh {
+			h.markDirected(tab.Resource, tab.ID)
 		}
 		h.revision++
 	}
 	return err
 }
-func (h *hosts) panel(session string) presentation {
-	latest, _, _ := h.snapshot(session)
-	return latest
-}
-
 func (h *hosts) favoriteApp(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		ProjectID string
@@ -338,7 +322,7 @@ func (h *hosts) register(dir string) (project, error) {
 	if mf.HasBackend() || mf.Static == "" {
 		return p, errors.New("目前只支持有 static 且没有 run 的应用，请先自行构建静态资源")
 	}
-	p = project{Name: mf.Name, Dir: dir, Title: mf.DisplayName(), Static: mf.Static, SPA: mf.SPA}
+	p = project{Name: mf.Name, Dir: dir, Title: mf.DisplayName(), Static: mf.Static, SPA: mf.SPA, Open: mf.Open}
 	root, err := p.root()
 	if err != nil {
 		return p, err
@@ -399,21 +383,30 @@ func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
 	defer h.mu.Unlock()
 	p, ok := h.projects[r.PathValue("name")]
 	root, site, dataID := p.Dir, p.host(), p.id()
+	asset := p.id()
+	var doc *presentation
 	if id := r.URL.Query().Get("tab"); id != "" {
 		t, found := h.findTab(id)
-		if !found || t.Handler != "" || t.Name != p.Name {
+		if found && t.Handler != "" && t.Editor == p.Name && openKinds[p.Open] == t.Handler {
+			doc = &t
+		} else if !found || t.Handler != "" || t.Name != p.Name {
 			http.NotFound(w, r)
 			return
 		}
 		if t.Root != "" {
 			root = t.Root
 		}
-		site = t.AppID + "." + host
-		if t.dataID != "" {
+		asset = t.AppID
+		site = asset + "." + host
+		if doc != nil {
+			// Keep each app and document root bound to its original grant.
+			sum := sha256.Sum256([]byte(p.id() + "\x00document\x00" + root + "\x00" + t.Name))
+			site = fmt.Sprintf("m-%x.%s", sum[:12], host)
+		} else if t.dataID != "" {
 			dataID = t.dataID
 		}
 	}
-	if !ok || (r.URL.Query().Has("appId") && r.URL.Query().Get("appId")+"."+host != site) {
+	if !ok || (r.URL.Query().Has("appId") && r.URL.Query().Get("appId") != asset) {
 		http.NotFound(w, r)
 		return
 	}
@@ -431,7 +424,7 @@ func (h *hosts) launch(w http.ResponseWriter, r *http.Request) {
 	g := h.grants[site]
 	if g == nil || g.ctx.Err() != nil {
 		ctx, cancel := context.WithCancel(login)
-		g = &grant{name: p.Name, root: root, dataID: dataID, ctx: ctx, cancel: cancel, tickets: make(map[string]time.Time)}
+		g = &grant{name: p.Name, root: root, dataID: dataID, ctx: ctx, cancel: cancel, tickets: make(map[string]time.Time), document: doc}
 		h.grants[site] = g
 	}
 	for key, until := range g.tickets {
@@ -549,9 +542,19 @@ func (h *hosts) serveApp(w http.ResponseWriter, r *http.Request, tunneled bool) 
 			http.NotFound(w, r)
 			return
 		}
-		serveLocal(w, r, g.root, strings.TrimPrefix(r.URL.Path, "/_moe/localfiles/"), false)
+		serveLocal(w, r, g.root, strings.TrimPrefix(r.URL.Path, "/_moe/localfiles/"))
+	case r.URL.Path == "/_moe/document" && g.document != nil:
+		if r.Method != "GET" && r.Method != "HEAD" && r.Method != "PUT" {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		serveDocument(w, r, *g.document)
 	case r.URL.Path == "/_moe/diagnostics.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		if d := g.document; d != nil {
+			info, _ := json.Marshal(map[string]any{"path": filepath.Join(d.Root, d.Name), "cwd": d.Root, "name": d.Name, "url": "/_moe/document", "writable": !binaryViewer(d.Handler)})
+			fmt.Fprintf(w, "window[Symbol.for('moe.document.v1')]=%s;\n", info)
+		}
 		_, _ = w.Write(frameDiagnosticsJS)
 		_, _ = w.Write(frameSharedJS)
 	case moeapi.IsClientPath(r.URL.Path):
@@ -565,6 +568,11 @@ func (h *hosts) serveApp(w http.ResponseWriter, r *http.Request, tunneled bool) 
 	case strings.HasPrefix(r.URL.Path, "/_moe/v1/"):
 		call := p.call(false)
 		call.App.ID = g.dataID
+		if d := g.document; d != nil && r.URL.Path == "/_moe/v1/events" && r.Method == "GET" {
+			events, stop := h.watches.subscribe(filepath.Join(d.Root, d.Name))
+			defer stop()
+			call.DocumentEvents = events
+		}
 		h.api.ServeMoe(w, r, call)
 	case strings.HasPrefix(r.URL.Path, "/_moe/"):
 		http.NotFound(w, r)
@@ -652,8 +660,9 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 			h.mu.Lock()
 			_, active := h.projects[p.Name]
 			if !active {
-				err := h.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_resources WHERE kind='app' AND locator=?)`, p.id()).Scan(&reused)
-				if err != nil {
+				_, err := h.projectResource(p)
+				reused = err == nil
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					h.mu.Unlock()
 					commandError(w, err.Error(), 500)
 					return
@@ -677,16 +686,20 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 	p, exists := h.projects[name]
 	var route dataRoute
 	var routeErr error
-	if exists {
-		route, routeErr = h.useRoute(r.Header.Get("X-Moe-Session"), p, "")
+	session, from := r.Header.Get("X-Moe-Session"), r.Header.Get("X-Moe-From")
+	if exists && from != "" {
+		// One explicit, read-only look at a referenced source. Never a binding.
+		if r.Method != "GET" && r.Method != "HEAD" {
+			routeErr = errors.New("--from 只能读取引用来源。需要写入时先用 moe use 选择数据空间")
+		} else {
+			route.data, routeErr = h.referencedData(session, p, from)
+		}
+	} else if exists {
+		route, routeErr = h.route(session, p)
 	}
 	h.mu.Unlock()
 	if routeErr != nil {
 		commandError(w, routeErr.Error(), 400)
-		return
-	}
-	if route.pending && r.Method != "GET" && r.Method != "HEAD" {
-		commandError(w, needUse.Error(), 409)
 		return
 	}
 	if !ok || !found || !exists {

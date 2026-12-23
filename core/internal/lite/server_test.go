@@ -19,7 +19,7 @@ func testRoutes(t *testing.T, home string) *http.ServeMux {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	mux := http.NewServeMux()
-	stop := routes(ctx, mux, db, home, nil)
+	stop := routes(ctx, mux, db, home, &hosts{store: metadata{db, home}})
 	t.Cleanup(func() { cancel(); stop(); db.Close() })
 	return mux
 }

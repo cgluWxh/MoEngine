@@ -6,16 +6,17 @@ import {
   executeScript,
   useTests,
   readResources,
-  useSelectedResource,
+  attend,
+  retainAttention,
   acceptRefresh,
   consume,
   hasInitial,
   readState,
-  registerReader,
   stageRefresh,
   useSharedFrame,
   useStates,
 } from './shared'
+import type { Presentation } from './client'
 
 const cleanups: (() => void)[] = []
 vi.mock('react', () => ({
@@ -24,6 +25,7 @@ vi.mock('react', () => ({
 }))
 vi.mock('@/ui/toast', () => ({ toast: vi.fn() }))
 afterEach(() => {
+  retainAttention([])
   while (cleanups.length) cleanups.pop()!()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -38,20 +40,42 @@ const panel = {
   appId: 'site',
   refresh: true,
 }
-test('Milkdown saves expose read-only metadata once per related conversation', async () => {
+const origin = 'https://pid.localhost'
+// An app in an iframe that has registered shared state and answers reads.
+function connect(current: Presentation, read: () => object) {
+  const instance = crypto.randomUUID()
+  let version = 0
+  const win = {
+    postMessage: (m: { id: string; op: string }) =>
+      send({ op: 'reply', id: m.id, version, json: JSON.stringify(read()), writable: false }),
+  }
+  const ref = { current: { contentWindow: win } as unknown as HTMLIFrameElement }
+  function send(data: object) {
+    window.dispatchEvent(
+      Object.assign(new Event('message'), {
+        source: win,
+        origin,
+        data: { type: 'moe.state.v1', instance, ...data },
+      }),
+    )
+  }
+  useSharedFrame(ref, origin, current)
+  send({ op: 'ready' })
+  send({ op: 'registered' })
+  return { changed: () => send({ op: 'dirty', version: ++version }) }
+}
+test('document saves expose read-only metadata once per related conversation', async () => {
   vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('location', { origin: 'http://app.localhost' })
   const doc = {
     ...panel,
     name: 'notes.md',
-    markdown: true,
-    handler: 'builtin:markdown',
+    handler: 'markdown-editor',
     scope: 'group',
   }
   let saveCount = 0
-  const reader = registerReader(doc, () => ({ saveCount, dirty: false }), undefined, 'Milkdown')
-  cleanups.push(reader.close)
-  const pending = (session: string) => useStates(session, 'group', [doc])
+  const reader = connect(doc, () => ({ saveCount, dirty: false }))
+  const pending = (session: string) => useStates(session, new Set([doc.resource]))
   expect(pending('a')).toHaveLength(0)
   saveCount++
   reader.changed()
@@ -63,33 +87,47 @@ test('Milkdown saves expose read-only metadata once per related conversation', a
   expect(pending('b')).toHaveLength(1)
 })
 
-test('active metadata is frozen before reads, never adds a state or changes app JSON', async () => {
+test('active is the related resource a person last used, frozen before reads', async () => {
   vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('location', { origin: 'http://app.localhost' })
-  const docs = ['a', 'b'].map((resource) => ({ ...panel, resource, scope: 'group' }))
-  const readers = docs.map((doc) => registerReader(doc, () => ({ active: 'app data' })))
-  for (const reader of readers) cleanups.push(reader.close)
-  const pending = () => useStates('chat', 'group', docs)
-  useSelectedResource('b')
+  const allowed = new Set(['a', 'b'])
+  const readers = ['a', 'b', 'other'].map((resource) =>
+    connect({ ...panel, resource }, () => ({ active: 'app data' })),
+  )
+  const pending = () => useStates('chat', allowed)
+  const flags = async (...args: [boolean?]) =>
+    (await readResources(pending(), allowed, ...args)).map((r) => {
+      if (r.status === 'rejected') throw r.reason
+      return [r.value.active, r.value.activeAtQuery]
+    })
+  // Program updates are not attention, and attention alone is not a new state.
   readers[0].changed()
-  const one = await readResources(pending())
-  expect(one).toHaveLength(1)
-  expect(one[0]).toMatchObject({ value: { json: '{"active":"app data"}' } })
   readers[1].changed()
-  const sending = readResources(pending())
-  useSelectedResource('a')
-  const states = (await sending).map((r) => {
-    if (r.status === 'rejected') throw r.reason
-    return r.value
-  })
-  expect(states.map((s) => s.active)).toEqual([undefined, true])
-  const query = await readResources(pending(), true)
-  expect(query[0]).toMatchObject({ value: { activeAtQuery: true } })
-  consume('chat', states)
-  expect(pending()).toHaveLength(0)
+  expect(await flags()).toEqual([
+    [undefined, undefined],
+    [undefined, undefined],
+  ])
+  attend('b')
+  const sending = flags()
+  attend('a')
+  expect(await sending).toEqual([
+    [undefined, undefined],
+    [true, undefined],
+  ])
+  // An unrelated resource is neither revealed nor allowed to hide the related one.
+  attend('other')
+  expect(await flags(true)).toEqual([
+    [undefined, true],
+    [undefined, undefined],
+  ])
+  const [first] = await readResources(pending(), allowed)
+  expect(first).toMatchObject({ value: { json: '{"active":"app data"}' } })
+  retainAttention(['b', 'other'])
+  expect((await flags())[1][0]).toBe(true)
+  attend('a')
+  consume('chat', [{ instance: pending()[0].instance, version: 9 }])
+  expect(pending()).toHaveLength(1)
 })
-
-const origin = 'https://pid.localhost'
 
 test('test invitations cannot follow another tab, session, or replacement', async () => {
   vi.useFakeTimers()
@@ -158,7 +196,7 @@ function mount(id: string, reloaded = false) {
 
 test('only an actual workbench reload announces a clean replacement per conversation', () => {
   vi.stubGlobal('window', new EventTarget())
-  const pending = (session: string) => useStates(session, 'scope', [{ ...panel, scope: 'scope' }])
+  const pending = (session: string) => useStates(session, new Set([panel.resource]))
   for (const reloaded of [false, true]) {
     const app = mount(panel.id, reloaded)
     const message = { type: 'moe.state.v1', instance: crypto.randomUUID() }

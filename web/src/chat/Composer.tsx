@@ -10,7 +10,8 @@ import { usePrefixMenu } from './usePrefixMenu'
 import { longPaste, pastedPart, pasteLimit, pasteSize, type Attachment } from './attachments'
 
 export const ManageFiles = createContext<(cwd: string, session?: string) => void>(() => {})
-const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+export const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+export const imageLimit = 12 * 1024 * 1024
 // Preview URLs are local to this mounted composer. Only the File survives tab switches.
 function useImagePreviews(files: File[]) {
   const [urls, setUrls] = useState<string[]>([])
@@ -115,6 +116,7 @@ export function Composer({
           if (!matchMedia('(max-width: 760px), (pointer: coarse)').matches)
             requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
         },
+    session,
     title,
   )
   const previews = useImagePreviews(images)
@@ -182,7 +184,7 @@ export function Composer({
     fail('')
     try {
       for (const f of files) {
-        if (imageTypes.includes(f.type) && f.size <= 12 * 1024 * 1024) {
+        if (imageTypes.includes(f.type) && f.size <= imageLimit) {
           if (!controller.signal.aborted) setImages((old) => old.concat(f))
         } else added.push(await uploadFile(f, session, controller.signal))
       }

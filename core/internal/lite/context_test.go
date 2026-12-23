@@ -2,6 +2,7 @@ package lite
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -22,45 +23,22 @@ func TestDocumentContext(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(root, "main.pdf"), []byte("pdf"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := h.presentation(root, "main.pdf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err = recordShow(tx, testID, "", doc, false); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
+	join(t, db, testID)
+	if err = h.show(testID, "main.pdf"); err != nil {
 		t.Fatal(err)
 	}
 	resource := h.panel(testID).Resource
 	const review = "00000000-0000-4000-a000-000000000002"
 	const blank = "00000000-0000-4000-a000-000000000003"
-	create := func(id, kind, res string, want int) {
-		t.Helper()
-		b, _ := json.Marshal(map[string]string{"id": id, "kind": kind, "resource": res})
-		r := httptest.NewRequest("POST", "/", bytes.NewReader(b))
-		r.SetPathValue("session", testID)
-		w := httptest.NewRecorder()
-		h.member(w, r)
-		if w.Code != want {
-			t.Fatal(w.Code, w.Body.String())
-		}
+	post(t, h.discussionDraft, "", "", map[string]string{"id": review, "resource": resource}, 204)
+	var body string
+	if err = db.QueryRow(`SELECT body FROM drafts WHERE id=?`, review).Scan(&body); err != nil || !strings.Contains(body, "文档 · main.pdf") {
+		t.Fatal(err, body)
 	}
-	create(review, "development", resource, 409)
-	create(review, "reuse", resource, 409)
-	create(review, "discussion", resource, 204)
-	create(blank, "discussion", "", 204)
-	for id, label := range map[string]string{review: "文档 · main.pdf", blank: "工作区 · "} {
-		var body string
-		if err = db.QueryRow(`SELECT body FROM drafts WHERE id=?`, id).Scan(&body); err != nil || !strings.Contains(body, label) || strings.Contains(body, "main.pdf") != (id == review) || scopeFor(db, id) != testID {
-			t.Fatal(err, body)
-		}
+	if _, err = memberScope(db, review); err != errNotMember {
+		t.Fatal("a draft joined the work", err)
 	}
+	commit(t, db, func(tx *sql.Tx) error { return addMember(tx, testID, review, "discussion", root, "") })
 	if h.panel(review).Resource != resource {
 		t.Fatal("document identity changed")
 	}
@@ -95,12 +73,12 @@ func TestDocumentContext(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("missing context query")
 	}
-	a := stateSnapshot{Page: blank, Instance: review, Writable: true, Version: 4, JSON: `{"page":52}`}
+	a := stateSnapshot{ActiveAtQuery: true, Page: blank, Instance: review, Writable: true, Version: 4, JSON: `{"page":52}`}
 	b := a
 	b.Instance = testID
 	b.JSON = `{"page":37}`
-	body, _ := json.Marshal(patchReply{Page: blank, Snapshots: []contextSnapshot{{"unrelated", b}, {resource, a}}})
-	r := httptest.NewRequest("POST", "/", bytes.NewReader(body))
+	raw, _ := json.Marshal(patchReply{Page: blank, Snapshots: []contextSnapshot{{"unrelated", b}, {resource, a}}})
+	r := httptest.NewRequest("POST", "/", bytes.NewReader(raw))
 	r.SetPathValue("id", event.ID)
 	w := httptest.NewRecorder()
 	h.states.reply(w, r)
@@ -114,7 +92,7 @@ func TestDocumentContext(t *testing.T) {
 	for key, ref := range h.states.refs {
 		lines := strings.Split(out, "\n")
 		last := lines[len(lines)-1]
-		for _, want := range []string{"main.pdf", `"$MOE_CLI" show`, "state get " + key, "state set " + key + ` '{"page":N}'`, "state=" + a.JSON} {
+		for _, want := range []string{"main.pdf", `"$MOE_CLI" show`, "state get " + key, "state set " + key + ` '{"page":N}'`, "state=" + a.JSON, "Active resource at query time"} {
 			if !strings.Contains(last, want) {
 				t.Fatalf("tail -1 missing %q: %s", want, out)
 			}

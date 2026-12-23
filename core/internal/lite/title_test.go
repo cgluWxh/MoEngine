@@ -18,6 +18,7 @@ func TestRenameSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	join(t, db, testID)
 	c := &chat{metadata: metadata{db, home}, index: claude.NewIndex(home), sessions: map[string]*run{}}
 	rename := func(title string, want int) {
 		t.Helper()
@@ -61,7 +62,7 @@ func TestRenameSession(t *testing.T) {
 	if s := c.index.Find(testID); s.Title != "第二次" || s.NamedTitle != s.Title {
 		t.Fatal(s)
 	}
-	if _, err = db.Exec(`INSERT INTO workspace_sessions VALUES(?,?,?,?,?,?)`, testID, testID, "fork", "work", "", 1); err != nil {
+	if _, err = db.Exec(`UPDATE workspace_sessions SET kind='fork' WHERE session=?`, testID); err != nil {
 		t.Fatal(err)
 	}
 	rename("分支", 409)

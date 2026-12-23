@@ -66,7 +66,7 @@ export function enhanceFiles(root: HTMLElement, session: string) {
             if (!handler || !root.contains(a)) return
             const wrap = a.parentElement!
             wrap.append(button(file))
-            if (handler !== 'builtin:media') return
+            if (handler !== 'media-player') return
             const el = document.createElement(
               /\.(mp4|m4v|webm|mov|ogv)$/i.test(file) ? 'video' : 'audio',
             )

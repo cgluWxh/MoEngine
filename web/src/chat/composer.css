@@ -74,6 +74,20 @@
   background: var(--brand-soft);
   border-color: color-mix(in srgb, var(--brand) 32%, var(--line));
 }
+.attachment.app-state.granted {
+  border-color: var(--brand-strong);
+}
+.attachment-preview.test-scene {
+  width: min(420px, 94vw);
+  line-height: 1.6;
+}
+.test-scene :is(p, ul) {
+  margin: 10px 0;
+}
+.test-scene ul {
+  padding-left: 1.4em;
+  list-style: disc;
+}
 .attachment.photo {
   width: 88px;
   height: 80px;
@@ -214,6 +228,10 @@
 .zergit .composer-target button {
   font-size: 12px;
   padding: 3px;
+}
+/* An app's picture is what the question is about: show it before the details. */
+.floating-composer .attachment.photo {
+  order: -1;
 }
 .floating-composer {
   position: fixed;

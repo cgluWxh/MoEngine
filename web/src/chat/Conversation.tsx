@@ -5,13 +5,15 @@ import { type ChatClient, type Overview, message, preferredModel } from './clien
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
-import { ActiveTests, TestScene } from './TestCard'
+import { TestCards } from './TestCard'
 import { useTests, prepareTest, revokeTest, setTest } from './shared'
 import { StateCards } from './StateCards'
 import { consume, readResources, stateBaseline, useStates, type Snapshot } from './shared'
+import { accessible } from './relations'
 import { draftParts, pack, prepareParts, serialize } from './attachments'
 import { useDraft } from './useDraft'
 import { useConversation } from './useConversation'
+import type { Side } from './layout'
 
 interface Props {
   api: ChatClient
@@ -20,15 +22,17 @@ interface Props {
   items: import('./client').Presentation[]
   refresh: () => void
   report: (
+    id: string,
     state: Pick<ComposerHost, 'cwd' | 'title' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'>,
     revision?: number,
   ) => void
   images: File[]
   setImages: React.Dispatch<React.SetStateAction<File[]>>
-  children: React.ReactNode
   create: () => void
   openFork: (id: string) => void
   reveal: () => void
+  side: Side
+  active: boolean
 }
 export function Conversation({
   api,
@@ -37,12 +41,13 @@ export function Conversation({
   items,
   refresh,
   report,
-  children,
   create,
   openFork,
   reveal,
   images,
   setImages,
+  side,
+  active: onScreen,
 }: Props) {
   const { snapshot, history, error, offline, older } = useConversation(api, id, refresh)
   const {
@@ -65,8 +70,9 @@ export function Conversation({
   const run = snapshot?.run,
     page = history?.page,
     session = overview.items.find((s) => s.id === id)
-  const { card } = useTests(id)
-  const liveStates = useStates(id, session?.scope || id, items)
+  const { card, active: grants } = useTests(id)
+  const allowed = useMemo(() => accessible(id, overview.items, items), [id, overview.items, items])
+  const liveStates = useStates(id, allowed)
   const fixed = history?.session.cwd || run?.session.cwd
   const cwd = fixed || draft?.cwd || overview.directory
   const model =
@@ -114,7 +120,7 @@ export function Conversation({
     try {
       const states: Snapshot[] = []
       if (!compact) {
-        const results = await readResources(liveStates, false, id)
+        const results = await readResources(liveStates, allowed, false, id)
         const errors: string[] = []
         results.forEach((r, i) => {
           if (r.status === 'fulfilled') states.push(r.value)
@@ -157,6 +163,7 @@ export function Conversation({
           references,
           hasAttachments: materials.length > 0,
           discussionOf: draft.discussionOf,
+          about: draft.about,
           maintenance: draft.maintenance,
           invitation,
         },
@@ -175,6 +182,7 @@ export function Conversation({
           quote: compact ? draft.quote : '',
           cwd,
           discussionOf: undefined,
+          about: undefined,
           maintenance: undefined,
         },
         true,
@@ -202,122 +210,132 @@ export function Conversation({
   const busy = !!run?.id,
     paused = !busy && queue.length > 0
   useLayoutEffect(
-    () => report({ cwd, title, model, effort, busy, paused, offline }, snapshot?.workspaceRevision),
-    [report, cwd, title, model, effort, busy, paused, offline, snapshot?.workspaceRevision],
+    () =>
+      report(id, { cwd, title, model, effort, busy, paused, offline }, snapshot?.workspaceRevision),
+    [report, id, cwd, title, model, effort, busy, paused, offline, snapshot?.workspaceRevision],
   )
   return (
-    <>
-      <section className="conversation">
-        {children}
-        <Messages
-          id={id}
-          sent={sent}
-          items={page?.items ?? []}
-          live={active?.activeTool ? live.slice(0, -1) : live}
-          before={page?.before ?? 0}
-          older={older}
-          status={status}
-          ready={!!history}
-        />
-        <div className="compose-area z-column">
-          {queue.length > 0 && (
-            <div className="z-queue">
-              <header>
-                {run?.id ? '排队中' : '已暂停'} · {queue.length}
-                {!run?.id && <button onClick={() => control('resume')}>继续队列</button>}
-              </header>
-              {queue.map((p) => (
-                <div key={p.cid}>
-                  <span title={p.text}>{p.text}</span>
-                  <button title="移除" onClick={() => control('remove', p.cid)}>
-                    <X size={14} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {conflict ? (
-            <div className="z-error draft-conflict" role="alert">
-              <span>
-                {draftError || '另一页面已更新草稿。请选择保留哪一份（含正文、引用和回复）。'}
-              </span>
-              <div>
-                <button disabled={resolving || sending} onClick={() => void resolve(false)}>
-                  用云端覆盖本地
-                </button>
-                <button disabled={resolving || sending} onClick={() => void resolve(true)}>
-                  用本地覆盖云端
+    <section
+      className="conversation"
+      data-session={id}
+      data-side={side}
+      data-off={!onScreen || undefined}
+      inert={!onScreen}
+    >
+      <Messages
+        id={id}
+        sent={sent}
+        items={page?.items ?? []}
+        live={active?.activeTool ? live.slice(0, -1) : live}
+        before={page?.before ?? 0}
+        older={older}
+        status={status}
+        ready={!!history}
+      />
+      <div className="compose-area z-column">
+        {queue.length > 0 && (
+          <div className="z-queue">
+            <header>
+              {run?.id ? '排队中' : '已暂停'} · {queue.length}
+              {!run?.id && <button onClick={() => control('resume')}>继续队列</button>}
+            </header>
+            {queue.map((p) => (
+              <div key={p.cid}>
+                <span title={p.text}>{p.text}</span>
+                <button title="移除" onClick={() => control('remove', p.cid)}>
+                  <X size={14} />
                 </button>
               </div>
-            </div>
-          ) : (
-            (error || draftError || failure || run?.error) && (
-              <div className="z-error" role="alert">
-                {error || draftError || failure || run?.error}
-                {draftError && <button onClick={flush}>重试保存</button>}
-              </div>
-            )
-          )}
-          <ActiveTests session={id} />
-          <TestScene card={card} change={(next) => setTest(id, next)} disabled={sending} />
-          <Composer
-            enterSends={overview.defaults.enterSends}
-            stateCards={
-              liveStates.length > 0 && (
-                <StateCards session={id} items={liveStates} disabled={sending} />
-              )
-            }
-            session={id}
-            title={title}
-            cwd={cwd}
-            disabled={!ready}
-            loading={!draft}
-            sending={sending || resolving}
-            busy={busy}
-            text={draft?.text ?? ''}
-            edit={(text) => change({ text, cwd })}
-            parts={parts}
-            change={(next) => change({ quote: pack(next), cwd })}
-            images={images}
-            setImages={setImages}
-            model={model}
-            effort={effort}
-            setModel={setChoice}
-            setEffort={setEffort}
-            submit={send}
-            reveal={reveal}
-          >
-            {draft?.discussionOf && <small>同一工作 · {cwd}</small>}
-            {draft?.maintenance && <small>维护源码 · {draft.maintenance.name}</small>}
-            {!fixed && !draft?.discussionOf && !draft?.maintenance && (
-              <DirectoryPicker
-                api={api}
-                value={cwd}
-                overview={overview}
-                onChange={(cwd) => change({ cwd }, true)}
-              />
-            )}
-            {used > 0 && (
-              <small
-                title={`当前上下文：${used.toLocaleString()}\n自动压缩窗口：${compactWindow ? compactWindow.toLocaleString() : '跟随 Claude Code'}\n模型上限：${modelWindow ? modelWindow.toLocaleString() : '未知'}`}
-              >
-                {(used / 1000).toFixed(used < 10000 ? 1 : 0)}k{win ? `/${win / 1000}k` : ''}
-              </small>
-            )}
-            {run?.id && (
-              <button
-                className="z-stop"
-                title="停止当前任务，暂停队列"
-                disabled={run.stopping}
-                onClick={() => control('stop', run.id)}
-              >
-                <Square fill="currentColor" size={14} />
+            ))}
+          </div>
+        )}
+        {conflict ? (
+          <div className="z-error draft-conflict" role="alert">
+            <span>
+              {draftError || '另一页面已更新草稿。请选择保留哪一份（含正文、引用和回复）。'}
+            </span>
+            <div>
+              <button disabled={resolving || sending} onClick={() => void resolve(false)}>
+                用云端覆盖本地
               </button>
-            )}
-          </Composer>
-          {offline && <small role="status">正在重新连接…</small>}
-        </div>
-      </section>
-    </>
+              <button disabled={resolving || sending} onClick={() => void resolve(true)}>
+                用本地覆盖云端
+              </button>
+            </div>
+          </div>
+        ) : (
+          (error || draftError || failure || run?.error) && (
+            <div className="z-error" role="alert">
+              {error || draftError || failure || run?.error}
+              {draftError && <button onClick={flush}>重试保存</button>}
+            </div>
+          )
+        )}
+        <Composer
+          enterSends={overview.defaults.enterSends}
+          stateCards={
+            (card || grants.length > 0 || liveStates.length > 0) && (
+              <>
+                <TestCards
+                  card={card}
+                  change={(next) => setTest(id, next)}
+                  active={grants}
+                  disabled={sending}
+                />
+                <StateCards session={id} items={liveStates} disabled={sending} />
+              </>
+            )
+          }
+          session={id}
+          title={title}
+          cwd={cwd}
+          disabled={!ready}
+          loading={!draft}
+          sending={sending || resolving}
+          busy={busy}
+          text={draft?.text ?? ''}
+          edit={(text) => change({ text, cwd })}
+          parts={parts}
+          change={(next) => change({ quote: pack(next), cwd })}
+          images={images}
+          setImages={setImages}
+          model={model}
+          effort={effort}
+          setModel={setChoice}
+          setEffort={setEffort}
+          submit={send}
+          reveal={reveal}
+        >
+          {draft?.discussionOf && <small>发送后加入同一工作 · {cwd}</small>}
+          {draft?.maintenance && <small>维护源码 · {draft.maintenance.name}</small>}
+          {!fixed && !draft?.discussionOf && !draft?.maintenance && (
+            <DirectoryPicker
+              api={api}
+              value={cwd}
+              overview={overview}
+              onChange={(cwd) => change({ cwd }, true)}
+            />
+          )}
+          {used > 0 && (
+            <small
+              title={`当前上下文：${used.toLocaleString()}\n自动压缩窗口：${compactWindow ? compactWindow.toLocaleString() : '跟随 Claude Code'}\n模型上限：${modelWindow ? modelWindow.toLocaleString() : '未知'}`}
+            >
+              {(used / 1000).toFixed(used < 10000 ? 1 : 0)}k{win ? `/${win / 1000}k` : ''}
+            </small>
+          )}
+          {run?.id && (
+            <button
+              className="z-stop"
+              title="停止当前任务，暂停队列"
+              disabled={run.stopping}
+              onClick={() => control('stop', run.id)}
+            >
+              <Square fill="currentColor" size={14} />
+            </button>
+          )}
+        </Composer>
+        {offline && <small role="status">正在重新连接…</small>}
+      </div>
+    </section>
   )
 }

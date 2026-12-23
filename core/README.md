@@ -69,21 +69,31 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 
 CLI 的 `--local` 显式使用 `127.0.0.1:4533` 与进程级 `~/.moe/zergit.token`，不读取云端配置，不把控制凭据下发到网页。所有支持的写入都经过同一服务实例的 `moeapi.Stores`。Core、Lite 和 `moe dev` 的订阅各自独立，直接操作 SQLite 或另一进程的写入不会广播。`/_moe/v1/events` 只传变更提示，慢客户端积压时改发 `sync`。15 秒心跳，约两分钟后正常断开并由 EventSource 重连鉴权，Core 应用网关在实际投递变更时还会复核身份和角色。反向代理要禁用 SSE 缓冲。用法见 `moe guide data`。
 
+### 预装应用
+
+`internal/lite/preinstalled/` 有文本编辑器、Markdown 编辑器、图片查看器、音视频播放器和 PDF 阅读器，都是不需要构建的原生 HTML、CSS、JS，直接随 `moe` 嵌入。第三方库由 `web/build-preinstalled.mjs`（`yarn build` 的一步）写入各应用的 `web/vendor/`（不进 git），文件名固定：CodeMirror 编译成 IIFE，`codemirror.js` 以 `window.CM` 完整导出各个包，`languages.js` 在首屏后加载并复用同一份实例；`milkdown.js` 以 `window.Milkdown` 导出 Crepe、Milkdown kit、ProseMirror 和代码块所用的 CodeMirror；PDF.js 直接复制官方发布文件。首次启动 Lite 时解出普通静态项目并登记，将安装原版保存在 `~/.moe/preinstalled-base/<name>.zip`。再次启动不覆盖、不复活已删除的应用。`moe preinstalled diff <name>` 查看个人修改。
+
+其他静态项目也可以在 `moe.yaml` 声明 `open: text`（或 `markdown`、`image`、`media`、`pdf`），`moe host` 后用 `moe show ./notes.txt --with <项目名>` 或在资源库选择该应用打开文件。`createClient()` 返回的 `moe.document` 在无文档时为 `null`，否则提供节点 `path`、`cwd`、`name`、`url`、`readText({ifNoneMatch}?)`（返回 `{text,version}` 或未变化时 `null`）、`writeText(text,{ifMatch})`（返回新版本，冲突抛出 `status: 412`）及 `watch(callback)`（返回停止函数）。后者复用应用 SSE；初次和重连时收到 `sync`，`document-changed` 提示条件重读，`watch-error` 提示手动刷新。读取其他工作文件仍用 `/_moe/localfiles/`，写回仅针对打开的文档。`moe.lifecycle.setDirty(bool)` 提醒工作台关闭前确认。`resolve(ref)` 把文档里的相对图片或链接换算成页面可读取的地址，范围不超出已授权的工作目录。二进制文件的 `writable` 为 false，直接用 `url` 读取，支持 Range 和条件请求。只用可信的应用打开文件。
+
+应用内划词默认显示「引用并提问」，打开 composer。应用调用 `moe.chat.selection(selector, read)` 后，`selector` 内的选区改由工作台显示「引用 / 回复 / 发送到」浮层。选中时只传坐标；用户点按钮后才调用 `read(range, text)`，返回 `{text, location}`，`location` 是「L12」「第 3 页」这样的短标签。该接口对所有应用一样，预装应用没有特例。
+
+`moe.sharedState` 的远端回调可以返回 Promise。拒绝时，错误会返回给发起修改的 AI，不会在工作台弹出运行异常。
+
 ### Chat 展示请求
 
-`moe host --show` 先登记，再和 `moe show` 走同一个只允许本机 CLI 调用的展示接口。`--session` 优先，否则取 Claude 子进程的 `MOE_CHAT_SESSION`。`lite.db` 在事务中一次性迁移旧 tabs/panels，原 JSON 保留。Markdown 只记录来源和文档引用；首次展示应用才建立隐式工作区，增加相关对话后原地升为分组。工作区键沿用首个会话 UUID，成员关系独立于归档。每次展示记录来源，`show --refresh` 仅提示更新并沿用上一次邀请的返回目标。应用使用记录绑定项目、原工作目录和数据身份；新任务只写入 `reuse_refs` 参考关系，来源 KV/Files 在该会话的本地 CLI 中只读，不能直接 show。`moe use <路径或应用名> --fresh|--share|--copy` 一次性绑定空白、来源或复制的数据空间并展示。复制保留文件 ID、KV 版本以及 app/user 作用域；代码和本机目录文件不在快照内。会话内自动路由，本地终端可以加 `--session UUID`，省略则访问默认数据。详见 `moe guide reuse`。
+`moe host --show` 先登记，再和 `moe show` 走同一个只允许本机 CLI 调用的展示接口。`--session` 优先，否则取 Claude 子进程的 `MOE_CHAT_SESSION`。`lite.db` 只接受空库或当前版本，其他旧库会拒绝启动且不做修改，见 [DATABASE.md](internal/lite/DATABASE.md)。会话在首条消息被接受时才成为工作区成员；草稿和仅被发现的历史不是成员，`show` 会提示先发送消息。工作区键沿用首个会话 UUID，成员关系独立于归档。每次展示记录来源，`show --refresh` 仅提示更新并沿用上一次邀请的返回目标。应用使用记录绑定项目、原工作目录和数据身份；消息引用只说明用户指的是什么，不改变默认路由；`moe kv|files … --local --from <usageId>` 单次只读来源。`moe use <路径或应用名> --fresh`、`--share --from <usageId>` 或 `--copy --from <usageId>` 一次性绑定空白、来源或复制的数据空间并展示。复制保留文件 ID、KV 版本以及 app/user 作用域；代码和本机目录文件不在快照内。会话内自动路由，本地终端可以加 `--session UUID`，省略则访问默认数据。详见 `moe guide reuse`。
 
 `/_moe/localfiles/<路径>` 是认证应用的只读文件流（GET、HEAD、Range），不占用普通网站路径。独立启动使用项目目录；从对话展示时绑定展示当时的工作目录，按应用数据空间和目录隔离浏览器来源与授权，KV、Files 和事件走该空间。目录本身、隐藏路径、符号链接及越界请求不可读。应用脚本可读普通源码和数据，不只媒体；只对可信应用使用，避免把敏感文件放在工作目录。关闭标签不是撤权；注销或 unhost 撤销相应授权。Markdown 从受认证的控制台文档接口读取，图片相对源文件解析，不把网页代码托管在控制台来源。
 
-控制台重新向服务申请单次票据再挂载 iframe。应用在控制台下级域名上独立成源，与控制台同站以便嵌入时使用 Strict Cookie；旧的 `m-<标识>.localhost` 地址不再使用。控制台 CSP 限制可嵌入来源，应用仅允许控制台作为祖先，iframe sandbox 不开放顶层导航。应用页不接收 Chat 订阅、不参与会话鉴权。应用数据变更只走自身 SSE，同一应用的新展示请求只提示刷新，切换移动端视图时保留 iframe。没有通用 RPC、自动执行回调或 HMR。
+控制台重新向服务申请单次票据再挂载 iframe。应用在控制台下级域名上独立成源，与控制台同站以便嵌入时使用 Strict Cookie；旧的 `m-<标识>.localhost` 地址不再使用。控制台 CSP 限制可嵌入来源，应用仅允许控制台作为祖先，iframe sandbox 不开放顶层导航。应用页不接收 Chat 订阅、不参与会话鉴权。应用数据变更只走自身 SSE，同一应用的新展示请求只提示刷新。所有运行视图在同一父节点下、以固定顺序排列，左右移动和手机切换只改 CSS 位置，不重新加载 iframe；不要把它们移进面板子树。没有通用 RPC、自动执行回调或 HMR。
 
 Chat 中独占一行的本地文件链接保留下载入口，支持的音视频可用浏览器原生控件直接播放。内联图片和播放器不注册 Shared State。点「在工作台打开」或从聊天附件菜单的「文件管理」打开文件时，文件加入发起会话的工作区；仅浏览、上传或从全局资源库选文件不会绑定并排的对话。图片查看器支持缩放、平移和可见时自动更新；音视频交接保留时间，不自动播放，解码能力取决于浏览器。`moe show ./clip.mp4 --state '{"currentTime":83.4}'` 以秒定位，`duration` 和 `paused` 只读。
 
 ### 消息编辑与应用交互
 
-普通输入框与应用共用 Composer。未发送的引用列表以 JSON 字符串保存到原草稿的 quote 字段，兼容旧单段引用；图片只留在当前页面。发送时将引用、评论逐行加 `> `、`→ ` 前缀，来源用 `[标题]`，结构化资料用 JSON 代码块或本地文件引用，附件区以独立的 `---` 结束。历史只读 Claude 原生消息，完整匹配才折叠成卡片，否则显示原文。SQLite 不另存已发送消息结构。
+普通输入框与应用共用 Composer。未发送的引用列表以 JSON 字符串保存到原草稿的 quote 字段，图片只留在当前页面。发送时将引用、评论逐行加 `> `、`→ ` 前缀，来源用 `[标题]`，结构化资料用 JSON 代码块或本地文件引用，附件区以独立的 `---` 结束。历史只读 Claude 原生消息，完整匹配才折叠成卡片，否则显示原文。SQLite 不另存已发送消息结构。
 
-`moe.chat.compose({message, context})`（至少一项，`request` 为兼容别名） 通过 `moe.chat.request.v1` 向精确的 Lite 控制台 Origin 发提议。父页面核对 iframe 的实际窗口和签发票据的 Origin，不接受子页面提供的会话 ID、模型、身份或批准标志。一次只打开一份临时草稿，桌面为可拖动的非模态窗、手机为模态窗；用户确认后宿主生成独立 CID，把编辑后的问题和引用资料作为一条普通消息交给已有的 Chat 发送接口，保留原有草稿。子页面只能收到匹配请求 ID 的 `moe.chat.receipt.v1` 状态，不回传目标、编辑内容、历史或模型输出。请求不自动重试，回执去重只在当前面板生命周期内保留最近 128 个 ID。`/api/lite/ask/resolve` 只读推荐 current（默认）、return、topic 或 new；submit 复用 Chat 队列，按 CID 去重。首次确认新建主题讨论才写入 `(resource,topic)` 绑定，改选既有对话不合并工作区。资料超过 16 KiB 时以私有文件保留在 `~/.moe/attachments/<session>/`，消息只写文件引用，不自动清理。没有独立页面弹窗、后台提问权限或自动执行授权。
+`moe.chat.compose({message, context, images})`（至少一项，`images` 最多 4 张 PNG/JPEG/GIF/WebP 的 `Blob` 或 data URL，每张 12 MiB，用户确认发送后才上传，`request` 为兼容别名） 通过 `moe.chat.request.v1` 向精确的 Lite 控制台 Origin 发提议。父页面核对 iframe 的实际窗口和签发票据的 Origin，不接受子页面提供的会话 ID、模型、身份或批准标志。一次只打开一份临时草稿，桌面为可拖动的非模态窗、手机为模态窗；用户确认后宿主生成独立 CID，把编辑后的问题和引用资料作为一条普通消息交给已有的 Chat 发送接口，保留原有草稿。子页面只能收到匹配请求 ID 的 `moe.chat.receipt.v1` 状态，不回传目标、编辑内容、历史或模型输出。请求不自动重试，回执去重只在当前面板生命周期内保留最近 128 个 ID。`/api/lite/ask/resolve` 只读推荐 current（默认）、return、topic 或 new；submit 复用 Chat 队列，按 CID 去重。首次确认新建主题讨论才写入 `(resource,topic)` 绑定，改选既有对话不合并工作区。资料超过 16 KiB 时以私有文件保留在 `~/.moe/attachments/<session>/`，消息只写文件引用，不自动清理。没有独立页面弹窗、后台提问权限或自动执行授权。
 
 ## 控制台前端
 

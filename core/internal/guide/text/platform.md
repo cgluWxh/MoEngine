@@ -51,6 +51,7 @@ dev: yarn dev --port $PORT --host 127.0.0.1   # 只在 moe dev 里用
 | `access` | `public` 任何人；`login` 任何登录用户；`private` 只有 owner 和成员。**不写就由数据库决定，默认 `private`**，这时 `moe access` 能改；写了就以文件为准，`moe access` 会报错（`moe guide auth`） |
 | `public_paths` | 精确路径或结尾 `*` 的前缀，不受 `access` 限制；仍会解析身份。不能用 `/_moe/` |
 | `static` | 静态文件目录，相对项目根；不能指到项目外 |
+| `open` | Lite only: `text`, `markdown`, `image`, `media` or `pdf` lets a registered static app open that kind of file via `moe.document`. Text and Markdown can be written back. `moe.document.resolve(ref)` turns a relative image or link in the document into a loadable URL. Use `--with <app-name>` to choose it. |
 | `spa` | 为 true 时，没有扩展名又找不到文件的路径回退到 `index.html` |
 | `run` | 后端启动命令，用 `/bin/sh -c` 在应用目录里执行；写了才有后端进程 |
 | `build` | 部署时在服务器的 `staging/` 里执行；上传时被 `.gitignore` 排除的构建产物不会带上，所以前端要么写 `build`，要么确保产物没被忽略 |

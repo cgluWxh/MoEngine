@@ -82,9 +82,9 @@ export function draftParts(raw: string): Attachment[] {
     if (Array.isArray(v?.quotes) && v.quotes.every((a: Attachment) => typeof a?.text === 'string'))
       return v.quotes
   } catch {
-    /* old single quote */
+    /* Not a packed draft. */
   }
-  return [{ text: raw }]
+  return []
 }
 export const pack = (quotes: Attachment[]) => (quotes.length ? JSON.stringify({ quotes }) : '')
 const lines = (text: string, prefix: string) =>
@@ -100,15 +100,17 @@ function promptSource(source: string) {
     .replace(/^粘贴文本$/, 'Pasted text')
     .replace(/^应用上下文 · /, 'App context: ')
     .replace(/^文件 · /, 'File: ')
-    .replace(/^来自《(.*)》第 (\d+) 页$/, 'PDF selection (page $2): $1')
+    .replace(/^来自《(.*)》第 (\d+(?:–\d+)?) 页$/, 'PDF selection (page $2): $1')
     .replace(/^来自《(.*)》$/, 'Selection: $1')
+    .replace(/^来自《(.*)》 · (.+)$/, 'Selection ($2): $1')
 }
 function displaySource(source: string) {
   return source
     .replace(/^File: /, '文件 · ')
     .replace(/^Pasted text$/, '粘贴文本')
     .replace(/^App context: /, '应用上下文 · ')
-    .replace(/^PDF selection \(page (\d+)\): (.*)$/, '来自《$2》第 $1 页')
+    .replace(/^PDF selection \(page (\d+(?:–\d+)?)\): (.*)$/, '来自《$2》第 $1 页')
+    .replace(/^Selection \((.+?)\): (.*)$/, '来自《$2》 · $1')
     .replace(/^Selection: (.*)$/, '来自《$1》')
 }
 export function serialize(parts: Attachment[], body: string) {

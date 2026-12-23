@@ -10,13 +10,11 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 )
 
 // A workspace can live inside ~/.moe/scratch, but must not itself be a
@@ -39,8 +37,8 @@ func (h *hosts) readableRoot(root string) bool {
 	return true
 }
 
-const markdownEditor = "builtin:markdown"
-const pdfReader = "builtin:pdf"
+const markdownEditor = "markdown-editor"
+const pdfReader = "pdf-reader"
 
 func fileHandler(name string) string {
 	if imagePath(name) {
@@ -100,6 +98,7 @@ func (h *hosts) presentationWith(root, name, handler string) (presentation, erro
 		return t, errors.New("File access denied or outside the working directory.")
 	}
 	defer f.Close()
+	t.Editor = t.Handler
 	if t.Handler == textEditor {
 		if _, err = readText(f); err != nil {
 			if handler == "" && (errors.Is(err, errTextEncoding) || errors.Is(err, errTextSize)) {
@@ -109,7 +108,6 @@ func (h *hosts) presentationWith(root, name, handler string) (presentation, erro
 		}
 	}
 	sum := sha256.Sum256([]byte(root + "\x00" + name))
-	t.Markdown = t.Handler == markdownEditor
 	t.Name = name
 	t.Title = filepath.Base(name)
 	t.AppID = fmt.Sprintf("doc-%x", sum[:12])
@@ -137,11 +135,11 @@ func (c *chat) download(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		root, _ = filepath.EvalSymlinks(c.sessionDir(id))
-		if c.hosts == nil || !c.hosts.readableRoot(root) {
+		if !c.hosts.readableRoot(root) {
 			http.NotFound(w, r)
 			return
 		}
-	} else if c.hosts != nil {
+	} else {
 		c.hosts.mu.Lock()
 		t, ok := c.hosts.findTab(id)
 		if !ok && strings.HasPrefix(id, "app:") {
@@ -170,10 +168,10 @@ func (c *chat) download(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		serveLocal(w, r, root, name, false)
+		serveLocal(w, r, root, name)
 		return
 	}
-	serveFile(w, r, root, name, false, true)
+	serveFile(w, r, root, name, true)
 }
 
 // Only a successful Read with an image result can reach this handler. The
@@ -189,7 +187,7 @@ func (h *hosts) serveReadImage(w http.ResponseWriter, r *http.Request, cwd, path
 		}
 	}
 	if root, name, ok := h.nodePath(path); ok && imagePath(name) {
-		serveLocal(w, r, root, name, false)
+		serveLocal(w, r, root, name)
 		return
 	}
 	http.NotFound(w, r)
@@ -203,77 +201,39 @@ func imagePath(name string) bool {
 	return false
 }
 
-func (h *hosts) document(w http.ResponseWriter, r *http.Request) {
-	h.mu.Lock()
-	t, ok := h.findTab(r.PathValue("id"))
-	h.mu.Unlock()
-	if ok && binaryViewer(t.Handler) && (r.URL.RawQuery == "" || t.Handler == imageViewer && r.URL.Query().Has("v") && len(r.URL.Query()) == 1) {
+func serveDocument(w http.ResponseWriter, r *http.Request, t presentation) {
+	if binaryViewer(t.Handler) && (r.URL.RawQuery == "" || t.Handler == imageViewer && r.URL.Query().Has("v") && len(r.URL.Query()) == 1) {
 		if t.Handler == pdfReader {
 			w.Header().Set("Content-Type", "application/pdf")
 		}
-		serveLocal(w, r, t.Root, t.Name, false)
+		serveLocal(w, r, t.Root, t.Name)
 		return
 	}
-	if !ok || !t.Markdown && (t.Handler != textEditor || r.URL.RawQuery != "") {
+	if r.URL.RawQuery != "" || t.Handler != textEditor && t.Handler != markdownEditor {
 		http.NotFound(w, r)
 		return
 	}
-	name := t.Name
 	if r.Method == "PUT" {
-		if r.URL.RawQuery != "" {
-			http.NotFound(w, r)
-			return
-		}
 		saveDocument(w, r, t)
 		return
 	}
-	if t.Handler == textEditor {
-		f, e := openLocal(t.Root, t.Name)
-		if e != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer f.Close()
-		b, e := readText(f)
-		if e != nil {
-			http.Error(w, e.Error(), 415)
-			return
-		}
-		w.Header().Set("ETag", documentTag(b))
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "private, no-cache")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
-		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b))
+	f, err := openLocal(t.Root, t.Name)
+	if err != nil {
+		http.NotFound(w, r)
 		return
 	}
-	if r.URL.Query().Has("image") {
-		// Resolve as a Markdown editor would, without rewriting the file or
-		// treating the console's URL as the document directory.
-		ref, err := url.Parse(strings.ReplaceAll(r.URL.Query().Get("image"), `\`, "/"))
-		if err != nil || ref.Host != "" || (ref.Scheme != "" && ref.Scheme != "file") {
-			http.NotFound(w, r)
-			return
-		}
-		path := filepath.FromSlash(ref.Path)
-		if filepath.IsAbs(path) {
-			path, err = filepath.Rel(t.Root, path)
-			if err != nil {
-				http.NotFound(w, r)
-				return
-			}
-		} else {
-			path = filepath.Join(filepath.Dir(t.Name), path)
-		}
-		name = filepath.ToSlash(path)
-		if !imagePath(name) {
-			http.NotFound(w, r)
-			return
-		}
-	} else {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	defer f.Close()
+	b, err := readText(f)
+	if err != nil {
+		http.Error(w, err.Error(), 415)
+		return
 	}
-	serveLocal(w, r, t.Root, name, true)
+	w.Header().Set("ETag", documentTag(b))
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	http.ServeContent(w, r, t.Name, time.Time{}, bytes.NewReader(b))
 }
 
 const documentLimit = 4 << 20
@@ -288,7 +248,7 @@ func saveDocument(w http.ResponseWriter, r *http.Request, t presentation) {
 		http.Error(w, "文件过大或传输中断", 413)
 		return
 	}
-	if !utf8.Valid(data) || t.Handler == textEditor && (!validText(data) || mixedLines(data)) {
+	if !validText(data) || mixedLines(data) {
 		http.Error(w, "仅支持 UTF-8", 400)
 		return
 	}
@@ -389,11 +349,11 @@ func openLocal(root, name string) (*os.File, error) {
 	}
 	return f, nil
 }
-func serveLocal(w http.ResponseWriter, r *http.Request, root, name string, console bool) {
-	serveFile(w, r, root, name, console, false)
+func serveLocal(w http.ResponseWriter, r *http.Request, root, name string) {
+	serveFile(w, r, root, name, false)
 }
 
-func serveFile(w http.ResponseWriter, r *http.Request, root, name string, console, download bool) {
+func serveFile(w http.ResponseWriter, r *http.Request, root, name string, download bool) {
 	if r.Method != "GET" && r.Method != "HEAD" {
 		w.WriteHeader(405)
 		return
@@ -429,15 +389,6 @@ func serveFile(w http.ResponseWriter, r *http.Request, root, name string, consol
 			kind = "application/octet-stream"
 		}
 		header.Set("Content-Type", kind)
-	} else if console {
-		data, err := io.ReadAll(io.LimitReader(f, documentLimit+1))
-		if err != nil || len(data) > documentLimit {
-			http.Error(w, "无法读取或 Markdown 文件超过 4 MiB", 413)
-			return
-		}
-		header.Set("ETag", documentTag(data))
-		http.ServeContent(w, r, st.Name(), st.ModTime(), bytes.NewReader(data))
-		return
 	}
 	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 }

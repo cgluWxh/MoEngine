@@ -17,7 +17,6 @@ import {
 import { useMe } from '@/api/hooks'
 import { api, loginRedirect } from '@/api/client'
 import { ConsoleFrame } from './ConsoleFrame'
-import { builtinApps, BuiltinRows } from '@/chat/BuiltinApps'
 import { Entries, type Entry } from './Launcher'
 import { QuotaRing } from './QuotaRing'
 import { MachinePanel } from './MachinePanel'
@@ -136,7 +135,7 @@ export function Shell() {
     }
     const notification = page('通知', Bell, '/notifications')
     const apps = tool(
-      '资源库',
+      '资源',
       Boxes,
       () => {
         if (view !== undefined) {
@@ -233,7 +232,6 @@ export function Shell() {
       </>
     )
   }
-  const builtins = view === 1 ? builtinApps(term) : []
   const entries = (view === 2 ? records : view === 1 ? catalog : pinned).filter((t) =>
     t.title.toLowerCase().includes(term.trim().toLowerCase()),
   )
@@ -400,9 +398,8 @@ export function Shell() {
                 pin={view === 2 ? undefined : pin}
                 download={(item) => act({ type: 'download', id: item.id }, item.node)}
               />
-              <BuiltinRows apps={builtins} open={(id) => act({ type: 'files', id })} />
               {error || cloud.error?.message}
-              {!entries.length && !builtins.length && (
+              {!entries.length && (
                 <p>
                   {view === 0 ? (
                     <button onClick={() => setView(1)}>还没有固定应用，查看全部应用</button>

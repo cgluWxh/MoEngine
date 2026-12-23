@@ -15,6 +15,7 @@ func TestTextEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	join(t, db, testID)
 	h := &hosts{store: metadata{db, home}, workspace: func(string) string { return dir }}
 	write := func(name, body string) {
 		t.Helper()
@@ -36,16 +37,15 @@ func TestTextEditor(t *testing.T) {
 			t.Fatal(err)
 		}
 		tab := h.panel(testID)
-		if tab.Handler != textEditor || tab.Markdown {
+		if tab.Handler != textEditor {
 			t.Fatal(tab)
 		}
 		request := func(method, path, body, tag string, want int) *httptest.ResponseRecorder {
 			t.Helper()
 			r := httptest.NewRequest(method, path, bytes.NewBufferString(body))
-			r.SetPathValue("id", tab.ID)
 			r.Header.Set("If-Match", tag)
 			w := httptest.NewRecorder()
-			h.document(w, r)
+			serveDocument(w, r, tab)
 			if w.Code != want {
 				t.Fatal(name, w.Code, w.Body.String())
 			}
@@ -65,7 +65,7 @@ func TestTextEditor(t *testing.T) {
 				t.Fatal(err)
 			}
 			md := h.panel(testID)
-			if md.Resource != tab.Resource || md.Handler != markdownEditor {
+			if md.Resource != tab.Resource || md.Handler != markdownEditor || md.Editor != markdownEditor {
 				t.Fatal(md)
 			}
 		}

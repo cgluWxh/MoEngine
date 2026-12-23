@@ -8,6 +8,7 @@ export type Snapshot = {
   resource?: string
   document?: string
   fields?: string
+  active?: boolean
   activeAtQuery?: boolean
   page: string
   instance: string
@@ -15,7 +16,6 @@ export type Snapshot = {
   title: string
   json: string
   description?: string
-  active?: boolean
   writable: boolean
 }
 type Frame = {
@@ -31,7 +31,6 @@ type Frame = {
   toolVersion?: string
   handler?: string
   refresh?: ShowRequest
-  native?: (op: string, payload: Payload) => Reply | Promise<Reply>
   win: Window
   origin: string
   version: number
@@ -71,13 +70,15 @@ type Payload = { version?: number; patch?: unknown; deadline?: number }
 function call(frame: Frame, op: string, payload: Payload = {}): Promise<Reply> {
   if (frames.get(frame.instance) !== frame)
     return Promise.reject(new Error(`${frame.title} 已关闭或刷新`))
-  if (frame.native) return Promise.resolve().then(() => frame.native!(op, payload))
   const id = crypto.randomUUID()
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      pending.delete(id)
-      reject(new Error(`${frame.title} 获取状态超时`))
-    }, 2500)
+    const timeout = setTimeout(
+      () => {
+        pending.delete(id)
+        reject(new Error(`${frame.title} 获取状态超时`))
+      },
+      Math.max(2500, (payload.deadline ?? 0) - Date.now()),
+    )
     pending.set(id, {
       frame,
       resolve(reply) {
@@ -139,6 +140,7 @@ export function useSharedFrame(
             ? { port: e.ports[0], document: crypto.randomUUID(), turns: new Set() }
             : undefined,
           launchID: panel.id,
+          handler: panel.editor ?? panel.handler,
           resource,
           title,
           win,
@@ -155,6 +157,8 @@ export function useSharedFrame(
         frame.initialized = m.applied === true
         if (m.refresh && !frame.initialized) toast('应用已刷新，但新版未接受预设状态')
       }
+      // The browser vouches for a recent real gesture somewhere on this page.
+      if (m.op === 'attend' && navigator.userActivation?.isActive !== false) attend(resource)
       if (m.op === 'loaded') {
         frame.loaded = Date.now()
         if (reloaded && (frame.script || frame.registered)) {
@@ -182,17 +186,17 @@ export function useSharedFrame(
     }
   }, [ref, origin, resource, reloaded])
 }
-export function related(t: Presentation, scope: string, items: Presentation[]) {
-  return t.standalone
-    ? items.some(
-        (u) =>
-          !u.standalone &&
-          !u.unavailable &&
-          u.defaultData &&
-          u.projectId === t.projectId &&
-          u.scope === scope,
-      )
-    : t.scope === scope
+// The app keeps selected text until the person quotes it.
+export async function readSelection(instance: string) {
+  const f = frames.get(instance)
+  if (!f) throw Error('原页面已关闭或刷新')
+  const m = (await call(f, 'selection')) as Reply & { text?: unknown; location?: unknown }
+  if (typeof m.text !== 'string') throw Error('选区不可用')
+  return { text: m.text, location: typeof m.location === 'string' ? m.location : '' }
+}
+export function clearSelection(instance: string) {
+  const f = frames.get(instance)
+  if (f) void call(f, 'deselect').catch(() => {})
 }
 export function stateBaseline() {
   return Array.from(frames.values(), ({ instance, version, resource }) => ({
@@ -209,10 +213,7 @@ export function beginDiscussion(resource?: string) {
     for (const item of baseline) {
       const frame = frames.get(item.instance)
       if (frame)
-        frame.seen.set(
-          session,
-          item.resource === resource && (frame.native || frame.registered) ? -1 : item.version,
-        )
+        frame.seen.set(session, item.resource === resource && frame.registered ? -1 : item.version)
     }
     emit()
   }
@@ -220,12 +221,10 @@ export function beginDiscussion(resource?: string) {
 export function pendingReload(f: Frame, session: string) {
   return !!f.reloaded && !f.seen.has(session)
 }
-export function useStates(id: string, scope: string, items: Presentation[]) {
+export function useStates(id: string, allowed: ReadonlySet<string>) {
   useSyncExternalStore(subscribe, getRevision)
   return Array.from(frames.values()).filter(
-    (f) =>
-      (pendingReload(f, id) || f.version > (f.seen.get(id) ?? 0)) &&
-      items.some((t) => t.resource === f.resource && related(t, scope, items)),
+    (f) => allowed.has(f.resource) && (pendingReload(f, id) || f.version > (f.seen.get(id) ?? 0)),
   )
 }
 export function consume(session: string, states: Pick<Snapshot, 'instance' | 'version'>[]) {
@@ -263,18 +262,33 @@ export function frozen(resource: string, data: unknown): Snapshot | undefined {
     json: m.json,
   }
 }
-let selected = ''
-export function useSelectedResource(resource: string) {
-  useLayoutEffect(() => {
-    selected = resource
-    return () => {
-      selected = ''
-    }
-  }, [resource])
+// Where the person's attention last was, most recent first. Switching to chat,
+// covering or moving a view does not change it; an app or Agent update is not
+// attention. Where things are laid out is the person's business and stays here.
+let attended: string[] = []
+const watchers = new Set<(resource: string) => void>()
+export function attend(resource: string) {
+  attended = [resource, ...attended.filter((r) => r !== resource)]
+  watchers.forEach((fn) => fn(resource))
 }
-// Capture once, before any asynchronous iframe replies. Never trust app-provided flags.
-export function readResources(targets: Frame[], context = false, session = '') {
-  const resource = selected
+export function onAttend(fn: (resource: string) => void) {
+  watchers.add(fn)
+  return () => {
+    watchers.delete(fn)
+  }
+}
+export function retainAttention(open: string[]) {
+  attended = attended.filter((r) => open.includes(r))
+}
+// Capture once, before any asynchronous iframe replies. Never trust app-provided
+// flags. A conversation only learns about resources it is related to.
+export function readResources(
+  targets: Frame[],
+  allowed: ReadonlySet<string>,
+  context = false,
+  session = '',
+) {
+  const resource = attended.find((r) => allowed.has(r))
   return Promise.allSettled(
     targets.map(async (f) => {
       const state = await readState(f)
@@ -303,78 +317,6 @@ export async function readState(f: Frame): Promise<Snapshot> {
   if (!result) throw new Error(`${f.title} 状态不可用`)
   return result
 }
-// Built-in readers share the same page/instance/version checks as iframe apps.
-export function registerReader(
-  panel: Presentation,
-  read: () => object,
-  patch?: (value: unknown) => void,
-  description?: string,
-  find?: (term: string, guard: () => void) => Promise<void>,
-) {
-  const f: Frame = {
-    resource: panel.resource,
-    handler: panel.handler,
-    title: panel.handler === 'builtin:text' || panel.markdown ? panel.name : panel.title,
-    instance: crypto.randomUUID(),
-    version: 0,
-    seen: new Map(),
-    win: window,
-    origin: location.origin,
-    registered: true,
-    async native(op, m) {
-      if (frames.get(f.instance) !== f) throw Error('原页面已关闭')
-      if (op === 'patch') {
-        const guard = () => {
-          if (frames.get(f.instance) !== f || m.version !== f.version)
-            throw Error('原页面状态已变化')
-          if (!m.deadline || Date.now() > m.deadline) throw Error('定位超时，未跳转')
-        }
-        guard()
-        if (!patch) throw Error('Read-only document state.')
-        const term = (m.patch as { find?: unknown })?.find
-        if (find && typeof term === 'string' && Object.keys(m.patch as object).length === 1)
-          await find(term, guard)
-        else patch(m.patch)
-        f.version++
-      }
-      return {
-        instance: f.instance,
-        version: f.version,
-        json: JSON.stringify(read()),
-        writable: !!patch,
-        description:
-          description ??
-          'PDF: patch either {"page":N} (1-based file order) or {"find":"short phrase"} to reveal text from the current page, wrapping once. Read the source PDF for contents.',
-      }
-    },
-  }
-  const init = initialFor(panel.id)
-  if (
-    patch &&
-    init &&
-    !(find && Object.hasOwn(init.patch as object, 'find')) &&
-    Date.now() < init.deadline
-  ) {
-    try {
-      patch(init.patch)
-      f.initialized = true
-    } catch {
-      /* show reports the validation error through patch */
-    }
-  }
-  frames.set(f.instance, f)
-  return {
-    changed() {
-      f.version++
-      emit()
-    },
-    close() {
-      frames.delete(f.instance)
-      emit()
-    },
-  }
-}
-
 export type ShowRequest = {
   op: 'show' | 'refresh'
   id: string
@@ -410,8 +352,7 @@ export async function stageRefresh(m: ShowRequest, sync: () => Promise<Presentat
   let error = ''
   try {
     const f = Array.from(frames.values()).find((item) => item.resource === m.resource)
-    if (!f || f.native || f.launchID === m.intent)
-      throw Error('No running web app to refresh in this browser.')
+    if (!f || f.launchID === m.intent) throw Error('No running web app to refresh in this browser.')
     const panel = await sync()
     if (
       frames.get(f.instance) !== f ||
@@ -434,11 +375,10 @@ export async function stageRefresh(m: ShowRequest, sync: () => Promise<Presentat
 export async function handoffPlayback(resource: string, currentTime: number) {
   const deadline = Date.now() + 6000
   while (Date.now() < deadline) {
-    const f = Array.from(frames.values()).find(
-      (f) => f.resource === resource && f.handler === 'builtin:media' && f.native,
-    )
+    const f = Array.from(frames.values()).find((f) => f.resource === resource && f.registered)
     if (f) {
-      await call(f, 'patch', { patch: { currentTime }, version: f.version, deadline })
+      const { controlVersion: version } = await readState(f)
+      await call(f, 'patch', { patch: { currentTime }, version, deadline })
       emit()
       return
     }
@@ -452,42 +392,37 @@ export async function showResource(m: ShowRequest, open: () => Promise<Presentat
   launches.set(m.intent, m)
   try {
     const panel = await open()
-    if (
-      !panel.handler ||
-      panel.handler === 'builtin:media' ||
-      panel.handler === 'builtin:pdf' ||
-      panel.handler === 'builtin:text' ||
-      panel.handler === 'builtin:markdown'
-    ) {
-      while (true) {
-        if (Date.now() > m.deadline)
-          throw Error(
-            panel.handler === 'builtin:media'
-              ? 'Media metadata unavailable. No seek performed.'
-              : '未及时连接应用',
-          )
-        const f = Array.from(frames.values()).find(
-          (f) => f.resource === m.resource && (f.handler || '') === (panel.handler || ''),
+    // A document opener shares state only after it has read the file. Images have none.
+    const settle = panel.editor && panel.handler !== 'image-viewer' ? 2500 : 300
+    while (true) {
+      if (Date.now() > m.deadline)
+        throw Error(
+          panel.handler === 'media-player'
+            ? 'Media metadata unavailable. No seek performed.'
+            : '未及时连接应用',
         )
-        if (f?.registered) {
-          if (m.initial && !f.initialized) {
-            const before = await readState(f)
-            await call(f, 'patch', {
-              patch: m.initial,
-              version: before.controlVersion ?? before.version,
-              deadline: m.deadline,
-            })
-          }
-          f.initialized = false
-          snapshot = await readState(f)
-          break
+      const f = Array.from(frames.values()).find(
+        (f) =>
+          f.resource === m.resource && (f.handler || '') === (panel.editor || panel.handler || ''),
+      )
+      if (f?.registered) {
+        if (m.initial && !f.initialized) {
+          const before = await readState(f)
+          await call(f, 'patch', {
+            patch: m.initial,
+            version: before.controlVersion ?? before.version,
+            deadline: m.deadline,
+          })
         }
-        if (f?.loaded && Date.now() - f.loaded > 300) {
-          if (f.script && !m.initial) snapshot = await readState(f)
-          break
-        }
-        await new Promise((resolve) => setTimeout(resolve, 35))
+        f.initialized = false
+        snapshot = await readState(f)
+        break
       }
+      if (f?.loaded && Date.now() - f.loaded > settle && (!panel.editor || !m.initial)) {
+        if (f.script && !m.initial && !panel.editor) snapshot = await readState(f)
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 35))
     }
   } catch (e) {
     error = String(e)
@@ -516,11 +451,7 @@ const grants = new Map<string, { frame: Frame; session: string; until: number }>
 const tests = new Map<string, TestCard>()
 export function captureTest(panel: Presentation) {
   const f = Array.from(frames.values()).find(
-    (f) =>
-      !f.native &&
-      f.resource === panel.resource &&
-      f.script &&
-      f.toolVersion === panel.tool?.version,
+    (f) => f.resource === panel.resource && f.script && f.toolVersion === panel.tool?.version,
   )
   if (!f?.script || !panel.tool) return
   return {
@@ -563,7 +494,7 @@ export async function prepareTest(
 ): Promise<{ invitation?: Invitation; snapshot?: Snapshot }> {
   if (!card || (!card.control && !card.readable)) return {}
   const f = frames.get(card.instance)
-  if (!f || f.native || f.resource !== card.resource || f.script?.document !== card.document)
+  if (!f || f.resource !== card.resource || f.script?.document !== card.document)
     throw Error('测试现场已关闭或刷新，请移除后重新邀请')
   const state = await readState(f)
   if (frames.get(card.instance) !== f) throw Error('测试现场已变化')
@@ -596,7 +527,6 @@ export async function executeScript(m: {
 }) {
   const frame = Array.from(frames.values()).find(
     (f) =>
-      !f.native &&
       f.resource === m.resource &&
       f.script?.document === m.document &&
       (!m.instance || m.instance === f.instance) &&
@@ -658,10 +588,10 @@ export async function inspectContext(m: {
       (f) =>
         allowed.has(f.resource) &&
         permitted(m.invitation, m.session, f) &&
-        (f.native || f.registered || f.script),
+        (f.registered || f.script),
     )
     .slice(0, 64)
-  const results = await readResources(targets, true, m.session)
+  const results = await readResources(targets, allowed, true, m.session)
   const snapshots: { resource: string; state: Snapshot }[] = []
   let remaining = 20 << 20
   for (const [i, result] of results.entries()) {

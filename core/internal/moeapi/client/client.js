@@ -16,6 +16,30 @@ const Moe = (() => {
     }
   }
 
+  // A picture for the composer: a Blob, or what canvas.toDataURL() returns.
+  function picture(value) {
+    const data =
+      typeof value === 'string' && /^data:(image\/[a-z]+);base64,([a-z\d+/=]+)$/i.exec(value)
+    if (data) {
+      try {
+        value = new Blob([Uint8Array.from(atob(data[2]), (c) => c.charCodeAt(0))], {
+          type: data[1],
+        })
+      } catch {
+        /* Reported below. */
+      }
+    }
+    if (!(value instanceof Blob) || !/^image\/(png|jpeg|gif|webp)$/.test(value.type))
+      throw new MoeError(
+        400,
+        'invalid_request',
+        '图片须为 PNG、JPEG、GIF 或 WebP 的 Blob 或 data URL',
+      )
+    if (!value.size || value.size > 12582912)
+      throw new MoeError(400, 'invalid_request', '图片为空或超过 12 MiB')
+    return value
+  }
+
   const sameOrigin = (url) =>
     typeof location !== 'undefined' && new URL(url, location.href).origin === location.origin
 
@@ -278,7 +302,14 @@ const Moe = (() => {
     // confirmation and execution; never put conversation IDs in the app.
     let asking = false
     const chat = {
-      async compose({ message = '', context = '', target = 'new', topic = '', title = '' } = {}) {
+      async compose({
+        message = '',
+        context = '',
+        images = [],
+        target = 'new',
+        topic = '',
+        title = '',
+      } = {}) {
         const remote =
           typeof location !== 'undefined' &&
           /^a-[a-f0-9]{24}-([a-f0-9]{26}-lite\..+)$/.exec(location.host)
@@ -292,10 +323,13 @@ const Moe = (() => {
           throw new MoeError(0, 'panel_required', '请从 MoEngine Lite 对话分栏中打开应用')
         }
         if (asking) throw new MoeError(0, 'busy', '已有提问等待确认')
+        if (!Array.isArray(images) || images.length > 4)
+          throw new MoeError(400, 'invalid_request', '一次最多附 4 张图片')
+        images = images.map(picture)
         if (
           typeof message !== 'string' ||
           message.length > 8000 ||
-          (!message.trim() && typeof context === 'string' && !context.trim()) ||
+          (!images.length && !message.trim() && typeof context === 'string' && !context.trim()) ||
           !['current', 'return', 'topic', 'new'].includes(target) ||
           typeof topic !== 'string' ||
           topic.length > 128 ||
@@ -355,6 +389,7 @@ const Moe = (() => {
                 id,
                 message,
                 context,
+                images,
                 target,
                 topic,
                 title,
@@ -370,12 +405,85 @@ const Moe = (() => {
     }
 
     chat.request = chat.compose // Compatibility with existing Lite applications.
+    const info = !tokenMode && globalThis[Symbol.for('moe.document.v1')]
+    const bridge = tokenMode ? null : globalThis[Symbol.for('moe.shared.v1')]
+    // By default, selecting text offers a new question in the composer. Call this
+    // to use the workbench's quote and reply popup for text inside `selector`.
+    // read(range, text) runs when the person uses the popup, and returns
+    // { text, location }. location is a short label such as "L12" or "第 3 页".
+    chat.selection = (selector, read) => bridge?.selection(selector, read)
+    // A link or image in a document, such as "../img/a.png", as a URL this page
+    // can load. Files outside the granted directory stay unavailable.
+    const resolveFrom = (path, cwd, ref) => {
+      const slashes = (value) => value.replaceAll('\\', '/')
+      const link = slashes(ref).replace(/^file:\/\/(?=\/)/i, '')
+      if (!link || /^([a-z][a-z\d+.-]+:|\/\/|#)/i.test(link)) return ref
+      let target = link.replace(/[?#].*$/s, '')
+      try {
+        target = decodeURIComponent(target)
+      } catch {
+        /* a literal percent sign */
+      }
+      if (/^\/[a-z]:\//i.test(target)) target = target.slice(1)
+      if (!/^(\/|[a-z]:\/)/i.test(target)) target = slashes(path).replace(/[^/]*$/, '') + target
+      const parts = []
+      for (const part of target.split('/'))
+        if (part === '..') parts.pop()
+        else if (part !== '.') parts.push(part)
+      const root = slashes(cwd).replace(/\/?$/, '/')
+      const full = parts.join('/')
+      if (!full.startsWith(root)) return ref
+      const name = full.slice(root.length)
+      return '/_moe/localfiles/' + name.split('/').map(encodeURIComponent).join('/')
+    }
     const client = {
       baseUrl,
       chat,
+      lifecycle: { setDirty: (dirty) => bridge?.setDirty(dirty) },
+      document: info
+        ? {
+            ...info,
+            resolve: (ref) => resolveFrom(info.path, info.cwd, ref),
+            watch(callback) {
+              return watch(
+                (e) => e.type === 'document-changed' || e.type === 'watch-error',
+                callback,
+              )
+            },
+            async readText({ ifNoneMatch, signal } = {}) {
+              const response = await doFetch(info.url, {
+                signal,
+                cache: 'no-store',
+                headers: ifNoneMatch ? { 'If-None-Match': ifNoneMatch } : {},
+              })
+              if (response.status === 304) return null
+              if (!response.ok)
+                throw new Error(
+                  response.status === 415 ? await response.text() : '文件不可用，请检查路径和权限',
+                )
+              const text = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true }).decode(
+                await response.arrayBuffer(),
+              )
+              return { text, version: response.headers.get('ETag') }
+            },
+            async writeText(text, { ifMatch } = {}) {
+              if (!ifMatch) throw new Error('Missing document version')
+              const response = await doFetch(info.url, {
+                method: 'PUT',
+                headers: { 'If-Match': ifMatch },
+                body: text,
+              })
+              if (!response.ok)
+                throw Object.assign(new Error((await response.text()) || '保存失败'), {
+                  status: response.status,
+                })
+              return { version: response.headers.get('ETag') }
+            },
+          }
+        : null,
       sharedState(initial, onRemoteChange, options) {
-        const bridge = !tokenMode && globalThis[Symbol.for('moe.shared.v1')]
-        return bridge ? bridge.init(initial, onRemoteChange, options) : initial
+        const current = !tokenMode && globalThis[Symbol.for('moe.shared.v1')]
+        return current ? current.init(initial, onRemoteChange, options) : initial
       },
       request,
       kv,

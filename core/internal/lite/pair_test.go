@@ -94,7 +94,7 @@ func TestRemoteDeviceBoundary(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "take.wav"), []byte("0123456789"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	b.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveLocal(w, r, dir, "take.wav", false) })
+	b.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveLocal(w, r, dir, "take.wav") })
 	seek := httptest.NewRequest("GET", "/api/lite/document/test", nil)
 	seek.Host = site
 	seek.AddCookie(session)

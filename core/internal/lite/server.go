@@ -4,7 +4,6 @@ package lite
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -69,6 +68,9 @@ func Serve(ctx context.Context, open func(string), options ...string) error {
 	stores := moeapi.NewStores(filepath.Join(dir, "data"))
 	defer stores.Close()
 	gateway := newHosts(metadata{db, home}, gate, mux, stores)
+	if err := gateway.installApps(); err != nil {
+		fmt.Fprintln(os.Stderr, "安装预装应用:", err)
+	}
 	lines := terminal()
 	gateway.bridge, gateway.username = connect(ctx, gateway.store, mux, lines, len(options) > 0)
 	if ctx.Err() != nil {
@@ -126,29 +128,6 @@ func Serve(ctx context.Context, open func(string), options ...string) error {
 		return err
 	}
 	return nil
-}
-
-func openDB(path string) (*sql.DB, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
-	}
-	_ = f.Close()
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS metadata(owner INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(owner,key));
- CREATE TABLE IF NOT EXISTS drafts(owner INTEGER NOT NULL, id TEXT NOT NULL, rev INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(owner,id));`)
-	if err == nil {
-		err = migrateRelations(db)
-	}
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	return db, nil
 }
 
 func respond(w http.ResponseWriter, v any) {

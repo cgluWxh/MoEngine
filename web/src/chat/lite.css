@@ -213,7 +213,6 @@
   margin: auto;
 }
 .z-chat {
-  display: flex;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -313,7 +312,6 @@
   margin-top: 3px;
   color: var(--muted);
   font-size: 12px;
-  padding-right: 80px;
   direction: rtl;
   text-align: left;
   unicode-bidi: plaintext;
@@ -334,6 +332,9 @@
 }
 .session-items > div:is(:hover, :focus-within) > div {
   display: flex;
+}
+.session-items > div:is(:hover, :focus-within) small {
+  padding-right: 112px;
 }
 .session-items > div > div button {
   padding: 5px;
@@ -428,8 +429,7 @@
   flex-direction: column;
   margin: 14px 0 4px;
 }
-.turn,
-.doc-editor .milkdown .ProseMirror {
+.turn {
   overflow-wrap: anywhere;
   font-size: 15.5px;
   line-height: 1.8;
@@ -712,33 +712,31 @@
   z-index: 9;
   box-shadow: var(--shadow-lift);
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) :is(p, blockquote),
+.z-md :is(p, blockquote),
 .z-md section,
 .z-md .tw {
   margin: 0.75em 0;
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) :is(h1, h2, h3, h4, h5, h6) {
+.z-md :is(h1, h2, h3, h4, h5, h6) {
   line-height: 1.4;
   padding: 0;
   font-size: 1.1em;
   font-weight: 700;
   margin: 1.4em 0 0.45em;
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) h1 {
+.z-md h1 {
   font-size: 1.5em;
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) h2 {
+.z-md h2 {
   font-size: 1.3em;
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) h3 {
+.z-md h3 {
   font-size: 1.15em;
 }
-/* Milkdown prepends a virtual cursor only when the selection is collapsed. */
-.z-md > :first-child,
-.doc-editor .milkdown .ProseMirror > :nth-child(1 of :not(.prosemirror-virtual-cursor)) {
+.z-md > :first-child {
   margin-top: 0;
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) > :last-child {
+.z-md > :last-child {
   margin-bottom: 0;
 }
 .z-md .li {
@@ -756,7 +754,7 @@
   font-weight: 500;
   color: var(--brand-strong);
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) a {
+.z-md a {
   color: var(--brand-strong);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -788,16 +786,16 @@
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'/%3E%3C/svg%3E")
     center / contain no-repeat;
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) blockquote {
+.z-md blockquote {
   border-left: 3px solid var(--line-strong);
   padding-left: 1em;
   color: var(--ink-soft);
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) hr {
+.z-md hr {
   margin: 1.3em 0;
   border-color: var(--line);
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) code {
+.z-md code {
   font-size: 0.9em;
   font-family: var(--font-mono);
   background: var(--surface-2);
@@ -823,26 +821,23 @@
   line-height: 1.65;
   tab-size: 4;
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) pre code {
+.z-md pre code {
   padding: 0;
   background: none;
 }
-.z-md .tw,
-.doc-editor .milkdown .milkdown-table-block .table-wrapper {
+.z-md .tw {
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
-.z-md .tw > table,
-.doc-editor .milkdown .ProseMirror .table-wrapper > table.children {
+.z-md .tw > table {
   width: 100%;
   min-width: calc(140px * var(--md-columns, 1));
   table-layout: auto;
 }
 @supports (animation-timeline: scroll(self inline)) {
-  .z-md .tw,
-  .doc-editor[data-source] .milkdown .table-wrapper {
+  .z-md .tw {
     animation: table-edge linear both;
     animation-timeline: scroll(self inline);
   }
@@ -856,14 +851,14 @@
     }
   }
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) table {
+.z-md table {
   font-size: 14px;
   text-align: left;
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) th {
+.z-md th {
   background: var(--bg);
 }
-:is(.z-md, .doc-editor .milkdown .ProseMirror) :is(td, th) {
+.z-md :is(td, th) {
   border: 1px solid var(--line);
   padding: 6px 11px;
   min-width: 5em;
@@ -1181,6 +1176,9 @@
     display: flex;
     background: none;
     box-shadow: none;
+  }
+  .session-items small {
+    padding-right: 112px;
   }
 }
 @media (max-width: 760px) {

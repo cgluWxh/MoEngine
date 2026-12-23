@@ -47,6 +47,7 @@ func TestJSInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	join(t, db, testID)
 	p := project{Name: "pid", Title: "PID", Dir: home}
 	s := newStateRouter()
 	h := &hosts{store: metadata{db, home}, projects: map[string]project{"pid": p}, states: s, workspace: func(string) string { return home }, secret: "secret"}

@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-const textEditor = "builtin:text"
+const textEditor = "text-editor"
 
 func fileKey(root, name string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(filepath.Join(root, name))))

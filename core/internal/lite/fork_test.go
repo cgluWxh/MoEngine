@@ -35,7 +35,8 @@ func TestPendingFork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	c := &chat{metadata: metadata{db, home}, index: claude.NewIndex(home), sessions: map[string]*run{testID: {ID: "running", Cut: int64(len(prefix))}}}
+	h := &hosts{store: metadata{db, home}}
+	c := &chat{hosts: h, metadata: h.store, index: claude.NewIndex(home), sessions: map[string]*run{testID: {ID: "running", Cut: int64(len(prefix))}}}
 	const child = "00000000-0000-4000-a000-000000000002"
 	mux := testRoutes(t, home)
 	request := func(method, path, body string, code int) string {
@@ -47,7 +48,7 @@ func TestPendingFork(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	request("PUT", "draft/"+testID, `{"text":"parent draft","quote":"original quote"}`, 200)
+	request("PUT", "draft/"+testID, `{"text":"parent draft","quote":"{\"quotes\":[{\"text\":\"original quote\"}]}"}`, 200)
 	fork := func(rev, code int) {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/", strings.NewReader(fmt.Sprintf(`{"child":%q,"rev":%d}`, child, rev)))
@@ -67,6 +68,7 @@ func TestPendingFork(t *testing.T) {
 	if err != nil || point == nil || point.Boundary != "cut" || point.End != int64(len(prefix)) {
 		t.Fatal(point, err)
 	}
+	count(t, db, 0, `SELECT count(*) FROM workspace_sessions`)
 	if got := request("GET", "draft/"+testID, "", 200); !strings.Contains(got, "original quote") || !strings.Contains(got, "parent draft") || !strings.Contains(got, "已创建分支") {
 		t.Fatal(got)
 	}
@@ -85,6 +87,17 @@ func TestPendingFork(t *testing.T) {
 	if got := request("GET", "history/"+child, "", 200); strings.Contains(got, "later") || !strings.Contains(got, "complete") {
 		t.Fatal(got)
 	}
+	// Including the first send of an external parent, both sides join one work.
+	if dir := c.sessionDir(child); dir != home {
+		t.Fatal(dir)
+	}
+	for range 2 {
+		if err := c.accept(child, cidOne, "继续", claude.Session{ID: child, Cwd: home}, joinRequest{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count(t, db, 2, `SELECT count(*) FROM workspace_sessions WHERE workspace=?`, testID)
+	count(t, db, 1, `SELECT count(*) FROM workspace_sessions WHERE session=? AND kind='fork'`, child)
 	if err := os.Truncate(parent, 0); err != nil {
 		t.Fatal(err)
 	}

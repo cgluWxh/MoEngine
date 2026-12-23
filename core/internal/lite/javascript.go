@@ -17,20 +17,9 @@ func (h *hosts) canScript(ref instanceRef) bool {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if strings.HasPrefix(ref.resource, "app:") {
-		tabs, err := h.localResources(ref.session)
-		if err != nil {
-			return false
-		}
-		for _, t := range tabs {
-			if !t.Unavailable && t.Handler == "" && t.DefaultData && "app:"+t.ProjectID == ref.resource {
-				return true
-			}
-		}
-		return false
-	}
-	tab, ok := h.findTab(ref.resource)
-	return ok && tab.Handler == "" && tab.Resource == ref.resource && tab.Scope == scopeFor(h.store.db, ref.session)
+	allowed, err := h.sessionAccess(ref.session)
+	tab, ok := allowed[ref.resource]
+	return err == nil && ok && tab.Handler == ""
 }
 
 func scriptOutput(raw string) (string, error) {

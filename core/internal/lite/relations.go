@@ -7,201 +7,90 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
-// The first session UUID is also the stable view key before promotion. It is
-// not an authority: membership, not the continued existence of that session,
-// determines access. Documents can use their source UUID without a workspace.
-const relationsSchema = catalogSchema + `
-CREATE TABLE IF NOT EXISTS text_intents(id TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS pending_forks(session TEXT PRIMARY KEY,parent TEXT NOT NULL,boundary TEXT NOT NULL,history_end INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,origin TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT NOT NULL,promoted INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS workspace_sessions(session TEXT PRIMARY KEY,workspace TEXT NOT NULL,kind TEXT NOT NULL,cwd TEXT NOT NULL,title TEXT NOT NULL,created INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS members ON workspace_sessions(workspace);
-CREATE TABLE IF NOT EXISTS reuse_refs(scope TEXT NOT NULL,project TEXT NOT NULL,data_id TEXT NOT NULL,PRIMARY KEY(scope,project));
-CREATE TABLE IF NOT EXISTS workspace_resources(id TEXT PRIMARY KEY,scope TEXT NOT NULL,asset TEXT NOT NULL,project TEXT NOT NULL,data_id TEXT NOT NULL,root TEXT NOT NULL,name TEXT NOT NULL,title TEXT NOT NULL,markdown INTEGER NOT NULL,source TEXT NOT NULL,legacy_closed INTEGER NOT NULL DEFAULT 0, UNIQUE(scope,asset));
-CREATE TABLE IF NOT EXISTS presentation_intents(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,resource TEXT NOT NULL,source TEXT NOT NULL,origin TEXT NOT NULL,refresh INTEGER NOT NULL,created INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS invites ON presentation_intents(resource,seq);
-CREATE TABLE IF NOT EXISTS topic_bindings(resource TEXT NOT NULL,topic TEXT NOT NULL,session TEXT NOT NULL,PRIMARY KEY(resource,topic));
-CREATE TABLE IF NOT EXISTS chat_attachments(cid TEXT PRIMARY KEY,session TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS ask_receipts(cid TEXT PRIMARY KEY,session TEXT NOT NULL,created INTEGER NOT NULL);`
-
-type queryer interface{ QueryRow(string, ...any) *sql.Row }
-
-func scopeFor(q queryer, id string) string {
-	var scope string
-	if q.QueryRow(`SELECT workspace FROM workspace_sessions WHERE session=?`, id).Scan(&scope) == nil {
-		return scope
+func nullable(s string) any {
+	if s == "" {
+		return nil
 	}
-	return id
+	return s
 }
-func ensureScope(tx *sql.Tx, session, title, cwd string) (string, error) {
-	scope := scopeFor(tx, session)
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO workspaces(id,origin,title,cwd) VALUES(?,?,?,?)`, scope, session, title, cwd); err != nil {
+
+// recordUse records how a resource is used. An empty scope is an independent
+// file, never a shared workspace. It neither creates nor infers membership.
+func (h *hosts) recordUse(tx *sql.Tx, scope, origin string, t presentation, refresh bool) (string, error) {
+	kind, key := "file", filepath.Join(t.Root, t.Name)
+	if t.Handler == "" {
+		p, ok := h.projects[t.Name]
+		if !ok || p.id() != t.project || scope == "" {
+			return "", errors.New("应用未登记或缺少所属工作")
+		}
+		kind, key = p.locator()
+		if t.dataID == "" {
+			t.dataID = p.id()
+		}
+	}
+	resource, err := catalogEntry(tx, kind, key)
+	if err != nil {
 		return "", err
 	}
-	_, err := tx.Exec(`INSERT OR IGNORE INTO workspace_sessions VALUES(?,?,?,?,?,?)`, session, scope, "general", cwd, "", time.Now().UnixMilli())
-	return scope, err
-}
-func addMember(tx *sql.Tx, scope, id, kind, cwd, title string) error {
-	if _, err := tx.Exec(`INSERT INTO workspace_sessions VALUES(?,?,?,?,?,?)`, id, scope, kind, cwd, title, time.Now().UnixMilli()); err != nil {
-		return err
-	}
-	_, err := tx.Exec(`UPDATE workspaces SET promoted=1 WHERE id=?`, scope)
-	return err
-}
-
-func recordShow(tx *sql.Tx, session, projectID string, t presentation, refresh bool) error {
-	scope := scopeFor(tx, session)
-	if !t.Markdown && t.Handler == "" {
-		var err error
-		scope, err = ensureScope(tx, session, t.Title, t.Root)
-		if err != nil {
-			return err
-		}
-	}
-	// Picker and conversation roots can differ. Reuse the exact path either
-	// way without changing the original file grant or crossing scopes.
+	var usage string
 	if t.Handler != "" {
-		rows, e := tx.Query(`SELECT asset,root,name FROM workspace_resources WHERE scope=? AND markdown=1`, scope)
-		if e != nil {
-			return e
-		}
-		path := filepath.Join(t.Root, t.Name)
-		for rows.Next() {
-			var asset, root, name string
-			if e = rows.Scan(&asset, &root, &name); e != nil {
-				rows.Close()
-				return e
-			}
-			if filepath.Join(root, name) == path {
-				t.AppID = asset
-				break
-			}
-		}
-		rows.Close()
-		if e = rows.Err(); e != nil {
-			return e
-		}
+		// Picker and conversation roots can differ. The same file in one work is
+		// one use, and keeps the directory grant it was first opened with.
+		err = tx.QueryRow(`SELECT id FROM workspace_resources WHERE scope IS ? AND resource_id=? AND project=''`, nullable(scope), resource).Scan(&usage)
+	} else {
+		err = tx.QueryRow(`SELECT id FROM workspace_resources WHERE scope IS ? AND asset=?`, nullable(scope), t.AppID).Scan(&usage)
 	}
-	var resource, origin string
-	err := tx.QueryRow(`SELECT r.id,i.origin FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id WHERE r.scope=? AND r.asset=? ORDER BY i.seq DESC LIMIT 1`, scope, t.AppID).Scan(&resource, &origin)
 	if errors.Is(err, sql.ErrNoRows) {
 		if refresh {
-			return errors.New("请先展示应用")
+			return "", errors.New("请先展示应用")
 		}
-		resource = rand.Text()
-		if t.dataID == "" {
-			t.dataID = projectID
-		}
-		_, err = tx.Exec(`INSERT INTO workspace_resources VALUES(?,?,?,?,?,?,?,?,?,?,?)`, resource, scope, t.AppID, projectID, t.dataID, t.Root, t.Name, t.Title, t.Markdown || t.Handler != "", session, t.Closed)
+		usage = rand.Text()
+		_, err = tx.Exec(`INSERT INTO workspace_resources(id,resource_id,scope,asset,project,data_id,root,name,title) VALUES(?,?,?,?,?,?,?,?,?)`, usage, resource, nullable(scope), t.AppID, t.project, t.dataID, t.Root, t.Name, t.Title)
 	} else if err == nil {
-		_, err = tx.Exec(`UPDATE workspace_resources SET legacy_closed=?,title=? WHERE id=?`, t.Closed, t.Title, resource)
+		if refresh {
+			err = tx.QueryRow(`SELECT origin FROM presentation_intents WHERE usage=? ORDER BY seq DESC LIMIT 1`, usage).Scan(&origin)
+		}
+		if err == nil {
+			_, err = tx.Exec(`UPDATE workspace_resources SET title=? WHERE id=?`, t.Title, usage)
+		}
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err = linkUsage(tx, resource); err != nil {
-		return err
-	}
-	if !refresh {
-		origin = session
-	}
-	_, err = tx.Exec(`INSERT INTO presentation_intents(id,resource,source,origin,refresh,created) VALUES(?,?,?,?,?,?)`, t.ID, resource, session, origin, refresh, time.Now().UnixMilli())
-	if err == nil && t.Handler == textEditor {
-		_, err = tx.Exec(`INSERT INTO text_intents VALUES(?)`, t.ID)
-	}
-	return err
+	_, err = tx.Exec(`INSERT INTO presentation_intents(id,usage,origin,opener,refresh,created) VALUES(?,?,?,?,?,?)`, t.ID, usage, origin, t.Editor, refresh, time.Now().UnixMilli())
+	return usage, err
 }
 
-// Preserve the old JSON, including closed associations. Only mark migration
-// complete in the same transaction as all recovered references.
-func migrateRelations(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
+// The initiating page selects this use itself. Other devices should see the
+// association, not an invitation to switch tabs.
+func (h *hosts) markDirected(usage, intent string) {
+	if h.directed == nil {
+		h.directed = make(map[string]string)
 	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(relationsSchema); err != nil {
-		return err
-	}
-	if err = backfillCatalog(tx); err != nil {
-		return err
-	}
-	var marker int
-	if err = tx.QueryRow(`SELECT 1 FROM metadata WHERE owner=1 AND key='relations-v1'`).Scan(&marker); err == nil {
-		return tx.Commit()
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	read := func(key string, out any) error {
-		var raw string
-		err := tx.QueryRow(`SELECT value FROM metadata WHERE owner=1 AND key=?`, key).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return json.Unmarshal([]byte(raw), out)
-	}
-	var tabs map[string][]presentation
-	var projects map[string]project
-	if err = read("projects", &projects); err != nil {
-		return err
-	}
-	if err = read("tabs", &tabs); err != nil {
-		return err
-	}
-	if tabs == nil {
-		var old map[string]presentation
-		if err = read("panels", &old); err != nil {
-			return err
-		}
-		tabs = map[string][]presentation{}
-		for id, p := range old {
-			tabs[id] = []presentation{p}
-		}
-	}
-	for id, entries := range tabs {
-		for _, t := range entries {
-			projectID := ""
-			if !t.Markdown {
-				if p, ok := projects[t.Name]; ok && siteID(p, t.Root) == t.AppID {
-					projectID = p.id()
-				}
-			}
-			if err = recordShow(tx, id, projectID, t, false); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err = tx.Exec(`INSERT INTO metadata VALUES(1,'relations-v1','true')`); err != nil {
-		return err
-	}
-	return tx.Commit()
+	h.directed[usage] = intent
 }
 
-const resourceSQL = `SELECT COALESCE((SELECT resource_id FROM resource_links WHERE usage=r.id),''),i.id,r.asset,r.name,r.title,r.markdown,r.root,r.id,i.seq,i.refresh,r.legacy_closed,r.project,r.scope,i.origin,i.created,r.data_id,EXISTS(SELECT 1 FROM text_intents te WHERE te.id=i.id) FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id `
+const useSQL = `SELECT r.resource_id,i.id,r.asset,r.name,r.title,r.root,r.id,i.seq,i.refresh,r.project,COALESCE(r.scope,''),i.origin,i.created,r.data_id,i.opener FROM workspace_resources r JOIN presentation_intents i ON i.usage=r.id `
 
 type scanner interface{ Scan(...any) error }
 
-func scanResource(row scanner) (presentation, error) {
+func (h *hosts) scanResource(row scanner) (presentation, error) {
 	var t presentation
-	var text bool
-	err := row.Scan(&t.ResourceID, &t.ID, &t.AppID, &t.Name, &t.Title, &t.Markdown, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.Closed, &t.project, &t.Scope, &t.Origin, &t.LastShown, &t.dataID, &text)
-	// Resolve the default on reopen; the resource identity belongs to the file.
-	if t.Markdown {
+	err := row.Scan(&t.ResourceID, &t.ID, &t.AppID, &t.Name, &t.Title, &t.Root, &t.Resource, &t.Seq, &t.Refresh, &t.project, &t.Scope, &t.Origin, &t.LastShown, &t.dataID, &t.Editor)
+	if err == nil && t.project == "" {
+		// Resolve the default on reopen; the identity belongs to the file.
 		t.Handler = fileHandler(t.Name)
-		if text {
-			t.Handler = textEditor
+		if t.Editor == "" {
+			t.Editor = t.Handler
+		} else if t.Handler != markdownEditor && !binaryViewer(t.Handler) || t.Handler == markdownEditor && t.Editor != markdownEditor && openKinds[h.projects[t.Editor].Open] != markdownEditor {
+			t.Handler = textEditor // Markdown can also be opened as plain text.
 		}
 		t.FileKey = fileKey(t.Root, t.Name)
-		t.Markdown = t.Handler == markdownEditor
 	}
 	return t, err
 }
@@ -216,177 +105,224 @@ func (h *hosts) matches(t presentation) bool {
 		return true
 	}
 	p, ok := h.projects[t.Name]
-	if !ok || t.project != "" && t.project != p.id() {
-		return false
-	}
-	return dataSite(p, t.Root, t.dataID) == t.AppID
-}
-func (h *hosts) findTab(id string) (presentation, bool) {
-	t, err := scanResource(h.store.db.QueryRow(resourceSQL+`WHERE i.id=?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		// A device may reopen a migrated reference without changing other views.
-		t, err = scanResource(h.store.db.QueryRow(resourceSQL+`WHERE r.id=? ORDER BY i.seq DESC LIMIT 1`, id))
-		return t, err == nil && h.matches(t)
-	}
-	return t, err == nil && !t.Closed && h.matches(t)
+	return ok && t.project == p.id() && dataSite(p, t.Root, t.dataID) == t.AppID
 }
 
-// The console may list associations, but opening a frame still requires an
-// explicit grant for its original project and directory.
-func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	items, err := h.resources("")
-	if err != nil {
-		commandError(w, err.Error(), 500)
-		return
+// A tab is addressed by a presentation or by the use it belongs to.
+func (h *hosts) findTab(id string) (presentation, bool) {
+	t, err := h.scanResource(h.store.db.QueryRow(useSQL+`WHERE i.id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		t, err = h.scanResource(h.store.db.QueryRow(useSQL+`WHERE r.id=? ORDER BY i.seq DESC LIMIT 1`, id))
 	}
-	for i, t := range items {
-		items[i].Directed = h.directed[t.Resource] == t.ID
-		if t.Closed {
-			items[i].ID = t.Resource
+	return t, err == nil && h.matches(t)
+}
+
+// Resolve what the console calls a resource: a recorded use, or "app:<id>" for
+// a registered app at its default directory and data.
+func (h *hosts) target(resource string) (presentation, error) {
+	if !strings.HasPrefix(resource, "app:") {
+		if t, ok := h.findTab(resource); ok {
+			return t, nil
 		}
+		return presentation{}, errors.New("资源已失效，请重新选择")
 	}
 	for _, p := range h.projects {
-		key := "app:" + p.id()
-		global := "res_" + p.id()
-		var source string
-		if p.File != "" {
-			if root, name, ok := h.nodePath(p.File); ok {
-				source = fileKey(root, name)
-			}
-		}
-		items = append(items, presentation{ReferenceVersion: referenceVersion(p, presentation{}), ResourceID: global, SourceKey: source, ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true})
-	}
-	var favorites map[string]bool
-	h.store.get("favoriteApps", &favorites)
-	latest := map[string]int64{}
-	for i, t := range items {
-		items[i].Favorite = favorites[t.ProjectID]
-		if t.ProjectID != "" {
-			latest[t.ProjectID] = max(latest[t.ProjectID], t.LastShown)
-			if p, ok := h.projects[t.Name]; ok && !t.Unavailable {
-				items[i].Title = p.Title
-				items[i].Single = p.File != ""
-			}
+		if resource == "app:"+p.id() {
+			return presentation{ID: rand.Text(), Root: p.Dir, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), project: p.id(), Standalone: true}, nil
 		}
 	}
-	discussions := map[string][]string{}
-	rows, err := h.store.db.Query(`SELECT DISTINCT resource_id,session FROM message_resources`)
-	if err != nil {
-		commandError(w, err.Error(), 500)
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, session string
-		if err = rows.Scan(&id, &session); err != nil {
-			commandError(w, err.Error(), 500)
-			return
-		}
-		discussions[id] = append(discussions[id], session)
-	}
-	if err = rows.Err(); err != nil {
-		commandError(w, err.Error(), 500)
-		return
-	}
-	for i, t := range items {
-		if t.Standalone {
-			items[i].LastShown = latest[t.ProjectID]
-		}
-	}
-	type libraryItem struct {
-		presentation
-		Discussions []string         `json:"discussions,omitempty"`
-		Tool        *maintenanceInfo `json:"tool,omitempty"`
-	}
-	out := make([]libraryItem, 0, len(items))
-	tools := map[string]maintenanceInfo{}
-	uses := map[string]map[string]bool{}
-	for _, t := range items {
-		if t.Standalone || t.Unavailable {
-			continue
-		}
-		name := t.Name
-		if t.Handler != "" {
-			name = t.Editor
-		}
-		if name == "" {
-			continue
-		}
-		if uses[name] == nil {
-			uses[name] = map[string]bool{}
-		}
-		uses[name][t.Scope] = true
-	}
-	for _, t := range items {
-		row := libraryItem{presentation: t, Discussions: discussions[t.ResourceID]}
-		if p, ok := h.tool(t); ok {
-			info, found := tools[p.Name]
-			if !found {
-				info, err = h.maintenanceInfo(p)
-				if err != nil {
-					commandError(w, err.Error(), 500)
-					return
-				}
-				info.Shared = len(uses[p.Name]) > 1
-				tools[p.Name] = info
-			}
-			info.Intent = t.ID
-			row.Tool = &info
-		}
-		out = append(out, row)
-	}
-	respond(w, out)
-}
-func (h *hosts) resources(session string) ([]presentation, error) {
-	items, err := h.localResources(session)
-	for i := range items {
-		if items[i].Handler != "" && items[i].Origin == "" && !items[i].Unavailable {
-			items[i].DiscussionDir = h.discussionDir(items[i].Root)
-		}
-		items[i].Root = ""
-	}
-	return items, err
+	return presentation{}, errors.New("应用登记已变化，请重新选择")
 }
 
-// Local CLI only. Browser catalogs must never expose task roots.
-func (h *hosts) localResources(session string) ([]presentation, error) {
-	scope := scopeFor(h.store.db, session)
-	rows, err := h.store.db.Query(resourceSQL+`WHERE (?='' OR r.scope=?) AND i.seq=(SELECT max(seq) FROM presentation_intents WHERE resource=r.id) ORDER BY i.seq`, scope, scope)
+func (h *hosts) latestUses(where string, args ...any) ([]presentation, error) {
+	rows, err := h.store.db.Query(useSQL+`WHERE i.seq=(SELECT max(seq) FROM presentation_intents WHERE usage=r.id) AND `+where+` ORDER BY i.seq`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []presentation{}
 	for rows.Next() {
-		t, err := scanResource(rows)
+		t, err := h.scanResource(rows)
 		if err != nil {
 			return nil, err
 		}
 		t.Unavailable = !h.matches(t)
 		if t.Handler == "" && !t.Unavailable {
 			t.ReferenceVersion = referenceVersion(h.projects[t.Name], t)
-			t.ProjectID = h.projects[t.Name].id()
-			t.DefaultData = t.dataID == "" || t.dataID == t.ProjectID
+			t.ProjectID = t.project
+			t.DefaultData = t.dataID == t.project
 		}
-		t.project = ""
 		out = append(out, t)
 	}
 	return out, rows.Err()
 }
-func (h *hosts) snapshot(session string) (presentation, []presentation, uint64) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	tabs, _ := h.resources(session)
-	var latest presentation
-	for _, t := range tabs {
-		if !t.Closed && !t.Unavailable {
-			latest = t
+
+// Local callers only: these rows contain task roots.
+func (h *hosts) sessionUses(session string) ([]presentation, error) {
+	scope, err := memberScope(h.store.db, session)
+	if errors.Is(err, errNotMember) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return h.latestUses(`r.scope=?`, scope)
+}
+
+// Tabs that can show the same thing: the use itself, or the app opened from
+// the library at the default data this use is bound to.
+func aliases(t presentation) []string {
+	keys := []string{t.Resource}
+	if t.DefaultData {
+		keys = append(keys, "app:"+t.ProjectID)
+	}
+	return keys
+}
+
+// Everything a conversation may observe or operate without an invitation.
+func (h *hosts) sessionAccess(session string) (map[string]presentation, error) {
+	uses, err := h.sessionUses(session)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]presentation{}
+	for _, t := range uses {
+		if t.Unavailable {
+			continue
+		}
+		for _, key := range aliases(t) {
+			out[key] = t
 		}
 	}
-	return latest, tabs, h.revision
+	return out, nil
 }
+
+type libraryItem struct {
+	presentation
+	Tool *maintenanceTarget `json:"tool,omitempty"`
+}
+
+// The list answers "what is here". Related conversations, maintenance history
+// and descriptions are read per resource when someone opens them.
+func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	items, err := h.latestUses(`1`)
+	if err != nil {
+		commandError(w, err.Error(), 500)
+		return
+	}
+	var favorites map[string]bool
+	h.store.get("favoriteApps", &favorites)
+	latest := map[string]int64{}
+	for i, t := range items {
+		items[i].Directed = h.directed[t.Resource] == t.ID
+		items[i].Favorite = favorites[t.ProjectID]
+		if t.ProjectID != "" {
+			latest[t.ProjectID] = max(latest[t.ProjectID], t.LastShown)
+			items[i].Title = h.projects[t.Name].Title
+			items[i].Single = h.projects[t.Name].File != ""
+		}
+	}
+	for _, p := range h.projects {
+		id, err := h.projectResource(p)
+		if err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		key := "app:" + p.id()
+		items = append(items, presentation{ReferenceVersion: referenceVersion(p, presentation{}), ResourceID: id, ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true, Open: p.Open, Single: p.File != "", Favorite: favorites[p.id()], LastShown: latest[p.id()]})
+	}
+	tools := map[string]*maintenanceTarget{}
+	out := make([]libraryItem, 0, len(items))
+	for _, t := range items {
+		t.Root = ""
+		row := libraryItem{presentation: t}
+		if name := toolName(t); name != "" {
+			target, seen := tools[name]
+			if !seen {
+				if p, ok := h.tool(t); ok {
+					target = &maintenanceTarget{Name: p.Name, Project: p.id(), Version: referenceVersion(p, presentation{})}
+				}
+				tools[name] = target
+			}
+			if target != nil && !t.Unavailable {
+				tool := *target
+				tool.Intent = t.ID
+				row.Tool = &tool
+			}
+		}
+		out = append(out, row)
+	}
+	respond(w, out)
+}
+
+// Details for the one resource a person is looking at.
+func (h *hosts) resourceDetails(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, err := h.target(r.PathValue("id"))
+	if err != nil {
+		commandError(w, err.Error(), 409)
+		return
+	}
+	query, args := `SELECT scope FROM workspace_resources WHERE resource_id=?`, []any{t.ResourceID}
+	switch {
+	case t.Standalone:
+		if t.ResourceID, err = h.projectResource(h.projects[t.Name]); err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		query, args = `SELECT scope FROM workspace_resources WHERE project=? AND data_id=?`, []any{t.project, t.project}
+	case t.Handler == "":
+		query, args = `SELECT ?`, []any{t.Scope}
+	}
+	rows, err := h.store.db.Query(`SELECT session FROM workspace_sessions WHERE workspace IN (`+query+`) UNION SELECT session FROM message_resources WHERE resource_id=?`, append(args, t.ResourceID)...)
+	if err != nil {
+		commandError(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+	var out struct {
+		Related       []string         `json:"related"`
+		DiscussionDir string           `json:"discussionDir,omitempty"`
+		Tool          *maintenanceInfo `json:"tool,omitempty"`
+	}
+	out.Related = []string{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		out.Related = append(out.Related, id)
+	}
+	if err = rows.Err(); err != nil {
+		commandError(w, err.Error(), 500)
+		return
+	}
+	rows.Close()
+	if t.Handler != "" && t.Scope == "" {
+		out.DiscussionDir = h.discussionDir(t.Root)
+	}
+	if p, ok := h.tool(t); ok {
+		info, err := h.maintenanceInfo(p)
+		if err == nil {
+			err = h.store.db.QueryRow(`SELECT count(DISTINCT COALESCE(scope,id))>1 FROM workspace_resources r WHERE project=? OR EXISTS(SELECT 1 FROM presentation_intents WHERE usage=r.id AND opener=?)`, p.id(), p.Name).Scan(&info.Shared)
+		}
+		if err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		info.Intent = t.ID
+		if t.Standalone {
+			info.Intent = r.PathValue("id")
+		}
+		out.Tool = &info
+	}
+	respond(w, out)
+}
+
 func (h *hosts) version() uint64 {
 	if h == nil {
 		return 0
@@ -395,34 +331,53 @@ func (h *hosts) version() uint64 {
 	defer h.mu.Unlock()
 	return h.revision
 }
-func (h *hosts) workbench(w http.ResponseWriter, r *http.Request) {
+
+func (h *hosts) workspaceInfo(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	id := r.PathValue("session")
-	scope := scopeFor(h.store.db, id)
-	tabs, err := h.resources(id)
+	scope := r.PathValue("scope")
+	if r.Method == "PATCH" {
+		var q struct{ Title string }
+		if !decode(w, r, &q) {
+			return
+		}
+		title := strings.TrimSpace(q.Title)
+		if title == "" || len(title) > 256 {
+			commandError(w, "请输入工作区名称", 400)
+			return
+		}
+		res, err := h.store.db.Exec(`UPDATE workspaces SET title=? WHERE id=?`, title, scope)
+		if err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			commandError(w, "工作区不可用", 404)
+			return
+		}
+		h.revision++
+		w.WriteHeader(204)
+		return
+	}
+	var title, cwd string
+	err := h.store.db.QueryRow(`SELECT title,cwd FROM workspaces WHERE id=?`, scope).Scan(&title, &cwd)
+	if errors.Is(err, sql.ErrNoRows) {
+		commandError(w, "工作区不可用", 404)
+		return
+	}
 	if err != nil {
 		commandError(w, err.Error(), 500)
 		return
 	}
-	var title, cwd string
-	var promoted bool
-	err = h.store.db.QueryRow(`SELECT title,cwd,promoted FROM workspaces WHERE id=?`, scope).Scan(&title, &cwd, &promoted)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		commandError(w, err.Error(), 500)
-		return
-	}
-	for i, t := range tabs {
-		if t.Closed {
-			tabs[i].ID = t.Resource
-		}
-	}
-	respond(w, map[string]any{"scope": scope, "title": title, "cwd": cwd, "promoted": promoted, "resources": tabs, "revision": h.revision})
+	respond(w, map[string]string{"scope": scope, "title": title, "cwd": cwd})
 }
-func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
+
+// Prepare a discussion about a resource. This only writes a draft: the work,
+// membership and use are recorded when its first message is accepted.
+func (h *hosts) discussionDraft(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		ID, Title, Resource, Kind, Cwd string
-		Selection                      *struct {
+		ID, Resource, Cwd string
+		Selection         *struct {
 			Text   string `json:"text"`
 			Source string `json:"source"`
 			Reply  string `json:"reply,omitempty"`
@@ -431,162 +386,48 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &q) {
 		return
 	}
-	session := r.PathValue("session")
-	var taskDir string
-	if session != "" {
-		if !validID.MatchString(session) {
-			commandError(w, "无效会话", 400)
-			return
-		}
-		if h.workspace != nil && r.Method == "POST" && q.Resource == "" {
-			taskDir = h.workspace(session)
-		}
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	db := h.store.db
-	scope := scopeFor(db, session)
-	var cwd, group, document string
-	standalone := r.PathValue("name") != ""
-	promote, picked := false, false
-	if !standalone {
-		err := db.QueryRow(`SELECT cwd,title FROM workspaces WHERE id=?`, scope).Scan(&cwd, &group)
-		if err == sql.ErrNoRows && r.Method == "POST" && q.Kind == "discussion" {
-			promote, cwd = true, taskDir
-		} else if err != nil {
-			commandError(w, "工作区不可用", 409)
-			return
-		}
-	}
-	if r.Method == "PATCH" {
-		title := strings.TrimSpace(q.Title)
-		if title == "" || len(title) > 256 {
-			commandError(w, "请输入工作区名称", 400)
-			return
-		}
-		if _, err := db.Exec(`UPDATE workspaces SET title=? WHERE id=?`, title, scope); err != nil {
-			commandError(w, err.Error(), 500)
-			return
-		}
-		h.revision++
-		w.WriteHeader(204)
-		return
-	}
-	if !validID.MatchString(q.ID) || q.ID == session || !(q.Kind == "discussion" || q.Kind == "reuse") {
+	if !validID.MatchString(q.ID) {
 		commandError(w, "无效的新会话", 400)
 		return
 	}
-	var app project
-	var reuse presentation
-	var sourceData string
-	if standalone {
-		p, ok := h.projects[r.PathValue("name")]
-		if !ok || q.Resource != "app:"+p.id() {
-			commandError(w, "应用登记已变化", 409)
-			return
-		}
-		app = p
-		sourceData = p.id()
-		cwd = p.Dir
-		if q.Kind == "reuse" {
-			cwd = q.Cwd
-		}
-		var err error
-		reuse, err = h.presentation(cwd, p.Name)
-		if err != nil {
-			commandError(w, err.Error(), 400)
-			return
-		}
-	} else if q.Resource != "" || q.Kind != "discussion" {
-		t, err := scanResource(db.QueryRow(resourceSQL+`WHERE r.scope=? AND r.id=? ORDER BY seq DESC LIMIT 1`, scope, q.Resource))
-		if err != nil || !h.matches(t) || (t.Handler != "" && q.Kind != "discussion") {
-			commandError(w, "资源不可用或不支持该操作", 409)
-			return
-		}
-		if t.Handler != "" {
-			f, e := openLocal(t.Root, t.Name)
-			if e != nil {
-				commandError(w, "文档不可用", 409)
-				return
-			}
-			f.Close()
-			document = filepath.Join(t.Root, t.Name)
-			picked = t.Origin == ""
-		} else {
-			app = h.projects[t.Name]
-		}
-		sourceData = t.dataID
-		if q.Kind == "reuse" {
-			cwd = q.Cwd
-			if !h.readableRoot(cwd) || cwd == "" {
-				commandError(w, "无效的工作目录", 400)
-				return
-			}
-
-		} else if picked {
-			cwd = h.discussionDir(t.Root)
-			if q.Cwd != "" {
-				cwd = q.Cwd
-			}
-		} else if t.Root != "" {
-			cwd = t.Root
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, parent, err := h.discussionTarget(q.Resource)
+	if err != nil {
+		commandError(w, err.Error(), 409)
+		return
+	}
+	d := draft{About: q.Resource, DiscussionOf: parent, Cwd: t.Root}
+	if t.Handler == "" && d.Cwd == "" {
+		d.Cwd = h.projects[t.Name].Dir
+	}
+	if t.Handler != "" && t.Scope == "" {
+		d.Cwd = h.discussionDir(t.Root)
+		if q.Cwd != "" {
+			d.Cwd = q.Cwd
 		}
 	}
-	if _, err := h.store.directory(cwd); err != nil {
+	if _, err = h.store.directory(d.Cwd); err != nil {
 		commandError(w, "工作目录不可用", 409)
 		return
 	}
-	tx, err := db.Begin()
+	source, text := "文档 · "+filepath.Base(t.Name), "Document: "+filepath.Join(t.Root, t.Name)
+	if t.Handler == "" {
+		p := h.projects[t.Name]
+		source = "App context: " + p.Title
+		if text, err = h.handoff(p, "discussion", d.Cwd); err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+	}
+	if q.Selection != nil {
+		raw, _ := json.Marshal(map[string]any{"quotes": []any{q.Selection}})
+		d.Quote = string(raw)
+	}
+	tx, err := h.store.db.Begin()
 	if err == nil {
 		defer tx.Rollback()
-		if standalone || q.Kind == "reuse" {
-			var count int
-			err = tx.QueryRow(`SELECT count(*) FROM workspace_sessions WHERE session=?`, q.ID).Scan(&count)
-			if err == nil && count != 0 {
-				err = errors.New("目标已存在")
-			}
-			if err == nil && q.Kind == "reuse" {
-				if sourceData == "" {
-					sourceData = app.id()
-				}
-				if _, err = ensureScope(tx, q.ID, app.Title, cwd); err == nil {
-					_, err = tx.Exec(`INSERT INTO reuse_refs VALUES(?,?,?)`, q.ID, app.id(), sourceData)
-				}
-			} else if err == nil {
-				err = recordShow(tx, q.ID, reuse.project, reuse, false)
-			}
-			if err == nil && q.Kind != "reuse" {
-				_, err = tx.Exec(`UPDATE workspace_sessions SET kind=?,title=? WHERE session=?`, q.Kind, q.Title, q.ID)
-			}
-		} else {
-			if promote {
-				group = filepath.Base(cwd)
-				if picked {
-					_, err = tx.Exec(`INSERT INTO workspaces(id,origin,title,cwd) VALUES(?,?,?,?)`, scope, q.ID, group, cwd)
-				} else {
-					scope, err = ensureScope(tx, session, group, cwd)
-				}
-			}
-			if err == nil {
-				err = addMember(tx, scope, q.ID, q.Kind, cwd, q.Title)
-			}
-		}
-		if err == nil {
-			switch {
-			case app.Name != "":
-				err = h.seedDraft(tx, app, q.ID, q.Kind, cwd)
-			case document != "":
-				d := draft{Cwd: cwd}
-				if q.Selection != nil {
-					raw, _ := json.Marshal(map[string]any{"quotes": []any{q.Selection}})
-					d.Quote = string(raw)
-				}
-				err = saveDraftCard(tx, q.ID, d, "文档 · "+filepath.Base(document), "Document: "+document)
-			default:
-				err = saveDraftCard(tx, q.ID, draft{Cwd: cwd}, "工作区 · "+group, `Working directory: `+cwd+`. Use "$MOE_CLI" context to inspect workspace resources and live state.`)
-			}
-		}
-		if err == nil {
+		if err = saveDraftCard(tx, q.ID, d, source, text); err == nil {
 			err = tx.Commit()
 		}
 	}
@@ -594,63 +435,29 @@ func (h *hosts) member(w http.ResponseWriter, r *http.Request) {
 		commandError(w, err.Error(), 409)
 		return
 	}
-	h.revision++
 	w.WriteHeader(204)
 }
 
-// Compatibility for old console builds only. New clients never POST a view
-// change: each device remembers its own hidden tabs.
-func (h *hosts) legacyTab(w http.ResponseWriter, r *http.Request) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	db := h.store.db
-	if r.Method == "DELETE" {
-		res, err := db.Exec(`UPDATE workspace_resources SET legacy_closed=1 WHERE id=(SELECT resource FROM presentation_intents WHERE id=?)`, r.PathValue("id"))
-		if err != nil {
-			commandError(w, err.Error(), 500)
-			return
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			http.NotFound(w, r)
-			return
-		}
-	} else {
-		session := r.PathValue("session")
-		t, err := scanResource(db.QueryRow(resourceSQL+`WHERE scope=? AND asset=? ORDER BY seq DESC LIMIT 1`, scopeFor(db, session), r.PathValue("asset")))
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		if !h.matches(t) {
-			commandError(w, "原应用不可用", 409)
-			return
-		}
-		if t.Handler != "" {
-			f, e := openLocal(t.Root, t.Name)
-			if e != nil {
-				commandError(w, "文档不可用", 409)
-				return
-			}
-			f.Close()
-		} else if _, e := os.Stat(h.projects[t.Name].Dir); e != nil {
-			commandError(w, "应用不可用", 409)
-			return
-		}
-		t.ID = rand.Text()
-		t.Closed = false
-		tx, e := db.Begin()
-		if e == nil {
-			defer tx.Rollback()
-			e = recordShow(tx, session, t.project, t, true)
-			if e == nil {
-				e = tx.Commit()
-			}
-		}
+// Shared by the draft and its first send. A use inside a work continues beside
+// that work's first conversation; an independent resource starts new work.
+func (h *hosts) discussionTarget(resource string) (t presentation, parent string, err error) {
+	if t, err = h.target(resource); err != nil {
+		return
+	}
+	if t.Handler != "" {
+		f, e := openLocal(t.Root, t.Name)
 		if e != nil {
-			commandError(w, fmt.Sprint(e), 500)
-			return
+			return t, "", errors.New("文档不可用")
+		}
+		f.Close()
+	} else if !h.matches(t) {
+		return t, "", errors.New("该应用没有可用于讨论的工作目录")
+	}
+	if t.Scope != "" {
+		err = h.store.db.QueryRow(`SELECT session FROM workspace_sessions WHERE workspace=? ORDER BY created,rowid LIMIT 1`, t.Scope).Scan(&parent)
+		if err != nil {
+			err = fmt.Errorf("原工作不可用: %w", err)
 		}
 	}
-	h.revision++
-	w.WriteHeader(204)
+	return
 }

@@ -21,5 +21,6 @@ type Call struct {
 	// Internal 表示来自 App 后端的内部接口调用：可以读写 app 作用域和任意用户的 user 作用域（由 user_id 指定）。
 	Internal bool
 	// StreamValid 在向长连接发送键名或主题前复核原身份和角色。
-	StreamValid func() bool
+	StreamValid    func() bool
+	DocumentEvents <-chan string // Optional Lite file invalidations for this stream only.
 }

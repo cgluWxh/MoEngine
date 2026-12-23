@@ -27,6 +27,7 @@ func TestSingleSourceAndHandoff(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
+	join(t, db, testID)
 	stores := moeapi.NewStores(home)
 	defer stores.Close()
 	h := newHosts(metadata{db, home}, nil, http.NewServeMux(), stores)
@@ -62,11 +63,11 @@ func TestSingleSourceAndHandoff(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
-	prompt := h.handoff(p, "discussion", home)
-	if strings.Contains(prompt, "--current-user") || strings.Contains(prompt, "grep ") || strings.Contains(prompt, "scratch directory") || !strings.Contains(prompt, file) || !strings.Contains(prompt, "source unless explicitly requested") {
+	prompt, e := h.handoff(p, "discussion", home)
+	if e != nil || strings.Contains(prompt, "--current-user") || strings.Contains(prompt, "grep ") || strings.Contains(prompt, "scratch directory") || !strings.Contains(prompt, file) || !strings.Contains(prompt, "source unless explicitly requested") {
 		t.Fatal(prompt)
 	}
-	if !strings.Contains(h.handoff(p, "development", filepath.Join(home, ".moe", "scratch")), "scratch directory") {
+	if prompt, e = h.handoff(p, "development", filepath.Join(home, ".moe", "scratch")); e != nil || !strings.Contains(prompt, "scratch directory") {
 		t.Fatal("missing scratch hint")
 	}
 	resource := h.panel(testID).Resource

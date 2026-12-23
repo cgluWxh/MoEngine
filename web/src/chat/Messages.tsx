@@ -268,7 +268,7 @@ const Message = memo(function Message({
         <button title="复制" onClick={(e) => void copy(text, e.currentTarget)}>
           <Copy size={14} />
         </button>
-        <button title="引用整条消息" onClick={() => quote(text)}>
+        <button title="引用整条消息" onClick={() => quote({ text }, { session })}>
           <Quote size={14} />
         </button>
       </footer>

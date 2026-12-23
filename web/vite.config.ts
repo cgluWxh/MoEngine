@@ -1,4 +1,4 @@
-import { cpSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -13,15 +13,6 @@ const keepPlaceholder = (): Plugin => ({
   name: 'keep-placeholder',
   closeBundle() {
     writeFileSync(resolve(outDir, '.gitkeep'), '')
-    for (const asset of ['cmaps', 'standard_fonts', 'LICENSE']) {
-      cpSync(
-        resolve(import.meta.dirname, 'node_modules/pdfjs-dist', asset),
-        resolve(outDir, 'pdf', asset),
-        {
-          recursive: true,
-        },
-      )
-    }
   },
 })
 

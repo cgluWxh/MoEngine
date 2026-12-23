@@ -2,15 +2,12 @@ package lite
 
 import (
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 // Node paths are for the authenticated workbench only, never application grants.
@@ -82,7 +79,7 @@ func (h *hosts) nodeDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "文件不可用", 404)
 		return
 	}
-	serveFile(w, r, root, name, false, true)
+	serveFile(w, r, root, name, true)
 }
 
 func validNodeName(name string) bool {
@@ -184,13 +181,18 @@ func (h *hosts) openNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root, name, ok := h.nodePath(q.Path)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var editor string
+	q.Handler, editor = h.opener(q.Handler)
 	if !ok || q.Handler == "" || fileHandler(name) != q.Handler && (q.Handler != textEditor || binaryViewer(fileHandler(name))) {
 		http.Error(w, "文件或打开方式不可用", 400)
 		return
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	t, err := h.presentationWith(root, filepath.Join(root, name), q.Handler)
+	if editor != "" {
+		t.Editor = editor
+	}
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -204,51 +206,19 @@ func (h *hosts) openNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Reuse the exact running resource (including one originally shown by AI).
-	var original presentation
 	for _, id := range q.Open {
-		if old, ok := h.findTab(id); ok && old.Handler != "" && filepath.Join(old.Root, old.Name) == filepath.Join(root, name) {
-			if old.Handler != q.Handler {
-				original = old
-				break
-			}
+		old, ok := h.findTab(id)
+		if !ok || old.Handler == "" || filepath.Join(old.Root, old.Name) != filepath.Join(root, name) {
+			continue
+		}
+		if old.Handler == t.Handler && old.Editor == t.Editor {
 			respond(w, map[string]string{"resource": old.Resource})
 			return
 		}
-	}
-	tx, err := h.store.db.Begin()
-	if err != nil {
-		http.Error(w, err.Error(), 500)
+		// Same file, another opener: keep its use and directory grant.
+		t.Root, t.Name, t.AppID = old.Root, old.Name, old.AppID
+		h.openUse(w, old.Scope, old.Origin, t)
 		return
 	}
-	defer tx.Rollback()
-	var scope, resource string
-	if original.Resource != "" {
-		scope = original.Scope
-		t.Root = original.Root
-		t.Name = original.Name
-		t.AppID = original.AppID
-	} else {
-		err = tx.QueryRow(`SELECT r.scope FROM workspace_resources r JOIN presentation_intents i ON i.resource=r.id WHERE r.asset=? AND i.origin='' ORDER BY i.seq DESC LIMIT 1`, t.AppID).Scan(&scope)
-		if err == sql.ErrNoRows {
-			scope = uuid.NewString()
-			err = nil
-		}
-	}
-	if err == nil {
-		err = recordShow(tx, scope, "", t, false)
-	}
-	if err == nil {
-		// A reserved scope is not a conversation. Empty origin distinguishes a
-		// user-opened file until an actual discussion is created.
-		err = tx.QueryRow(`UPDATE presentation_intents SET origin=?,source=? WHERE id=? RETURNING resource`, original.Origin, original.Origin, t.ID).Scan(&resource)
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	h.revision++
-	respond(w, map[string]string{"resource": resource})
+	h.openUse(w, "", "", t)
 }

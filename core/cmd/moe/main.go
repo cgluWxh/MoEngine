@@ -87,8 +87,9 @@ Workspace
   moe zergit --revoke-core          revoke Core access
   moe zergit --revoke-devices       forget all remote device pairings
   moe host [dir] [--show]         register a static project and optionally show it in Chat
-  moe show <app|file> [--with handler] [--refresh] [--state '<json>'] [--session UUID] present in Lite
-  moe use <app|path> --fresh|--share|--copy   bind and show a referenced Lite app
+  moe show <app|file> [--describe 'notes'] [--with handler] [--refresh] [--state '<json>'] [--session UUID]  present in Lite; --describe only fills empty notes
+  moe use <app|path> --fresh      bind an empty data space and show the app
+  moe use <app|path> --share|--copy --from <usageId>   bind a referenced use's data
   moe migrate <source> <destination> move a Lite registration, not source files
   moe state get <ref>             read one live snapshot
   moe state set <ref> '<json>'    adjust supported state
@@ -96,6 +97,7 @@ Workspace
   moe describe <path|app|resourceId> [text|--stdin]   read or write a resource description (UTF-8, 16 KiB; '' clears)
   moe context [--session UUID]    inspect workspace resources and live state on the sending page
   moe unhost <app>                remove a project from Lite without deleting data
+  moe preinstalled diff <name> [--stat] [--base DIR]  show local changes to a preinstalled app
   moe guide [topic]               start with moe guide lite for shared work
   moe sdk [client.mjs|ui.css|theme.css]  print embedded source (default: client.mjs)
 
@@ -104,6 +106,7 @@ Local persistent data
   moe files ls|get|put|rm [id|file] --local [--app name]
   moe invalidate <topic> --local [--user U] [--app name]
   --current-user                  private scope for local kv, files and invalidate
+  --from <usageId>                read-only: one kv/files read from a referenced use
 
 CLI
   moe version                     show version information
@@ -145,6 +148,8 @@ func run(args []string) error {
 			return err
 		}
 		return cli.New(cfg, os.Stdout).Describe(context.Background(), args[1:], os.Stdin)
+	case "preinstalled":
+		return runPreinstalled(args[1:], os.Stdout)
 	case "dev":
 		return runDev(args[1:])
 	case "js", "state", "host", "show", "use", "migrate", "context", "unhost", "invalidate", "login", "logout", "whoami", "deploy", "clone", "pull", "apps", "status", "logs", "deploys", "restart", "start", "stop", "enable", "disable", "access", "port", "delete", "owner", "env", "git", "kv", "files", "data", "sql", "curl":

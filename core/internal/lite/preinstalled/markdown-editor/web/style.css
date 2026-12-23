@@ -1,0 +1,235 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+[hidden] {
+  display: none !important;
+}
+#scroll {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 16px 36px;
+  background: var(--surface);
+  color: var(--ink);
+}
+#loading {
+  text-align: center;
+  color: var(--muted);
+}
+.actions {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+.actions :is(button, p) {
+  pointer-events: auto;
+  margin: 0;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 13px;
+}
+.actions button:enabled {
+  cursor: pointer;
+}
+.actions button:enabled:hover {
+  background: var(--bg);
+}
+.actions button:disabled {
+  opacity: 0.55;
+}
+.actions p {
+  color: var(--danger);
+}
+.actions p:empty {
+  display: none;
+}
+
+.milkdown {
+  --crepe-color-background: var(--surface);
+  --crepe-color-on-background: var(--ink);
+  --crepe-color-surface: var(--surface-2);
+  --crepe-color-on-surface: var(--ink);
+  --crepe-color-primary: var(--brand-strong);
+  --crepe-color-outline: var(--line-strong);
+  --crepe-color-inline-code: var(--ink);
+  --crepe-font-title: var(--moe-sans);
+  --crepe-font-default: var(--moe-sans);
+  --crepe-font-code: var(--moe-mono);
+  max-width: 800px;
+  margin: auto;
+}
+@media (min-width: 500px) {
+  #document {
+    padding: 0 20px;
+  }
+}
+.milkdown .ProseMirror {
+  overflow-wrap: anywhere;
+  font-size: 15.5px;
+  line-height: 1.8;
+}
+.milkdown .ProseMirror.editor {
+  padding: 8px 0;
+  min-height: 55dvh;
+  outline: none;
+}
+.milkdown .ProseMirror :is(p, blockquote) {
+  margin: 0.75em 0;
+}
+.milkdown .ProseMirror p {
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.milkdown .ProseMirror :is(li, td, th) p {
+  margin: 0;
+}
+.milkdown .ProseMirror li {
+  margin: 0.23em 0;
+}
+.milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  line-height: 1.4;
+  padding: 0;
+  font-size: 1.1em;
+  font-weight: 700;
+  margin: 1.4em 0 0.45em;
+}
+.milkdown .ProseMirror h1 {
+  font-size: 1.5em;
+}
+.milkdown .ProseMirror h2 {
+  font-size: 1.3em;
+}
+.milkdown .ProseMirror h3 {
+  font-size: 1.15em;
+}
+/* ProseMirror may put its cursor or a widget before the first block. */
+.milkdown .ProseMirror > :nth-child(1 of :not(.prosemirror-virtual-cursor, .ProseMirror-widget)) {
+  margin-top: 0;
+}
+.milkdown .ProseMirror > :last-child {
+  margin-bottom: 0;
+}
+.milkdown .ProseMirror a {
+  color: var(--brand-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.milkdown .ProseMirror blockquote {
+  border-left: 3px solid var(--line-strong);
+  padding-left: 1em;
+  color: var(--ink-soft);
+}
+.milkdown .ProseMirror blockquote::before {
+  display: none;
+}
+.milkdown .ProseMirror hr {
+  margin: 1.3em 0;
+  border-color: var(--line);
+}
+.milkdown .ProseMirror code {
+  font-size: 0.9em;
+  font-family: var(--moe-mono);
+  background: var(--surface-2);
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+.milkdown .ProseMirror pre {
+  overflow: auto;
+}
+.milkdown .ProseMirror pre code {
+  padding: 0;
+  background: none;
+}
+.milkdown .milkdown-code-block {
+  margin: 0.75em 0;
+  border-radius: 14px;
+  font-size: 14px;
+}
+.milkdown .cm-content {
+  font-family: var(--moe-mono);
+  line-height: 1.65;
+}
+.milkdown .milkdown-table-block .table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.milkdown .ProseMirror .table-wrapper > table.children {
+  width: 100%;
+  min-width: calc(140px * var(--md-columns, 1));
+  table-layout: auto;
+}
+.milkdown .ProseMirror table {
+  font-size: 14px;
+  text-align: left;
+}
+.milkdown .ProseMirror th {
+  background: var(--bg);
+}
+.milkdown .ProseMirror :is(td, th) {
+  border: 1px solid var(--line);
+  padding: 6px 11px;
+  min-width: 5em;
+}
+.milkdown img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.milkdown .milkdown-image-block > .image-wrapper {
+  max-width: 100%;
+  min-width: 0;
+}
+.milkdown .milkdown-image-block > .image-wrapper img {
+  min-height: 0;
+  object-fit: contain;
+}
+.milkdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.35em;
+  margin: 0.6em 0;
+}
+
+/* Reading mode has no editing controls. */
+[data-reading] :is(.milkdown-block-handle, .milkdown-toolbar, .milkdown-slash-menu) {
+  display: none;
+}
+[data-reading] .milkdown .milkdown-code-block:has(.preview .katex) {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+[data-reading] .milkdown-code-block:has(.preview .katex) .tools {
+  display: none;
+}
+@supports (animation-timeline: scroll(self inline)) {
+  [data-reading] .milkdown .table-wrapper {
+    animation: table-edge linear both;
+    animation-timeline: scroll(self inline);
+  }
+  @keyframes table-edge {
+    0%,
+    96% {
+      mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
+    }
+    100% {
+      mask-image: none;
+    }
+  }
+}

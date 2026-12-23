@@ -114,6 +114,7 @@ func (h *Handler) events(w http.ResponseWriter, r *http.Request, call *appctx.Ca
 		case <-renew.C:
 			return
 		case <-tick.C:
+		case ev.Type = <-call.DocumentEvents:
 		case ev = <-updates:
 			if call.StreamValid != nil && !call.StreamValid() {
 				return

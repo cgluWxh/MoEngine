@@ -1,24 +1,3 @@
-import type { EditorView } from '@milkdown/kit/prose/view'
-
-export const documentViews = new WeakMap<Element, EditorView>()
-
-export function quoteMarkdown(range: Range) {
-  const root = parent(range.startContainer)?.closest('.doc-editor[data-source] .ProseMirror')
-  if (!root) return chatMarkdown(range)
-  const view = documentViews.get(root)
-  if (!view || range.collapsed || !root.contains(range.endContainer)) return
-  try {
-    const from = view.posAtDOM(range.startContainer, range.startOffset, 1)
-    const to = view.posAtDOM(range.endContainer, range.endOffset, -1)
-    if (from >= to) return
-    // Match ProseMirror Selection.content(), including enclosing Markdown nodes.
-    return view.serializeForClipboard(view.state.doc.slice(from, to, true)).text.trimEnd()
-  } catch {
-    // Custom node views may not map to text positions. Keep the browser text.
-    return
-  }
-}
-
 function parent(node: Node) {
   return node instanceof Element ? node : node.parentElement
 }

@@ -112,6 +112,15 @@
     }
   }
   window[Symbol.for('moe.shared.v1')] = {
+    setDirty(dirty) {
+      post('document', { dirty: Boolean(dirty) })
+    },
+    selection(selector, read) {
+      if (typeof selector !== 'string' || typeof read !== 'function')
+        throw new TypeError('selection expects a CSS selector and a function')
+      document.documentElement.matches(selector) // Reject an invalid selector now.
+      selectable = { selector, read }
+    },
     snapshot,
     init(initial, onRemoteChange, options) {
       if (state) throw new Error('每个页面只能初始化一次 Shared State')
@@ -143,11 +152,19 @@
       e.source !== parent ||
       e.origin !== host ||
       m?.type !== 'moe.state.v1' ||
-      m.instance !== instance ||
-      !state
+      m.instance !== instance
     )
       return
     const reply = (data) => post('reply', { id: m.id, ...data })
+    if (m.op === 'selection') return reply(readSelection())
+    if (m.op === 'deselect') {
+      const node = getSelection()?.anchorNode
+      const el = node instanceof Element ? node : node?.parentElement
+      // An editor owns its cursor. Elsewhere the selection has served its purpose.
+      if (el && !el.closest('[contenteditable]')) getSelection().removeAllRanges()
+      return reply({})
+    }
+    if (!state) return
     if (m.op === 'read') return reply(snapshot())
     if (m.op === 'ignore') {
       announced = false
@@ -175,16 +192,30 @@
       version++
       announced = false
       const applied = version
-      callback(state)
-      reply({ version: applied, controlVersion: appliedControl })
+      const settle = () => reply({ version: applied, controlVersion: appliedControl })
+      const result = callback(state)
+      if (typeof result?.then !== 'function') return settle()
+      // An async callback reports its own outcome, for example a search miss.
+      const timer = setTimeout(
+        () => reply({ error: 'State updated, but the app is still processing it.' }),
+        Math.max(0, m.deadline - Date.now() - 400),
+      )
+      result
+        .then(settle, (err) => {
+          console.warn(err)
+          reply({ error: failure(err) })
+        })
+        .finally(() => clearTimeout(timer))
     } catch (err) {
       post('dirty', { version: ++version })
-      reply({
-        error: 'State updated but the app callback failed. Check the app before further changes.',
-      })
+      reply({ error: failure(err) })
       throw err
     }
   })
+  function failure(err) {
+    const detail = String(err?.message ?? err).slice(0, 160)
+    return `The app could not apply this state: ${detail} | Check it before further changes.`
+  }
   // A private port lives only for this document. Never accept code on window.message.
   const bridge = new MessageChannel()
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
@@ -216,6 +247,17 @@
     }
   }
   parent.postMessage({ type: 'moe.state.v1', instance, op: 'ready' }, host, [bridge.port2])
+  // Frame events do not bubble to the workbench. Say only that a person used this
+  // page, never what they did. Scripted events and app updates do not count.
+  let attended = 0
+  function attend(e) {
+    if (!e.isTrusted || Date.now() - attended < 5000) return
+    attended = Date.now()
+    post('attend')
+  }
+  addEventListener('click', attend, true)
+  addEventListener('keydown', attend, true)
+  addEventListener('blur', () => (attended = 0))
   addEventListener('load', () => post('loaded'))
   addEventListener('pagehide', () => {
     bridge.port1.close()
@@ -225,31 +267,69 @@
   // application state is sent while the selection handles are moving.
   let popup, previous
   let backwards = false
-  document.addEventListener('selectionchange', () => {
+  // By default a selection offers its own question composer. An app that calls
+  // moe.chat.selection() lets the workbench show its quote and reply popup
+  // instead. Only coordinates leave the page until the person uses that popup.
+  let selectable, chosen, offered
+  function withdraw(dismiss) {
+    if (offered || dismiss) post('selection', { dismiss })
+    offered = false
+  }
+  function readSelection() {
+    if (!chosen) return { error: '选区已失效，请重新选择' }
+    try {
+      const { text, location } = chosen.read(chosen.range, chosen.text) ?? {}
+      if (typeof text !== 'string' || !text.trim()) return { error: '没有可引用的文字' }
+      return { text, location: typeof location === 'string' ? location.slice(0, 200) : '' }
+    } catch (error) {
+      console.error(error)
+      return { error: '应用无法读取选区' }
+    }
+  }
+  function select() {
     popup?.remove()
     const prior = previous
     previous = undefined
     const selection = getSelection()
-    if (!selection?.rangeCount || selection.isCollapsed || !selection.toString().trim()) return
-    const node = selection.anchorNode
+    const node = selection?.anchorNode
     const el = node instanceof Element ? node : node?.parentElement
-    if (!el || el.closest('input, textarea, [contenteditable], [data-moe-no-quote]')) return
+    const handed = selectable && el?.closest(selectable.selector)
+    if (
+      !el ||
+      selection.isCollapsed ||
+      !selection.toString().trim() ||
+      (!handed && el.closest('input, textarea, [contenteditable], [data-moe-no-quote]'))
+    )
+      return withdraw()
     const range = selection.getRangeAt(0).cloneRange()
     const touch = matchMedia('(pointer:coarse)').matches
     // Match QuoteLayer: Safari can normalize focus while a touch handle moves.
     if (touch) {
-      const sameEnd = prior?.endContainer === range.endContainer && prior.endOffset === range.endOffset
-      const sameStart = prior?.startContainer === range.startContainer && prior.startOffset === range.startOffset
+      const sameEnd =
+        prior?.endContainer === range.endContainer && prior.endOffset === range.endOffset
+      const sameStart =
+        prior?.startContainer === range.startContainer && prior.startOffset === range.startOffset
       backwards = sameEnd && (!sameStart || backwards)
     } else {
-      backwards = selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset
+      backwards =
+        selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset
     }
     previous = range
     const rects = Array.from(range.getClientRects()).filter((r) => r.width && r.height)
-    const first = rects[0], last = rects.at(-1)
-    if (!first || !last) return
+    const first = rects[0],
+      last = rects.at(-1)
+    if (!first || !last) return withdraw()
+    if (handed) {
+      const box = ({ x, y, width, height }) => ({ x, y, width, height })
+      chosen = { range, text: selection.toString().trim(), read: selectable.read }
+      offered = true
+      post('selection', { first: box(first), last: box(last), backwards })
+      return
+    }
+    withdraw()
     popup = document.createElement('div')
-    popup.style.cssText = 'all:initial;position:fixed;z-index:2147483647;left:0;top:0;white-space:nowrap'
+    popup.style.cssText =
+      'all:initial;position:fixed;z-index:2147483647;left:0;top:0;white-space:nowrap'
     const button = document.createElement('button')
     button.textContent = '引用并提问'
     button.style.cssText =
@@ -288,17 +368,40 @@
     const viewport = window.visualViewport
     const gap = touch ? 80 : 6
     const { width, height } = popup.getBoundingClientRect()
-    const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
+    const left = viewport?.offsetLeft ?? 0,
+      top = viewport?.offsetTop ?? 0
     const maxX = left + (viewport?.width ?? innerWidth) - width - 8
     const maxY = top + (viewport?.height ?? innerHeight) - height - 8
-    const above = first.top - gap - height, below = last.bottom + gap
-    const fitsAbove = above >= top + 8, fitsBelow = below <= maxY
+    const above = first.top - gap - height,
+      below = last.bottom + gap
+    const fitsAbove = above >= top + 8,
+      fitsBelow = below <= maxY
     const up = backwards ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove
     const x = (up ? first.left : last.right) - width / 2
     popup.style.left = `${Math.max(left + 8, Math.min(x, maxX))}px`
     popup.style.top = `${Math.max(top + 8, Math.min(up ? above : below, maxY))}px`
-  })
-  const dismiss = () => popup?.remove()
+  }
+  document.addEventListener('selectionchange', select)
+  addEventListener(
+    'pointerdown',
+    () => {
+      if (chosen) withdraw(true)
+      chosen = undefined
+    },
+    true,
+  )
+  // Selecting past an edge scrolls and dismisses the popup. Offer it at the end.
+  function finish(e) {
+    if (selectable && !offered && e.target instanceof Element)
+      if (e.target.closest(selectable.selector)) select()
+  }
+  addEventListener('pointerup', finish)
+  addEventListener('keyup', (e) => e.key === 'Shift' && finish(e))
+  addEventListener('keydown', (e) => e.key === 'Escape' && withdraw(), true)
+  const dismiss = () => {
+    popup?.remove()
+    withdraw()
+  }
   addEventListener('scroll', dismiss, true)
   addEventListener('resize', dismiss)
   window.visualViewport?.addEventListener('resize', dismiss)

@@ -11,11 +11,11 @@ func TestMaintenanceOwnership(t *testing.T) {
 	defer db.Close()
 	p := project{Name: "ordinary", Dir: home, Open: "text"}
 	h := &hosts{store: metadata{db, home}, projects: map[string]project{p.Name: p}}
-	if actual, ok := h.tool(presentation{Name: "paper.typ", Handler: "text", Editor: p.Name}); !ok || actual != p {
+	if actual, ok := h.tool(presentation{Name: "paper.typ", Handler: textEditor, Editor: p.Name}); !ok || actual != p {
 		t.Fatal(actual, ok)
 	}
-	if _, ok := h.tool(presentation{Name: p.Name, Handler: "builtin:pdf"}); ok {
-		t.Fatal("builtin acquired maintenance")
+	if _, ok := h.tool(presentation{Name: "paper.pdf", Handler: pdfReader, Editor: p.Name}); ok {
+		t.Fatal("text app acquired a PDF")
 	}
 	start := func(id string) error {
 		tx, e := db.Begin()

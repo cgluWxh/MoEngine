@@ -216,6 +216,10 @@ func (h *hosts) migrateSource(old project, dst string) error {
 	if _, err = tx.Exec(`INSERT OR REPLACE INTO metadata VALUES(1,'projects',?)`, string(raw)); err != nil {
 		return err
 	}
+	resource, err := moveResource(tx, old, p)
+	if err != nil {
+		return err
+	}
 	rows, err := tx.Query(`SELECT id,root,data_id FROM workspace_resources WHERE project=?`, p.id())
 	if err != nil {
 		return err
@@ -234,7 +238,7 @@ func (h *hosts) migrateSource(old project, dst string) error {
 		return err
 	}
 	for id, site := range sites {
-		if _, err = tx.Exec(`UPDATE workspace_resources SET name=?,title=?,asset=? WHERE id=?`, p.Name, p.Title, site, id); err != nil {
+		if _, err = tx.Exec(`UPDATE workspace_resources SET resource_id=?,name=?,title=?,asset=? WHERE id=?`, resource, p.Name, p.Title, site, id); err != nil {
 			return err
 		}
 	}

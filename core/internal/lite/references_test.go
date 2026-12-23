@@ -5,6 +5,23 @@ import (
 	"testing"
 )
 
+func TestReferenceNotes(t *testing.T) {
+	ref := frozenReference{ID: "res_quiz", Name: "quiz"}
+	prefix := strings.Repeat("题", descriptionPreviewRunes-1) + "🌟"
+	for _, suffix := range []string{"", "尾"} {
+		ref.description = prefix + suffix
+		other := ref
+		other.Usage = "another"
+		text := referenceBlocks([]frozenReference{ref, other})
+		if strings.Count(text, prefix) != 1 || strings.Contains(text, "尾") || !strings.Contains(text, "another") {
+			t.Fatal(text)
+		}
+		if strings.Contains(text, "\n> Truncated. Full notes: \"$MOE_CLI\" describe res_quiz") != (suffix != "") {
+			t.Fatal(text)
+		}
+	}
+}
+
 func TestResourceTargets(t *testing.T) {
 	home := t.TempDir()
 	db, err := openDB(home + "/lite.db")
@@ -12,19 +29,25 @@ func TestResourceTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	const dest = secondID
+	join(t, db, testID, thirdID, dest)
 	h := &hosts{store: metadata{db, home}, workspace: func(string) string { return home }}
 	p := project{Name: "quiz", Dir: home, Title: "Quiz"}
 	if err = h.update(p, false); err != nil {
 		t.Fatal(err)
 	}
 	p = h.projects[p.Name]
-	generic := resourceTarget{ResourceID: "res_" + p.id(), Version: referenceVersion(p, presentation{})}
+	id, err := h.projectResource(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generic := resourceTarget{ResourceID: id, Version: referenceVersion(p, presentation{})}
 	targets := []resourceTarget{generic, generic}
-	for _, session := range []string{testID, "c3c9eb8e-6f5e-4985-a483-121a9d281199"} {
+	for _, session := range []string{testID, thirdID} {
 		if err = h.show(session, p.Name); err != nil {
 			t.Fatal(err)
 		}
-		rows, e := h.localResources(session)
+		rows, e := h.sessionUses(session)
 		if e != nil || len(rows) != 1 {
 			t.Fatal(rows, e)
 		}
@@ -35,10 +58,9 @@ func TestResourceTargets(t *testing.T) {
 	if err != nil || len(refs) != 3 || refs[0].Data != "" || refs[1].Usage == refs[2].Usage {
 		t.Fatal(refs, err)
 	}
-	if !strings.Contains(referenceBlocks(refs), "moe describe "+generic.ResourceID) {
+	if text := referenceBlocks(refs); strings.Contains(text, "Usage notes:") || strings.Contains(text, "describe") {
 		t.Fatal(refs)
 	}
-	const dest = "ae967a56-279e-475c-a2d0-a606473dce5c"
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -50,25 +72,22 @@ func TestResourceTargets(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if route, e := h.route(dest, p); e != nil || route.pending || route.bound {
+	if route, e := h.route(dest, p); e != nil || route.data != p.id() || route.bound {
 		t.Fatal("reference changed route", route, e)
 	}
-	if _, e := h.useRoute(dest, p, ""); e == nil {
-		t.Fatal("ambiguous reference chose data")
+	if data, e := h.referencedData(dest, p, refs[2].Usage); e != nil || data != refs[2].Data {
+		t.Fatal(data, e)
 	}
-	if _, e := db.Exec(`DELETE FROM message_resources WHERE session=? AND usage=?`, dest, refs[1].Usage); e != nil {
-		t.Fatal(e)
+	if _, e := h.referencedData(testID, p, refs[2].Usage); e == nil {
+		t.Fatal("read a source this conversation never referenced")
 	}
-	if d, e := h.useRoute(dest, p, ""); e != nil || !d.pending || d.data != refs[2].Data {
-		t.Fatal(d, e)
-	}
-	if e := h.useFrom(t.Context(), dest, p.Name, "share", "unknown"); e == nil {
+	if e := h.use(t.Context(), dest, p.Name, "share", "unknown"); e == nil {
 		t.Fatal("accepted unknown usage")
 	}
-	if e := h.useFrom(t.Context(), dest, p.Name, "share", refs[2].Usage); e != nil {
+	if e := h.use(t.Context(), dest, p.Name, "share", refs[2].Usage); e != nil {
 		t.Fatal(e)
 	}
-	if e := h.useFrom(t.Context(), dest, p.Name, "share", refs[1].Usage); e == nil {
+	if e := h.use(t.Context(), dest, p.Name, "share", refs[1].Usage); e == nil {
 		t.Fatal("replaced binding")
 	}
 	if _, err = db.Exec(`UPDATE workspace_resources SET data_id='changed' WHERE id=?`, refs[1].Usage); err != nil {

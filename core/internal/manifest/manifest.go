@@ -57,6 +57,7 @@ type Manifest struct {
 	// Dev 是 moe dev 用的前端开发服务器命令（监听 $PORT）；线上忽略。
 	Dev          string    `yaml:"dev"`
 	Static       string    `yaml:"static"`
+	Open         string    `yaml:"open"` // Lite file handler: text, image, media or pdf.
 	SPA          bool      `yaml:"spa"`
 	BackendPaths []string  `yaml:"backend_paths"`
 	KV           KV        `yaml:"kv"`

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // LocalConfig never loads or modifies the user's Core credentials.
@@ -79,16 +80,23 @@ func (c *Client) Migrate(ctx context.Context, src, dst string) error {
 	return c.call(ctx, "POST", "/api/lite/migrate", map[string]string{"source": from, "destination": to}, nil)
 }
 
-type localSession string
+// localSession tells the node which conversation is asking and, for one
+// explicit read, which referenced use to look at.
+type localSession struct{ session, from string }
 
 func (s localSession) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
-	r.Header.Set("X-Moe-Session", string(s))
+	if s.session != "" {
+		r.Header.Set("X-Moe-Session", s.session)
+	}
+	if s.from != "" {
+		r.Header.Set("X-Moe-From", s.from)
+	}
 	return http.DefaultTransport.RoundTrip(r)
 }
-func (c *Client) SetLocalSession(session string) {
-	if session != "" {
-		c.SetTransport(localSession(session))
+func (c *Client) SetLocalSession(session, from string) {
+	if session != "" || from != "" {
+		c.SetTransport(localSession{session, from})
 	}
 }
 func (c *Client) Use(ctx context.Context, source, session, mode, from string) error {
@@ -113,7 +121,7 @@ func (c *Client) LocalContext(ctx context.Context, session string) error {
 	fmt.Fprintln(c.Out, out.Text)
 	return nil
 }
-func (c *Client) Show(ctx context.Context, name, session string, refresh bool, handler, state string) error {
+func (c *Client) Show(ctx context.Context, name, session string, refresh bool, handler, state, description string) error {
 	if ext := strings.ToLower(filepath.Ext(name)); ext != ".md" && ext != ".markdown" && ext != ".pdf" {
 		var err error
 		name, err = localSource(name)
@@ -125,6 +133,12 @@ func (c *Client) Show(ctx context.Context, name, session string, refresh bool, h
 		return fmt.Errorf("请在 Lite 会话中执行，或用 --session UUID 指定目标会话")
 	}
 	body := map[string]any{"name": name, "session": session, "refresh": refresh, "with": handler}
+	if description != "" {
+		if !utf8.ValidString(description) || len(description) > 16384 {
+			return fmt.Errorf("--describe requires valid UTF-8, at most 16384 bytes")
+		}
+		body["describe"] = description
+	}
 	var result struct{ Message string }
 	if page := os.Getenv("MOE_CHAT_PAGE"); page != "" && session == os.Getenv("MOE_CHAT_SESSION") {
 		body["page"] = page
@@ -177,7 +191,7 @@ func (c *Client) Host(ctx context.Context, arg string, remove bool, showIn strin
 		fmt.Fprintf(c.Out, "Existing resource restored. Run moe describe %s and reconcile any stale description or data assumptions with the current source before reuse.\n", out.Name)
 	}
 	if showIn != "" {
-		return c.Show(ctx, out.Name, showIn, false, "", "")
+		return c.Show(ctx, out.Name, showIn, false, "", "", "")
 	}
 	if remove {
 		fmt.Fprintf(c.Out, "已取消托管 %s，保留本地数据。\n", out.Name)

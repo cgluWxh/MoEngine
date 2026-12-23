@@ -1,6 +1,7 @@
 package lite
 
 import (
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 func TestReuseSpaces(t *testing.T) {
 	ctx := t.Context()
+	const fresh, shared, copied = cidTwo, secondID, thirdID
 	home := t.TempDir()
 	db, e := openDB(filepath.Join(home, "lite.db"))
 	if e != nil {
@@ -31,27 +33,29 @@ func TestReuseSpaces(t *testing.T) {
 		t.Fatal(e)
 	}
 	h.workspace = func(string) string { return home }
+	join(t, db, testID, fresh, shared, copied)
 	if e = h.show(testID, file); e != nil {
 		t.Fatal(e)
 	}
 	p, _ := h.bySource(file)
-	const fresh = "70af405b-6e96-4f58-aad7-53e2b78ec6ef"
-	const shared = "ae967a56-279e-475c-a2d0-a606473dce5c"
-	const copied = "c3c9eb8e-6f5e-4985-a483-121a9d281199"
+	sources := map[string]string{}
 	reference := func(session, from string) {
 		t.Helper()
-		body, _ := json.Marshal(map[string]string{"kind": "reuse", "id": session, "cwd": home, "resource": h.panel(from).Resource})
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/lite/workspaces/"+from+"/members", strings.NewReader(string(body))))
-		if w.Code != 204 || h.panel(session).ID != "" {
-			t.Fatal(w.Code, w.Body.String())
+		row := h.panel(from)
+		refs, e := h.freezeReferences([]resourceTarget{{row.ResourceID, row.Resource, row.ReferenceVersion}})
+		if e != nil {
+			t.Fatal(e)
 		}
+		commit(t, db, func(tx *sql.Tx) error { return storeReferences(tx, session, "message", refs) })
+		sources[session] = row.Resource
 	}
+	explicit := ""
 	request := func(session, method string, status int) string {
 		t.Helper()
 		r := httptest.NewRequest(method, "http://127.0.0.1:4533/api/v1/apps/"+p.Name+"/moe/kv/user/one?user=%40current", strings.NewReader(`42`))
 		r.Header.Set("Authorization", "Bearer "+h.secret)
 		r.Header.Set("X-Moe-Session", session)
+		r.Header.Set("X-Moe-From", explicit)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != status {
@@ -62,18 +66,19 @@ func TestReuseSpaces(t *testing.T) {
 	bind := func(session, mode string) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		body, _ := json.Marshal(map[string]string{"session": session, "mode": mode, "source": file})
+		body, _ := json.Marshal(map[string]string{"session": session, "mode": mode, "source": file, "from": sources[session]})
 		r := httptest.NewRequest("POST", "/api/lite/use", strings.NewReader(string(body)))
 		r.Header.Set("Authorization", "Bearer "+h.secret)
 		h.command(w, r)
 		if w.Code != 204 {
 			t.Fatal(w.Code, w.Body.String())
 		}
-		if h.use(ctx, session, file, "fresh") == nil {
+		if h.use(ctx, session, file, "fresh", "") == nil {
 			t.Fatal("unexpected rebind")
 		}
 	}
 	reference(fresh, testID)
+	delete(sources, fresh)
 	bind(fresh, "fresh")
 	request(fresh, "PUT", 200)
 	request(testID, "GET", 404)
@@ -86,11 +91,15 @@ func TestReuseSpaces(t *testing.T) {
 		t.Fatal(e)
 	}
 	reference(copied, fresh)
+	request(copied, "GET", 404) // A reference alone selects no data.
+	explicit = sources[copied]
 	request(copied, "GET", 200)
-	request(copied, "PUT", 409)
-	request(copied, "DELETE", 409)
-	if h.show(copied, file) != needUse {
-		t.Fatal("show bypass")
+	request(copied, "PUT", 400)
+	request(copied, "DELETE", 400)
+	request(shared, "GET", 400) // Not referenced in that conversation.
+	explicit = ""
+	if h.use(ctx, copied, file, "copy", "") == nil {
+		t.Fatal("copied an unnamed source")
 	}
 	bind(copied, "copy")
 	request(copied, "GET", 200)

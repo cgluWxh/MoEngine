@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
-	"strings"
 )
 
 type maintenanceTarget struct {
@@ -13,6 +12,7 @@ type maintenanceTarget struct {
 	Version string `json:"version"`
 	Intent  string `json:"intent"`
 }
+
 type maintenanceInfo struct {
 	maintenanceTarget
 	Sessions  []string `json:"sessions,omitempty"`
@@ -20,16 +20,17 @@ type maintenanceInfo struct {
 	Shared    bool     `json:"shared,omitempty"`
 }
 
-func (h *hosts) tool(t presentation) (project, bool) {
-	name := t.Name
+// The registered app that displays a tab: an editor for files, else the app.
+func toolName(t presentation) string {
 	if t.Handler != "" {
-		if t.Editor == "" {
-			return project{}, false
-		}
-		name = t.Editor
+		return t.Editor
 	}
+	return t.Name
+}
+func (h *hosts) tool(t presentation) (project, bool) {
+	name := toolName(t)
 	p, ok := h.projects[name]
-	if !ok || t.Unavailable || t.Handler != "" && p.Open != "text" || t.ProjectID != "" && t.ProjectID != p.id() {
+	if !ok || t.Unavailable || t.Handler != "" && openKinds[p.Open] != t.Handler || t.ProjectID != "" && t.ProjectID != p.id() {
 		return project{}, false
 	}
 	clean, err := filepath.EvalSymlinks(p.Dir)
@@ -42,20 +43,9 @@ func (h *hosts) tool(t presentation) (project, bool) {
 	return p, true
 }
 func (h *hosts) resolveTool(target maintenanceTarget) (project, error) {
-	var t presentation
-	if strings.HasPrefix(target.Intent, "app:") {
-		for _, p := range h.projects {
-			if target.Intent == "app:"+p.id() {
-				t.Name = p.Name
-				break
-			}
-		}
-	} else {
-		var ok bool
-		t, ok = h.findTab(target.Intent)
-		if !ok {
-			return project{}, errors.New("原标签已失效")
-		}
+	t, err := h.target(target.Intent)
+	if err != nil {
+		return project{}, err
 	}
 	p, ok := h.tool(t)
 	if !ok || p.id() != target.Project || referenceVersion(p, presentation{}) != target.Version {
@@ -95,10 +85,7 @@ func startMaintenance(tx *sql.Tx, p project, id string) error {
 	if active {
 		return errors.New("已有维护对话，请重新打开修改应用入口")
 	}
-	if _, err = tx.Exec(`INSERT INTO workspaces(id,origin,title,cwd) VALUES(?,?,?,?)`, id, id, "修改 "+p.Name, p.Dir); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`INSERT INTO workspace_sessions VALUES(?,?,?,?,?,unixepoch()*1000)`, id, id, "development", p.Dir, "修改 "+p.Name); err != nil {
+	if err = createWork(tx, id, "修改 "+p.Name, p.Dir, "development", "修改 "+p.Name); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`INSERT INTO maintenance(project,dir,scope) VALUES(?,?,?)`, p.id(), p.Dir, id)

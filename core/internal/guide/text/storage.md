@@ -2,7 +2,7 @@
 
 Use Shared State for live interaction. Save progress, records and preferences in KV; use Files for uploaded bytes or an explicitly chosen local file for a document. Don't rely on browser storage for durable work. Existing local media can be read directly (see `"$MOE_CLI" guide lite`).
 
-For a question about earlier work, check supplied context and any `APP_USAGE_CONTEXT.md` first. Inspect the relevant keys or file metadata as needed. Don't ask the user to re-enter available information. Avoid unrelated records. For large results, inspect the format, then pipe or redirect into a script and return only relevant samples or summaries.
+For earlier work, use the supplied context and resource notes (`"$MOE_CLI" describe <resourceId>` for the full text). Inspect the relevant keys or file metadata as needed. Don't ask the user to re-enter available information. Avoid unrelated records. For large results, inspect the format, then pipe or redirect into a script and return only relevant samples or summaries.
 
 ```js
 import { createClient } from '/_moe/client.mjs'

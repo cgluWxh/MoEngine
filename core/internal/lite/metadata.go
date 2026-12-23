@@ -73,7 +73,9 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 type draft struct {
+	// Intentions only. They take effect when the first message is accepted.
 	Maintenance  *maintenanceTarget `json:"maintenance,omitempty"`
+	About        string             `json:"about,omitempty"`
 	DiscussionOf string             `json:"discussionOf,omitempty"`
 	Rev          int                `json:"rev"`
 	Text         string             `json:"text"`

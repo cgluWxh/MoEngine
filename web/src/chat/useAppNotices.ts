@@ -15,6 +15,8 @@ type State = {
 const faultKey = (id: string) => 'error:' + id
 const updateKey = (id: string) => 'update:' + id
 function version(t: Presentation) {
+  // A new line target changes the presentation intent, not the editor code.
+  if (t.editor) return t.editor
   return t.standalone ? String(t.lastShown || 0) : t.id
 }
 function clear(id: string) {

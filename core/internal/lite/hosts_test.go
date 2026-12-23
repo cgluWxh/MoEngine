@@ -27,6 +27,7 @@ func TestHostGrantAndStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	join(t, db, testID)
 	stores := moeapi.NewStores(home)
 	defer stores.Close()
 	mux := http.NewServeMux()

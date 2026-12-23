@@ -44,4 +44,8 @@ export default [
     languageOptions: { sourceType: 'script' },
     rules: { 'no-unused-vars': 'warn' },
   },
+  {
+    files: ['core/internal/lite/preinstalled/*/web/*.js'],
+    languageOptions: { sourceType: 'module' },
+  },
 ]

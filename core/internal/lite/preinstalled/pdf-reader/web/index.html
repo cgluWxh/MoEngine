@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>PDF 阅读器</title>
+    <link rel="stylesheet" href="/_moe/theme.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./reader.js"></script>
+  </head>
+  <body class="pdf-reader">
+    <div class="pdf-controls">
+      <button id="thumbs" title="缩略图" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M4 3h16v18H4zM9 3v18" /></svg>
+      </button>
+      <button
+        id="hand"
+        title="手形工具（拖动平移，Ctrl/⌘ + 滚轮缩放）"
+        aria-label="手形工具"
+        aria-pressed="false"
+      >
+        <svg viewBox="0 0 24 24">
+          <path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3" />
+        </svg>
+      </button>
+      <button
+        id="region"
+        title="框选提问（拖一个框，把这块图发到对话）"
+        aria-label="框选提问"
+        aria-pressed="false"
+      >
+        <svg viewBox="0 0 24 24">
+          <path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 9v6M9 12h6" />
+        </svg>
+      </button>
+      <button id="search" title="搜索 PDF" aria-pressed="false">
+        <svg viewBox="0 0 24 24">
+          <circle cx="10" cy="10" r="7" />
+          <path d="m15 15 6 6" />
+        </svg>
+      </button>
+      <button id="previous" title="上一页" disabled>
+        <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg>
+      </button>
+      <input id="page" aria-label="页码" inputmode="numeric" disabled />
+      <span>/ <span id="total">–</span></span>
+      <button id="next" title="下一页" disabled>
+        <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
+      </button>
+      <button id="smaller" title="缩小">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
+      </button>
+      <button id="fit" title="适合宽度">
+        <svg viewBox="0 0 24 24">
+          <path d="M3 4v16M21 4v16M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3" />
+        </svg>
+        <span id="zoom">100%</span>
+      </button>
+      <button id="larger" title="放大">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>
+      </button>
+    </div>
+    <div class="pdf-search" id="search-bar" hidden>
+      <input id="query" placeholder="搜索 PDF" aria-label="搜索 PDF" />
+      <span role="status" id="search-status"></span>
+      <button id="match-previous" title="上一个匹配" disabled>
+        <svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7" /></svg>
+      </button>
+      <button id="match-next" title="下一个匹配" disabled>
+        <svg viewBox="0 0 24 24"><path d="m5 9 7 7 7-7" /></svg>
+      </button>
+      <button id="search-close" title="关闭搜索">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>
+      </button>
+    </div>
+    <p role="status" id="message">正在读取 PDF…</p>
+    <div class="pdf-body">
+      <button id="thumbs-close" class="pdf-dismiss" aria-label="收起缩略图" hidden></button>
+      <div id="thumb-list" class="pdf-thumbs" aria-label="页面缩略图" hidden></div>
+      <div id="scroll" class="pdf-scroll"></div>
+    </div>
+  </body>
+</html>

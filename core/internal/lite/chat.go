@@ -2,6 +2,8 @@ package lite
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -9,7 +11,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,18 +56,26 @@ func (c *chat) sessionDir(id string) string {
 		cwd = c.index.Find(id).Cwd
 	}
 	if cwd == "" {
-		_ = c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&cwd)
+		cwd = c.plannedDir(id)
+	}
+	return cwd
+}
+
+// The fixed directory of a conversation that has no transcript yet.
+func (c *chat) plannedDir(id string) string {
+	var cwd string
+	_ = c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&cwd)
+	if cwd == "" {
+		if point, err := c.pendingFork(id); err == nil && point != nil {
+			cwd = c.index.Find(point.Parent).Cwd
+		}
 	}
 	return cwd
 }
 
 func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, gateway *hosts) func() {
 	m := metadata{db, home}
-	var instance string
-	if gateway != nil {
-		instance = gateway.fileInstance
-	}
-	m.routes(mux, instance)
+	m.routes(mux, gateway.fileInstance)
 	c := &chat{metadata: m, hosts: gateway, ctx: ctx, index: claude.NewIndex(m.home), sessions: map[string]*run{}, seen: map[string]time.Time{}}
 	c.reconcileForks()
 	c.states = newStateRouter()
@@ -74,23 +83,21 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	mux.HandleFunc("POST /api/chat/revoke-invitation", c.states.revokeInvitation)
 	c.notices = &notices{store: m, states: c.states}
 	c.notices.routes(mux)
-	if gateway != nil {
-		gateway.states = c.states
-		c.notices.bridge = gateway.bridge
-		gateway.workspace = func(id string) string {
-			if cwd := c.sessionDir(id); cwd != "" {
-				return cwd
-			}
-			var raw string
-			var d draft
-			if c.db.QueryRow(`SELECT body FROM drafts WHERE owner=1 AND id=?`, id).Scan(&raw) == nil && json.Unmarshal([]byte(raw), &d) == nil && d.Cwd != "" {
-				return d.Cwd
-			}
-			return m.defaultDir()
+	gateway.states = c.states
+	c.notices.bridge = gateway.bridge
+	gateway.workspace = func(id string) string {
+		if cwd := c.sessionDir(id); cwd != "" {
+			return cwd
 		}
-		mux.HandleFunc("POST /api/lite/ask/{action}", c.ask)
-		mux.HandleFunc("POST /api/chat/files/link", c.openLink)
+		var raw string
+		var d draft
+		if c.db.QueryRow(`SELECT body FROM drafts WHERE owner=1 AND id=?`, id).Scan(&raw) == nil && json.Unmarshal([]byte(raw), &d) == nil && d.Cwd != "" {
+			return d.Cwd
+		}
+		return m.defaultDir()
 	}
+	mux.HandleFunc("POST /api/lite/ask/{action}", c.ask)
+	mux.HandleFunc("POST /api/chat/files/link", c.openLink)
 	mux.HandleFunc("GET /api/chat/sessions", c.list)
 	mux.HandleFunc("PUT /api/chat/defaults", c.saveDefaults)
 	mux.HandleFunc("GET /api/chat/history/{id}", c.history)
@@ -118,6 +125,9 @@ type summary struct {
 	Group       string `json:"group,omitempty"`
 	Kind        string `json:"kind,omitempty"`
 	Resources   string `json:"resources,omitempty"`
+	// Where an unsent draft will go. Not a membership.
+	DiscussionOf string `json:"discussionOf,omitempty"`
+	About        string `json:"about,omitempty"`
 }
 
 type inference struct {
@@ -196,6 +206,7 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 			s.Session = claude.Session{ID: id, Cwd: d.Cwd, Title: title}
 		}
 		s.Draft = true
+		s.DiscussionOf, s.About = d.DiscussionOf, d.About
 		byID[id] = s
 	}
 	rows.Close()
@@ -203,7 +214,8 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	rows, err = c.db.Query(`SELECT s.session,s.workspace,s.kind,s.cwd,s.title,s.created,EXISTS(SELECT 1 FROM pending_forks f WHERE f.session=s.session),CASE WHEN w.promoted THEN w.title ELSE '' END,coalesce(a.names,'') FROM workspace_sessions s JOIN workspaces w ON s.workspace=w.id LEFT JOIN (SELECT scope,group_concat(title || ' ' || name,' ') names FROM workspace_resources GROUP BY scope) a ON a.scope=w.id`)
+	// A lone conversation without resources needs no group heading.
+	rows, err = c.db.Query(`SELECT s.session,s.workspace,s.kind,s.cwd,s.title,s.created,CASE WHEN m.n>1 OR a.names IS NOT NULL THEN w.title ELSE '' END,coalesce(a.names,'') FROM workspace_sessions s JOIN workspaces w ON s.workspace=w.id JOIN (SELECT workspace,count(*) n FROM workspace_sessions GROUP BY workspace) m ON m.workspace=w.id LEFT JOIN (SELECT scope,group_concat(title || ' ' || name,' ') names FROM workspace_resources GROUP BY scope) a ON a.scope=w.id`)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -211,20 +223,12 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 	for rows.Next() {
 		var id, scope, kind, cwd, title, group, names string
 		var created int64
-		var pending bool
-		if err = rows.Scan(&id, &scope, &kind, &cwd, &title, &created, &pending, &group, &names); err != nil {
+		if err = rows.Scan(&id, &scope, &kind, &cwd, &title, &created, &group, &names); err != nil {
 			rows.Close()
 			http.Error(w, err.Error(), 500)
 			return
 		}
 		s := byID[id]
-		s.PendingFork = pending
-		if pending {
-			s.At = created
-			if s.Title == "" || s.Title == "引用草稿" {
-				s.Title = "新分支"
-			}
-		}
 		s.Scope = scope
 		s.Group = group
 		s.Kind = kind
@@ -241,6 +245,37 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 	if rows.Err() != nil {
 		http.Error(w, rows.Err().Error(), 500)
 		return
+	}
+	rows, err = c.db.Query(`SELECT session,created FROM pending_forks`)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	forks := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var created int64
+		if err = rows.Scan(&id, &created); err != nil {
+			break
+		}
+		forks[id] = created
+	}
+	rows.Close()
+	if err = errors.Join(err, rows.Err()); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	for id, created := range forks {
+		s := byID[id]
+		s.PendingFork = true
+		if s.ID == "" {
+			s.Session = claude.Session{ID: id, Cwd: c.plannedDir(id)}
+		}
+		s.At = created
+		if s.Title == "" || s.Title == "引用草稿" {
+			s.Title = "新分支"
+		}
+		byID[id] = s
 	}
 	flags := map[string]string{}
 	c.get("flags", &flags)
@@ -277,8 +312,20 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 	var dirs directoryHistory
 	c.get("recentDirs", &dirs)
 	defaults := c.defaults()
-	respond(w, map[string]any{"defaults": defaults, "items": items, "directory": c.defaultDir(), "home": c.home, "quota": quota, "dirs": dirs})
+	respond(w, map[string]any{"viewer": c.viewer(), "defaults": defaults, "items": items, "directory": c.defaultDir(), "home": c.home, "quota": quota, "dirs": dirs})
 }
+
+// Isolates browser-side layout by node and signed-in user. Not a credential.
+func (c *chat) viewer() string {
+	var node string
+	if c.get("node", &node); node == "" {
+		node = rand.Text()
+		_ = c.put("node", node)
+	}
+	sum := sha256.Sum256([]byte(node + "\x00" + c.hosts.username))
+	return fmt.Sprintf("%x", sum[:9])
+}
+
 func (c *chat) tool(w http.ResponseWriter, r *http.Request) {
 	id, call := r.PathValue("id"), r.PathValue("call")
 	if !validID.MatchString(id) || len(call) > 256 {
@@ -305,7 +352,7 @@ func (c *chat) tool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if image {
-		if !detail.Image || c.hosts == nil {
+		if !detail.Image {
 			http.NotFound(w, r)
 			return
 		}
@@ -338,7 +385,7 @@ func (c *chat) history(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	s := c.index.Find(id)
 	if s.Path == "" {
-		_ = c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&s.Cwd)
+		s.Cwd = c.plannedDir(id)
 	}
 	p := claude.Page{Items: []claude.Block{}}
 	path := s.Path
@@ -378,7 +425,8 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 		States         []stateSnapshot
 		References     []resourceTarget
 		HasAttachments bool
-		DiscussionOf   string
+		DiscussionOf   string // Existing conversation whose work this joins.
+		About          string // Resource this discussion was opened from.
 		Maintenance    *maintenanceTarget
 		Invitation     *testInvitation
 		Page, Cwd      string
@@ -387,43 +435,32 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	q.Prompt.Page = q.Page
-	if len(q.References) == 0 && q.DiscussionOf == "" && q.Maintenance == nil && q.Invitation == nil {
-		c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error { return c.states.admit(id, q.States, p, nil) })
-		return
-	}
-	if c.hosts == nil {
-		commandError(w, "工作台不可用", 409)
-		return
-	}
 	c.hosts.mu.Lock()
 	defer c.hosts.mu.Unlock()
-	var tool project
+	join := joinRequest{}
 	if q.Maintenance != nil {
-		var err error
-		tool, err = c.hosts.resolveTool(*q.Maintenance)
-		if err != nil || q.DiscussionOf != "" {
+		tool, err := c.hosts.resolveTool(*q.Maintenance)
+		if err != nil || q.DiscussionOf != "" || q.About != "" {
 			commandError(w, "维护目标已变化，请重新选择", 409)
 			return
 		}
+		resource, err := c.hosts.projectResource(tool)
+		if err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		join.Tool = &tool
 		q.Cwd = tool.Dir
-		q.References = append(q.References, resourceTarget{ResourceID: "res_" + tool.id(), Version: q.Maintenance.Version})
-	}
-	if parent := q.DiscussionOf; parent != "" {
-		if !validID.MatchString(parent) || parent == id {
-			commandError(w, "原对话无效", 409)
-			return
-		}
-		dir := c.sessionDir(parent)
-		if dir == "" || dir != q.Cwd {
-			commandError(w, "原工作目录已变化，请重新打开讨论", 409)
-			return
-		}
+		q.References = append(q.References, resourceTarget{ResourceID: resource, Version: q.Maintenance.Version})
+	} else if err := c.discussion(id, q.DiscussionOf, q.About, q.Cwd, &join); err != nil {
+		commandError(w, err.Error(), 409)
+		return
 	}
 	body := q.Text
 	if body == "" && len(q.References) > 0 {
 		q.Text = "Resources"
 	}
-	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt) error {
+	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt, s claude.Session) error {
 		if q.Invitation != nil {
 			a, err := c.hosts.invite(id, q.Page, q.Invitation, q.Maintenance, false)
 			if err != nil {
@@ -444,43 +481,98 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 				p.Text += "\n\n" + body
 			}
 		}
-		return c.states.admit(id, q.States, p, func(_ *claude.Prompt) error {
-			tx, err := c.db.Begin()
-			if err != nil {
-				return err
-			}
-			defer tx.Rollback()
-			if parent := q.DiscussionOf; parent != "" {
-				if c.index.Find(id).Path != "" || c.sessions[id] != nil {
-					return errors.New("目标对话已存在，不能合并工作区")
-				}
-				scope, e := ensureScope(tx, parent, filepath.Base(q.Cwd), q.Cwd)
-				if e != nil {
-					return e
-				}
-				if e = addMember(tx, scope, id, "discussion", q.Cwd, ""); e != nil {
-					return e
-				}
-			}
-			if q.Maintenance != nil {
-				if c.index.Find(id).Path != "" || c.sessions[id] != nil {
-					return errors.New("目标对话已存在")
-				}
-				if err = startMaintenance(tx, tool, id); err != nil {
-					return err
-				}
-			}
-			if err = storeReferences(tx, id, p.CID, refs); err != nil {
-				return err
-			}
-			if err = tx.Commit(); err == nil && (q.DiscussionOf != "" || q.Maintenance != nil) {
-				c.hosts.revision++
-			}
-			return err
+		return c.states.admit(id, q.States, p, func(p *claude.Prompt) error {
+			return c.accept(id, p.CID, body, s, join, refs)
 		})
 	})
 }
-func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, commit func(*claude.Prompt) error) {
+
+// Validate a prepared discussion against current facts, never against what the
+// draft was called when it was created.
+func (c *chat) discussion(id, parent, about, cwd string, join *joinRequest) error {
+	if about != "" {
+		t, origin, err := c.hosts.discussionTarget(about)
+		if err != nil {
+			return err
+		}
+		if origin != parent {
+			return errors.New("原工作已变化，请重新打开讨论")
+		}
+		join.Title = t.Title
+		if parent == "" {
+			join.Kind, join.Use = "discussion", &t
+			return nil
+		}
+		dir := t.Root
+		if dir == "" {
+			dir = c.hosts.projects[t.Name].Dir
+		}
+		if dir != cwd {
+			return errors.New("原工作目录已变化，请重新打开讨论")
+		}
+	}
+	if parent == "" {
+		return nil
+	}
+	if !validID.MatchString(parent) || parent == id {
+		return errors.New("原对话无效")
+	}
+	join.ParentCwd = c.sessionDir(parent)
+	if join.ParentCwd == "" || about == "" && join.ParentCwd != cwd {
+		return errors.New("原工作目录已变化，请重新打开讨论")
+	}
+	join.Kind, join.Parent = "discussion", parent
+	return nil
+}
+
+// Membership and references of one accepted message. Caller holds both locks.
+func (c *chat) accept(id, cid, body string, s claude.Session, join joinRequest, refs []frozenReference) error {
+	tx, err := c.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = memberScope(tx, id); errors.Is(err, errNotMember) {
+		prepared := join.Parent != "" || join.Tool != nil || join.Use != nil
+		if prepared && (s.Path != "" || c.sessions[id] != nil) {
+			return errors.New("目标对话已存在，不能改变其工作区")
+		}
+		var source string
+		if err = tx.QueryRow(`SELECT source FROM pending_forks WHERE session=?`, id).Scan(&source); err == nil {
+			if prepared {
+				return errors.New("分支沿用原对话的工作区，不能另行指定")
+			}
+			// A fork shares the source's directory and history up to its boundary.
+			join.Kind, join.Parent, join.ParentCwd = "fork", source, s.Cwd
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if join.Parent != "" && join.Title == "" {
+		join.Title = c.index.Find(join.Parent).Title
+	}
+	join.Cwd = s.Cwd
+	if join.Title == "" {
+		join.Title = s.Title
+		if s.Path == "" {
+			join.Title = workTitle(body)
+		}
+	}
+	_, created, err := c.hosts.admitSession(tx, id, join)
+	if err != nil {
+		return err
+	}
+	if err = storeReferences(tx, id, cid, refs); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err == nil && created {
+		c.hosts.revision++
+	}
+	return err
+}
+func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, commit func(*claude.Prompt, claude.Session) error) {
 	if p.Page != "" && !validID.MatchString(p.Page) || !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !validInference(p.Model, p.Effort) {
 		http.Error(w, "请检查消息、模型和强度", 400)
 		return
@@ -498,10 +590,9 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 	}
 	s := c.index.Find(id)
 	if s.Path == "" {
-		s.Cwd = cwd
-		var memberDir string
-		if c.db.QueryRow(`SELECT cwd FROM workspace_sessions WHERE session=?`, id).Scan(&memberDir) == nil && memberDir != "" {
-			s.Cwd = memberDir
+		// A member keeps its directory, and a fork the one it was cut from.
+		if s.Cwd = c.plannedDir(id); s.Cwd == "" {
+			s.Cwd = cwd
 		}
 		s.Title = claude.Short(p.Text, 110)
 		if s.Title == "" {
@@ -541,11 +632,9 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 	}
 	// Capture the user text before state and application context are prepended.
 	first := p.Text
-	if commit != nil {
-		if err := commit(&p); err != nil {
-			commandError(w, err.Error(), 409)
-			return
-		}
+	if err := commit(&p, s); err != nil {
+		commandError(w, err.Error(), 409)
+		return
 	}
 	c.seen[key] = time.Now()
 	r := c.sessions[id]

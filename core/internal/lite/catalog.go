@@ -5,53 +5,48 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 )
 
-const catalogSchema = `
-CREATE TABLE IF NOT EXISTS maintenance(project TEXT NOT NULL,dir TEXT NOT NULL,scope TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE);
-CREATE INDEX IF NOT EXISTS maintenance_project ON maintenance(project,dir);
-CREATE TABLE IF NOT EXISTS message_resources(session TEXT NOT NULL,cid TEXT NOT NULL,resource_id TEXT NOT NULL,usage TEXT NOT NULL,facts TEXT NOT NULL,PRIMARY KEY(session,cid,resource_id,usage));
-CREATE TABLE IF NOT EXISTS node_resources(id TEXT PRIMARY KEY,kind TEXT NOT NULL,locator TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',revision INTEGER NOT NULL DEFAULT 0, UNIQUE(kind,locator));
-CREATE TABLE IF NOT EXISTS resource_links(usage TEXT PRIMARY KEY, resource_id TEXT NOT NULL REFERENCES node_resources(id));
-CREATE INDEX IF NOT EXISTS resource_links_by_id ON resource_links(resource_id);`
-
-func catalogEntry(tx *sql.Tx, kind, key string) (string, error) {
-	candidate := "res_" + rand.Text()
-	if kind == "app" {
-		candidate = "res_" + key
+// A single HTML file is the same resource whether it is edited or run. A
+// multi-file project is identified by its registration; files inside it remain
+// themselves. Names, equal directories and content never establish identity.
+func (p project) locator() (kind, key string) {
+	if p.File != "" {
+		return "file", p.File
 	}
-	if _, err := tx.Exec(`INSERT INTO node_resources(id,kind,locator) VALUES(?,?,?) ON CONFLICT(kind,locator) DO NOTHING`, candidate, kind, key); err != nil {
-		return "", err
-	}
-	var id string
-	err := tx.QueryRow(`SELECT id FROM node_resources WHERE kind=? AND locator=?`, kind, key).Scan(&id)
-	return id, err
+	return "app", p.id()
 }
 
-// Derive identity from the stored grant, never a replacement opener or a new request's root.
-func linkUsage(tx *sql.Tx, usage string) error {
-	var root, name, key string
-	var file bool
-	if err := tx.QueryRow(`SELECT root,name,project,markdown FROM workspace_resources WHERE id=?`, usage).Scan(&root, &name, &key, &file); err != nil {
-		return err
+func catalogEntry(tx *sql.Tx, kind, key string) (string, error) {
+	if kind == "file" && !filepath.IsAbs(key) {
+		return "", errors.New("资源缺少可信的文件位置")
 	}
-	kind := "app"
-	if file {
-		if !filepath.IsAbs(root) || !filepath.IsLocal(name) {
-			return nil
+	if _, err := tx.Exec(`INSERT INTO node_resources(id,kind,locator) VALUES(?,?,?) ON CONFLICT(kind,locator) DO NOTHING`, "res_"+rand.Text(), kind, key); err != nil {
+		return "", err
+	}
+	return resourceID(tx, kind, key)
+}
+func resourceID(q queryer, kind, key string) (string, error) {
+	var id string
+	err := q.QueryRow(`SELECT id FROM node_resources WHERE kind=? AND locator=?`, kind, key).Scan(&id)
+	return id, err
+}
+func (h *hosts) projectResource(p project) (string, error) {
+	kind, key := p.locator()
+	return resourceID(h.store.db, kind, key)
+}
+
+// Reverse of locator. Several registrations never share one resource:
+// bySource and Stable IDs already reject duplicates.
+func (h *hosts) resourceProject(kind, key string) (project, bool) {
+	for _, p := range h.projects {
+		if k, v := p.locator(); k == kind && v == key {
+			return p, true
 		}
-		kind, key = "file", filepath.Join(root, name)
 	}
-	if key == "" {
-		return nil
-	}
-	id, err := catalogEntry(tx, kind, key)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(`INSERT INTO resource_links(usage,resource_id) VALUES(?,?) ON CONFLICT(usage) DO NOTHING`, usage, id)
-	return err
+	return project{}, false
 }
 
 func indexProjects(tx *sql.Tx, raw []byte) error {
@@ -60,43 +55,30 @@ func indexProjects(tx *sql.Tx, raw []byte) error {
 		return err
 	}
 	for _, p := range projects {
-		if _, err := catalogEntry(tx, "app", p.id()); err != nil {
+		kind, key := p.locator()
+		if _, err := catalogEntry(tx, kind, key); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func backfillCatalog(tx *sql.Tx) error {
-	var raw string
-	err := tx.QueryRow(`SELECT value FROM metadata WHERE owner=1 AND key='projects'`).Scan(&raw)
-	if err == nil {
-		if err = indexProjects(tx, []byte(raw)); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	rows, err := tx.Query(`SELECT id FROM workspace_resources WHERE NOT EXISTS(SELECT 1 FROM resource_links WHERE usage=id)`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			return err
-		}
-		ids = append(ids, id)
-	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err = linkUsage(tx, id); err != nil {
-			return err
+// A moved registration keeps its description when the original source is gone.
+// If both sources still exist they are two different things.
+func moveResource(tx *sql.Tx, old, next project) (string, error) {
+	oldKind, oldKey := old.locator()
+	kind, key := next.locator()
+	if oldKind != kind || oldKey != key {
+		if _, err := os.Stat(old.source()); errors.Is(err, os.ErrNotExist) {
+			if _, err = resourceID(tx, kind, key); errors.Is(err, sql.ErrNoRows) {
+				_, err = tx.Exec(`UPDATE node_resources SET kind=?,locator=? WHERE kind=? AND locator=?`, kind, key, oldKind, oldKey)
+				if err != nil {
+					return "", err
+				}
+			} else if err != nil {
+				return "", err
+			}
 		}
 	}
-	return nil
+	return catalogEntry(tx, kind, key)
 }

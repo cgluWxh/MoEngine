@@ -9,7 +9,7 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react'
-import { TestScene } from './TestCard'
+import { TestCards } from './TestCard'
 import {
   captureTest,
   prepareTest,
@@ -25,7 +25,7 @@ import { StateCards } from './StateCards'
 import { GripHorizontal, X } from 'lucide-react'
 import { api } from '@/api/client'
 import { message, type Overview, type Presentation } from './client'
-import { Composer, Targets, uploadFile } from './Composer'
+import { Composer, imageLimit, imageTypes, Targets, uploadFile } from './Composer'
 import { prepareParts, serialize, type Attachment } from './attachments'
 
 export interface ComposerHost {
@@ -51,6 +51,7 @@ type Request = {
   message: string
   context: string
   json: boolean
+  images?: File[]
   target: string
   topic: string
   title: string
@@ -63,6 +64,7 @@ function parse(data: unknown): Request | undefined {
     id,
     message = '',
     context = '',
+    images = [],
     target = 'new',
     topic = '',
     title = '',
@@ -83,10 +85,29 @@ function parse(data: unknown): Request | undefined {
   )
     return
   if (typeof context !== 'string' && (!context || typeof context !== 'object')) return
+  if (
+    !Array.isArray(images) ||
+    images.length > 4 ||
+    !images.every(
+      (f) => f instanceof Blob && imageTypes.includes(f.type) && f.size && f.size <= imageLimit,
+    )
+  )
+    return
   try {
     const text = typeof context === 'string' ? context : JSON.stringify(context)
-    if ((!message.trim() && !text.trim()) || bytes(text) > 4194304) return
-    return { id, message, target, topic, title, context: text, json: typeof context !== 'string' }
+    if ((!message.trim() && !text.trim() && !images.length) || bytes(text) > 4194304) return
+    return {
+      id,
+      message,
+      target,
+      topic,
+      title,
+      context: text,
+      json: typeof context !== 'string',
+      images: images.map(
+        (f: Blob, i) => new File([f], `image-${i + 1}.${f.type.slice(6)}`, { type: f.type }),
+      ),
+    }
   } catch {
     return
   }
@@ -100,7 +121,13 @@ type Pending = {
 const Open = createContext<(p: Pending) => void>(() => {})
 // Hold the request above both tab strips. Switching the visible frame must
 // neither retarget an existing draft nor open a second confirmation window.
-export function FloatingLayer({ children, host }: { children: ReactNode; host: ComposerHost }) {
+export function FloatingLayer({
+  children,
+  host,
+}: {
+  children: ReactNode
+  host: Pick<ComposerHost, 'overview' | 'pick' | 'refresh'>
+}) {
   const [pending, set] = useState<Pending>()
   const locked = useRef(false)
   const open = useCallback((p: Pending) => {
@@ -189,7 +216,7 @@ export function ComposerBridge({
       if (prior) return reply(prior)
       if (
         host.offline ||
-        frame.current?.closest('[hidden],.z-chat.chat') ||
+        frame.current?.closest('[data-off]') ||
         frame.current?.closest('.z-chat')?.querySelector('.list-mask,dialog[open]')
       )
         return reply('busy')
@@ -308,7 +335,7 @@ function FloatingComposer({
         ]
       : [],
   )
-  const [images, setImages] = useState<File[]>([])
+  const [images, setImages] = useState<File[]>(request.images ?? [])
   const [sending, send] = useState(false),
     [error, fail] = useState(''),
     [unknown, setUnknown] = useState(false)
@@ -429,17 +456,19 @@ function FloatingComposer({
         </button>
       </header>
       {request.stateError && <p role="alert">{request.stateError}，将不带状态发送</p>}
-      <TestScene card={scene} change={setScene} disabled={sending} />
       <Composer
         enterSends={host.overview.defaults.enterSends}
         stateCards={
-          shared && (
-            <StateCards
-              session={target}
-              items={[shared]}
-              disabled={sending}
-              remove={() => setShared(undefined)}
-            />
+          (scene || shared) && (
+            <>
+              <TestCards card={scene} change={setScene} disabled={sending} />
+              <StateCards
+                session={target}
+                items={shared ? [shared] : []}
+                disabled={sending}
+                remove={() => setShared(undefined)}
+              />
+            </>
           )
         }
         session={rec ? target : undefined}

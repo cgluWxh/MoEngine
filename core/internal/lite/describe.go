@@ -27,14 +27,15 @@ type resourceFact struct {
 }
 
 // Caller holds hosts.mu. The locator is a lookup key, not a file grant.
-func (h *hosts) resourceFact(id string) (resourceFact, error) {
+func (h *hosts) resourceFact(id string) (resourceFact, project, error) {
 	f := resourceFact{ID: id}
 	var key string
 	err := h.store.db.QueryRow(`SELECT kind,locator,description,revision FROM node_resources WHERE id=?`, id).Scan(&f.Kind, &key, &f.Description, &f.Revision)
 	if err != nil {
-		return f, err
+		return f, project{}, err
 	}
-	if f.Kind == "file" {
+	p, registered := h.resourceProject(f.Kind, key)
+	if !registered && f.Kind == "file" {
 		f.Name = filepath.Base(key)
 		if root, name, ok := h.nodePath(key); ok {
 			if file, e := openLocal(root, name); e == nil {
@@ -43,32 +44,26 @@ func (h *hosts) resourceFact(id string) (resourceFact, error) {
 				f.Path = key
 			}
 		}
-	} else {
-		for _, p := range h.projects {
-			if p.id() != key {
-				continue
+	} else if registered {
+		f.Kind = "app"
+		f.Name = p.Name
+		if p.File != "" {
+			f.Name = filepath.Base(p.File)
+		}
+		path := p.source()
+		if real, e := filepath.EvalSymlinks(path); e == nil && real == path {
+			if info, e := os.Stat(path); e == nil && (p.File == "" && info.IsDir() || p.File != "" && info.Mode().IsRegular()) {
+				f.Available = true
+				f.Path = path
 			}
-			f.Name = p.Name
-			path := p.Dir
-			if p.File != "" {
-				path = p.File
-			}
-			real, e := filepath.EvalSymlinks(path)
-			if e == nil && real == path {
-				if info, e := os.Stat(path); e == nil && (p.File == "" && info.IsDir() || p.File != "" && info.Mode().IsRegular()) {
-					f.Available = true
-					f.Path = path
-				}
-			}
-			break
 		}
 	}
-	return f, nil
+	return f, p, nil
 }
 
 func (h *hosts) describeID(target, path string) (string, error) {
 	ids := map[string]bool{}
-	rows, err := h.store.db.Query(`SELECT id FROM node_resources WHERE id=? OR (kind='file' AND locator=?) OR id=(SELECT resource_id FROM resource_links WHERE usage=?)`, target, path, target)
+	rows, err := h.store.db.Query(`SELECT id FROM node_resources WHERE id=? OR (kind='file' AND locator=?) OR id=(SELECT resource_id FROM workspace_resources WHERE id=?)`, target, path, target)
 	if err != nil {
 		return "", err
 	}
@@ -83,9 +78,14 @@ func (h *hosts) describeID(target, path string) (string, error) {
 	if err = rows.Err(); err != nil {
 		return "", err
 	}
+	rows.Close()
 	for _, p := range h.projects {
 		if p.Name == target || path != "" && (p.Dir == path && p.File == "" || p.File == path) {
-			ids["res_"+p.id()] = true
+			id, err := h.projectResource(p)
+			if err != nil {
+				return "", err
+			}
+			ids[id] = true
 		}
 	}
 	var choices []string
@@ -119,8 +119,9 @@ func (h *hosts) describe(w http.ResponseWriter, r *http.Request, local bool) {
 		id, err = h.describeID(q.Target, q.Path)
 	}
 	var f resourceFact
+	var app project
 	if err == nil {
-		f, err = h.resourceFact(id)
+		f, app, err = h.resourceFact(id)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		commandError(w, "未找到已登记资源", 404)
@@ -132,16 +133,19 @@ func (h *hosts) describe(w http.ResponseWriter, r *http.Request, local bool) {
 	}
 	if local && f.Available {
 		if f.Kind == "app" {
-			info, e := h.maintenanceInfo(h.projects[f.Name])
+			info, e := h.maintenanceInfo(app)
 			if e != nil {
 				commandError(w, e.Error(), 500)
 				return
 			}
 			if info.Preferred != "" {
-				f.Maintenance = scopeFor(h.store.db, info.Preferred)
+				if f.Maintenance, e = memberScope(h.store.db, info.Preferred); e != nil {
+					commandError(w, e.Error(), 500)
+					return
+				}
 			}
 		}
-		t, e := scanResource(h.store.db.QueryRow(resourceSQL+`WHERE r.id=? ORDER BY i.seq DESC LIMIT 1`, q.Target))
+		t, e := h.scanResource(h.store.db.QueryRow(useSQL+`WHERE r.id=? ORDER BY i.seq DESC LIMIT 1`, q.Target))
 		if e == nil {
 			if t.ResourceID != id || !h.matches(t) {
 				commandError(w, "来源已失效", 409)
@@ -149,7 +153,7 @@ func (h *hosts) describe(w http.ResponseWriter, r *http.Request, local bool) {
 			}
 			f.Usage = t.Resource
 			f.WorkingDirectory = t.Root
-			if f.Kind == "app" {
+			if t.Handler == "" {
 				f.Data = t.dataID
 			}
 			if e = h.store.db.QueryRow(`SELECT title FROM workspaces WHERE id=?`, t.Scope).Scan(&f.Work); e != nil && !errors.Is(e, sql.ErrNoRows) {
