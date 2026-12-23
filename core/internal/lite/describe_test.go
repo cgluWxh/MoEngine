@@ -9,7 +9,7 @@ import (
 )
 
 func TestDescribeRoundTrip(t *testing.T) {
-	home := t.TempDir()
+	home := canonicalTempDir(t)
 	db, err := openDB(home + "/lite.db")
 	if err != nil {
 		t.Fatal(err)
