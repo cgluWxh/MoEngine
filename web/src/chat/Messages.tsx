@@ -5,6 +5,7 @@ import { sizeTables } from './tableWidth'
 import { protectMath, typeset } from './math'
 import { createMarkdown, esc } from './vendor/markdown.js'
 import { downloadURL, type Block } from './client'
+import { clock, duration, turnEnds } from './turns'
 import { messagePreview } from './preview'
 import { colorCode } from './Code'
 import { ToolDialog } from './ToolDialog'
@@ -148,6 +149,14 @@ export async function copy(text: string, button: HTMLElement) {
     button.title = '请手动选择文字复制'
   }
 }
+function Elapsed({ since }: { since: number }) {
+  const [now, tick] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <time>{duration(now - since)}</time>
+}
 const Message = memo(function Message({
   session,
   kind,
@@ -156,6 +165,8 @@ const Message = memo(function Message({
   foldable,
   complete,
   stopFollow,
+  ended,
+  took,
 }: {
   session: string
   complete: boolean
@@ -164,6 +175,8 @@ const Message = memo(function Message({
   kind: Block['kind']
   text: string
   images?: string[]
+  ended?: number // Only on the reply that finished a turn.
+  took?: number
 }) {
   const quote = useQuote()
   const openFile = useOpenFile(session)
@@ -276,6 +289,12 @@ const Message = memo(function Message({
         <button title="引用整条消息" onClick={() => quote({ text }, { session })}>
           <Quote size={14} />
         </button>
+        {ended !== undefined && (
+          <time title={new Date(ended).toLocaleString()}>
+            {clock(ended)}
+            {took !== undefined && ` · 用时 ${duration(took)}`}
+          </time>
+        )}
       </footer>
     </article>
   )
@@ -289,9 +308,10 @@ interface Props {
   before: number
   older: (beforeInsert: () => void) => Promise<void>
   status: string
+  started?: number
   ready: boolean
 }
-export function Messages({ id, sent, items, live, before, older, status, ready }: Props) {
+export function Messages({ id, sent, items, live, before, older, status, started, ready }: Props) {
   const box = useRef<HTMLDivElement>(null),
     content = useRef<HTMLDivElement>(null)
   const follow = useRef(true),
@@ -354,6 +374,7 @@ export function Messages({ id, sent, items, live, before, older, status, ready }
     follow.current = false
   }, [])
   const blocks = items.concat(live)
+  const ends = useMemo(() => turnEnds(items), [items])
   const [tool, setTool] = useState<Block>()
   let part = 0
   const rows = blocks.map((b, i) => {
@@ -370,6 +391,7 @@ export function Messages({ id, sent, items, live, before, older, status, ready }
           complete={i < items.length}
           foldable={!!b.preview}
           stopFollow={remember}
+          {...ends.get(i)}
         />
       )
     const [action, ...rest] = b.text.split(' ')
@@ -423,7 +445,15 @@ export function Messages({ id, sent, items, live, before, older, status, ready }
             <i aria-hidden="true">
               <span />
             </i>
-            {status}
+            <span>
+              {status}
+              {started !== undefined && (
+                <>
+                  {' · '}
+                  <Elapsed since={started} />
+                </>
+              )}
+            </span>
           </div>
         )}
         {ready && !items.length && !live.length && !status && !before && (

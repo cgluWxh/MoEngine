@@ -44,10 +44,12 @@ type Window struct {
 	ResetsAt    *float64 `json:"resetsAt"`
 }
 type packet struct {
-	Type, Subtype, Status, Result string
-	Parent                        string `json:"parent_tool_use_id"`
-	IsError                       bool   `json:"is_error"`
-	Event                         struct {
+	Type, Subtype, Status, Result, UUID string
+	IsReplay                            bool
+	Tasks                               []struct{}
+	Parent                              string `json:"parent_tool_use_id"`
+	IsError                             bool   `json:"is_error"`
+	Event                               struct {
 		Type    string
 		Block   part `json:"content_block"`
 		Message struct{ Usage usage }
@@ -68,7 +70,7 @@ type packet struct {
 	ModelUsage map[string]struct{ ContextWindow int }
 }
 
-func (p Prompt) input() []byte {
+func (p Prompt) input(id string) []byte {
 	blocks := []any{}
 	for _, im := range p.Images {
 		kind, data, _ := strings.Cut(im, ";base64,")
@@ -77,7 +79,11 @@ func (p Prompt) input() []byte {
 	if p.Text != "" {
 		blocks = append(blocks, partInput{Type: "text", Text: p.Text})
 	}
-	b, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": blocks}})
+	record := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": blocks}}
+	if id != "" {
+		record["uuid"] = id // Comes back when Claude reads the message.
+	}
+	b, _ := json.Marshal(record)
 	return append(b, '\n')
 }
 
@@ -86,8 +92,12 @@ type partInput struct {
 	Text string `json:"text"`
 }
 
+func (p Prompt) block() Block {
+	return Block{Kind: "user", CID: p.CID, Text: p.Text, Images: p.Images}
+}
+
 func (p Prompt) Initial() Progress {
-	return Progress{Model: p.Model, Status: "正在启动 Claude", Items: []Block{{Kind: "user", Text: p.Text, Images: p.Images}}}
+	return Progress{Model: p.Model, Status: "正在启动 Claude", Items: []Block{p.block()}}
 }
 
 const liteInstructions = `You are working in MoEngine, a workspace where you and the user can work together on documents, files, and interactive applications alongside the conversation. Work as you normally would as a coding agent. Communicate in the user's preferred language. Chat and Markdown documents render LaTeX with KaTeX. Use $...$ or $$...$$ for mathematical expressions only; keep prose and verbal sequences in plain text.
@@ -112,9 +122,18 @@ You can modify existing tools, including preinstalled viewers and editors. Share
 
 Before building a workspace app, read "$MOE_CLI" guide lite. For saved progress or records, see "$MOE_CLI" guide storage. Always invoke MoEngine through "$MOE_CLI", not moe on PATH.`
 
+// How long to keep accepting messages for background work, and for the turn
+// that normally follows the end of the last task.
+const (
+	taskWait = 30 * time.Minute
+	wakeWait = 5 * time.Second
+)
+
 // Run has the lifetime of the local service, not the POST or event subscription.
-func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota func(Windows), window func(string, int)) error {
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "auto", "--model", p.Model, "--effort", p.Effort}
+// The input already holds p; later messages join the run while it accepts them.
+func Run(ctx context.Context, s Session, p Prompt, in *Input, publish func(Progress), quota func(Windows), window func(string, int)) error {
+	defer in.Close()
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--replay-user-messages", "--permission-mode", "auto", "--model", p.Model, "--effort", p.Effort}
 	if p.AutoCompact > 0 {
 		args = append(args, "--autocompact", fmt.Sprint(p.AutoCompact))
 	}
@@ -131,7 +150,7 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 		return err
 	}
 	cmd.Dir = s.Cwd
-	cmd.Stdin = bytes.NewReader(p.input())
+	cmd.Stdin = in
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(s string) bool {
 		for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_AGENT_SDK"} {
@@ -168,10 +187,19 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 	var completedEstimated bool
 	var failure error
 	var result bool
+	var tasks int
+	idle := false
+	expire := time.AfterFunc(taskWait, in.Close)
+	expire.Stop()
+	defer expire.Stop()
 	for scan.Scan() {
 		var d packet
 		if json.Unmarshal(scan.Bytes(), &d) != nil || d.Parent != "" {
 			continue
+		}
+		if d.Status == "requesting" || d.Event.Type == "message_start" {
+			idle = false
+			expire.Stop()
 		}
 		switch d.Type {
 		case "stream_event":
@@ -239,6 +267,16 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 			}
 			partial = false
 		case "user":
+			if d.IsReplay {
+				sent, ok := in.take(d.UUID)
+				if !ok {
+					continue
+				}
+				state.Items = append(state.Items, sent.block())
+				state.Status, state.ActiveTool = "正在思考", false
+				newText, partial = true, false
+				break
+			}
 			for _, result := range d.Message.Content {
 				if result.ToolID == "" || !result.Failed {
 					continue
@@ -260,6 +298,11 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 				state.Used = 0
 				newText = true
 			} else {
+				if d.Subtype == "background_tasks_changed" {
+					if tasks = len(d.Tasks); idle && tasks == 0 {
+						expire.Reset(wakeWait)
+					}
+				}
 				continue
 			}
 		case "rate_limit_event":
@@ -275,6 +318,13 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 					window(m, u.ContextWindow)
 				}
 			}
+			idle = true
+			if tasks == 0 {
+				in.Close()
+			} else {
+				expire.Reset(taskWait)
+			}
+			failure = nil
 			if d.IsError {
 				failure = fmt.Errorf("Claude: %s %s", d.Subtype, d.Result)
 			}
@@ -294,6 +344,7 @@ func Run(ctx context.Context, s Session, p Prompt, publish func(Progress), quota
 	if scan.Err() != nil {
 		_ = cmd.Cancel()
 	}
+	in.Close()
 	err = cmd.Wait()
 	if ctx.Err() != nil {
 		return ctx.Err()

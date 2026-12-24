@@ -48,7 +48,7 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 
 **认证与内容。** 一次性凭证在登录 URL 的 fragment 中，两分钟内有效，页面先清除地址栏再 POST 交换。登录态只在当前进程中有效，使用 host-only、HttpOnly、SameSite=Strict Cookie，校验 Host 与写请求 Origin。退出本机登录会使所有本机控制台登录失效，断开 SSE，不中断 Claude。Cookie 不按端口隔离，勿在同一主机名的其他端口运行不可信服务。后续生成应用必须使用独立 Host，不能继承控制台权限。前端使用 agent-mini 的 MIT Markdown 渲染器（`web/src/chat/vendor/`，许可证随控制台分发），用 DOMPurify 按白名单净化后插入 DOM；不直接访问模型回复里的本机路径、不自动加载远程媒体。
 
-**状态与执行。** `~/.moe/lite.db` 以本机 owner 1 保存文本草稿、引用、目录设置、置顶归档、模型窗口和订阅额度快照。草稿带版本号，冲突不覆盖；图片仅留在当前页面，提交后由 Claude 保管。模型与强度偏好、上次会话 ID 保存在当前浏览器。额度仅取最近一次 CLI 上报，首版假定一个官方订阅，不主动请求模型刷新，切换账号后快照可能过时。历史从 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）的 `projects` 读取，不改写 JSONL。仅管理本服务发起的轮次，不检测终端同时写入，切回原生 CLI 前请等当前任务和队列结束。
+**状态与执行。** `~/.moe/lite.db` 以本机 owner 1 保存文本草稿、引用、目录设置、置顶归档、模型窗口和订阅额度快照。草稿带版本号，冲突不覆盖；图片仅留在当前页面，提交后由 Claude 保管。模型与强度偏好、上次会话 ID 保存在当前浏览器。额度仅取最近一次 CLI 上报，首版假定一个官方订阅，不主动请求模型刷新，切换账号后快照可能过时。历史从 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）的 `projects` 读取，不改写 JSONL。仅管理本服务发起的轮次，不检测终端同时写入，切回原生 CLI 前请等当前任务结束。每次运行保持 stdin 打开，运行中发来的消息直接写入，以 CLI 回显的 UUID 确认 Claude 已读到；没有后台任务时，一轮结束即关闭 stdin，此后的消息由下一次运行接手。
 
 每轮用独立的 `claude -p`，新建传 `--session-id`，继续传 `--resume`，始终使用 `--permission-mode auto`。Auto 不是操作系统沙箱，首版无网页审批或自动放宽权限。同一会话串行，服务内用消息 ID 去重。启动时固定历史文件偏移，SSE 最多每 90ms 发送一次可替换的当前轮快照，重连重新取得快照，结束后切回落盘历史。未实现服务崩溃恢复或本机多用户隔离。
 
@@ -93,7 +93,7 @@ Chat 中独占一行的本地文件链接保留下载入口，支持的音视频
 
 普通输入框与应用共用 Composer。未发送的引用列表以 JSON 字符串保存到原草稿的 quote 字段，图片只留在当前页面。发送时将引用、评论逐行加 `> `、`→ ` 前缀，来源用 `[标题]`，结构化资料用 JSON 代码块或本地文件引用，附件区以独立的 `---` 结束。历史只读 Claude 原生消息，完整匹配才折叠成卡片，否则显示原文。SQLite 不另存已发送消息结构。
 
-`moe.chat.compose({message, context, images})`（至少一项，`images` 最多 4 张 PNG/JPEG/GIF/WebP 的 `Blob` 或 data URL，每张 12 MiB，用户确认发送后才上传，`request` 为兼容别名） 通过 `moe.chat.request.v1` 向精确的 Lite 控制台 Origin 发提议。父页面核对 iframe 的实际窗口和签发票据的 Origin，不接受子页面提供的会话 ID、模型、身份或批准标志。一次只打开一份临时草稿，桌面为可拖动的非模态窗、手机为模态窗；用户确认后宿主生成独立 CID，把编辑后的问题和引用资料作为一条普通消息交给已有的 Chat 发送接口，保留原有草稿。子页面只能收到匹配请求 ID 的 `moe.chat.receipt.v1` 状态，不回传目标、编辑内容、历史或模型输出。请求不自动重试，回执去重只在当前面板生命周期内保留最近 128 个 ID。`/api/lite/ask/resolve` 只读推荐 current（默认）、return、topic 或 new；submit 复用 Chat 队列，按 CID 去重。首次确认新建主题讨论才写入 `(resource,topic)` 绑定，改选既有对话不合并工作区。资料超过 16 KiB 时以私有文件保留在 `~/.moe/attachments/<session>/`，消息只写文件引用，不自动清理。没有独立页面弹窗、后台提问权限或自动执行授权。
+`moe.chat.compose({message, context, images})`（至少一项，`images` 最多 4 张 PNG/JPEG/GIF/WebP 的 `Blob` 或 data URL，每张 12 MiB，用户确认发送后才上传，`request` 为兼容别名） 通过 `moe.chat.request.v1` 向精确的 Lite 控制台 Origin 发提议。父页面核对 iframe 的实际窗口和签发票据的 Origin，不接受子页面提供的会话 ID、模型、身份或批准标志。一次只打开一份临时草稿，桌面为可拖动的非模态窗、手机为模态窗；用户确认后宿主生成独立 CID，把编辑后的问题和引用资料作为一条普通消息交给已有的 Chat 发送接口，保留原有草稿。子页面只能收到匹配请求 ID 的 `moe.chat.receipt.v1` 状态，不回传目标、编辑内容、历史或模型输出。请求不自动重试，回执去重只在当前面板生命周期内保留最近 128 个 ID。`/api/lite/ask/resolve` 只读推荐 current（默认）、return、topic 或 new；submit 复用 Chat 发送接口，按 CID 去重。首次确认新建主题讨论才写入 `(resource,topic)` 绑定，改选既有对话不合并工作区。资料超过 16 KiB 时以私有文件保留在 `~/.moe/attachments/<session>/`，消息只写文件引用，不自动清理。没有独立页面弹窗、后台提问权限或自动执行授权。
 
 ## 控制台前端
 

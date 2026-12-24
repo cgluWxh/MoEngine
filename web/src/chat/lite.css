@@ -296,7 +296,7 @@
   padding: 10px 12px;
 }
 .session-items strong,
-.session-items small,
+.session-items .path,
 .z-heading h1,
 .folder-label span,
 .z-queue span {
@@ -309,12 +309,17 @@
   font-weight: 550;
 }
 .session-items small {
+  display: flex;
   margin-top: 3px;
   color: var(--muted);
   font-size: 12px;
+  white-space: pre;
+}
+/* Cut the beginning of a long path, not the folder that names the project. */
+.session-items .path {
+  min-width: 0;
   direction: rtl;
   text-align: left;
-  unicode-bidi: plaintext;
 }
 .session-items svg {
   display: inline;
@@ -509,6 +514,15 @@
 }
 .turn footer button {
   padding: 6px;
+}
+.turn footer time {
+  align-self: center;
+  margin-left: 6px;
+  font-size: 12px;
+}
+.turn footer time,
+.z-status time {
+  font-variant-numeric: tabular-nums;
 }
 .zergit [data-copied]::after {
   content: '已复制';

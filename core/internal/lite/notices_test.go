@@ -72,10 +72,10 @@ func TestNoticeReceiptAndFallback(t *testing.T) {
 	act("ack", "other", 409)
 	act("ack", claim, 204)
 	act("claim", "", 410)
-	n.publish(t.Context(), testID, "Title", completionStatus(fmt.Errorf("secret error"), true))
+	n.publish(t.Context(), testID, "Title", completionStatus(fmt.Errorf("secret error")))
 	select {
 	case payload := <-sent:
-		if payload["status"] != "任务失败，队列已暂停" || payload["title"] != "Title" || len(payload) != 4 || payload["id"] == id {
+		if payload["status"] != "任务失败" || payload["title"] != "Title" || len(payload) != 4 || payload["id"] == id {
 			t.Fatal(payload)
 		}
 	case <-time.After(noticeDelay + 2*time.Second):

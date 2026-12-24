@@ -254,7 +254,7 @@ export function Composer({
         rows={2}
         disabled={loading}
         readOnly={sending}
-        placeholder={busy ? '继续输入，发送后加入队列…' : '给 Claude 发消息…'}
+        placeholder={busy ? '继续说，Claude 做完手上这步就会看到…' : '给 Claude 发消息…'}
         value={text}
         onChange={(e) => {
           prefix.typed(e.currentTarget, e.nativeEvent as InputEvent)
@@ -345,6 +345,7 @@ export function Composer({
         </DropdownMenu.Root>
         <Select
           label="模型"
+          disabled={busy}
           value={model}
           onChange={setModel}
           options={['Opus', 'Sonnet', 'Haiku'].map((label) => ({
@@ -354,6 +355,7 @@ export function Composer({
         />
         <Select
           label="思考强度"
+          disabled={busy}
           value={effort}
           onChange={setEffort}
           options={['low', 'medium', 'high', 'xhigh', 'max']}
@@ -362,10 +364,7 @@ export function Composer({
         {children}
         <button
           className="z-send"
-          title={
-            (busy ? '加入队列' : '发送') +
-            (mobileInput() ? '' : enterSends ? ' (Enter)' : ' (Shift+Enter)')
-          }
+          title={'发送' + (mobileInput() ? '' : enterSends ? ' (Enter)' : ' (Shift+Enter)')}
           disabled={!canSend}
           onClick={() => send(text)}
         >

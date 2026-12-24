@@ -45,6 +45,8 @@ export function useConversation(api: ChatClient, id: string, refresh: () => void
     stream.onmessage = (e) => {
       if (closed) return
       const next: Snapshot = JSON.parse(e.data)
+      next.started =
+        latest && latest.run.id === next.run.id ? latest.started : Date.now() - next.elapsed
       if (latest?.list !== next.list) refresh()
       // A very short turn can start and finish between two snapshots. An
       // unrelated session changing must not discard our older pages.

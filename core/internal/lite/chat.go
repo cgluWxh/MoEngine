@@ -38,9 +38,10 @@ type run struct {
 	ID       string          `json:"id"`
 	Cut      int64           `json:"cut"`
 	Live     claude.Progress `json:"live"`
-	Queue    []claude.Prompt `json:"queue"`
+	Queue    []claude.Prompt `json:"queue"` // Accepted, but not read by Claude yet.
 	Error    string          `json:"error"`
 	Stopping bool            `json:"stopping"`
+	input    *claude.Input
 	cancel   context.CancelFunc
 	seq      uint64
 }
@@ -650,6 +651,9 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 	}
 	if r.ID != "" || len(r.Queue) > 0 {
 		r.Queue = append(r.Queue, p)
+		if r.ID != "" {
+			r.input.Send(p) // If the run is closing, the next one starts with it.
+		}
 		r.seq++
 	} else {
 		r.Session = s
@@ -658,7 +662,7 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 	w.WriteHeader(204)
 }
 
-// start is called under mu; only the previous worker may hand off to a queued turn.
+// start is called under mu; only the previous worker may hand off to a message it did not take.
 func (c *chat) start(r *run, p claude.Prompt) {
 	s := r.Session
 	c.states.activate(p.Controls)
@@ -679,6 +683,11 @@ func (c *chat) start(r *run, p claude.Prompt) {
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
 	r.cancel = cancel
+	in := claude.NewInput(p)
+	for _, next := range r.Queue {
+		in.Send(next)
+	}
+	r.input = in
 	r.Session = s
 	r.ID = p.CID
 	r.Live = p.Initial()
@@ -690,9 +699,16 @@ func (c *chat) start(r *run, p claude.Prompt) {
 		defer cancel()
 		err := forkErr
 		if err == nil {
-			err = claude.Run(ctx, s, p, func(progress claude.Progress) {
+			err = claude.Run(ctx, s, p, in, func(progress claude.Progress) {
 				c.mu.Lock()
 				r.Live = progress
+				r.Queue = slices.DeleteFunc(r.Queue, func(p claude.Prompt) bool {
+					read := slices.ContainsFunc(progress.Items, func(b claude.Block) bool { return b.CID == p.CID })
+					if read {
+						c.states.activate(p.Controls)
+					}
+					return read
+				})
 				r.seq++
 				c.mu.Unlock()
 			}, func(q claude.Windows) {
@@ -707,6 +723,7 @@ func (c *chat) start(r *run, p claude.Prompt) {
 		defer c.mu.Unlock()
 		r.ID = ""
 		r.cancel = nil
+		r.input = nil
 		r.seq++
 		c.listVersion++
 		if r.Stopping {
@@ -751,7 +768,7 @@ func (c *chat) start(r *run, p claude.Prompt) {
 				}
 				title = projectTitle(s.Cwd, first)
 			}
-			c.notices.publish(c.ctx, s.ID, title, completionStatus(err, len(r.Queue) > 0))
+			c.notices.publish(c.ctx, s.ID, title, completionStatus(err))
 		}
 	})
 }
@@ -854,17 +871,23 @@ func (c *chat) events(w http.ResponseWriter, req *http.Request) {
 					snap.Queue[i].Images = nil
 				}
 			}
-			if len(snap.Live.Items) > 0 && len(snap.Live.Items[0].Images) > 0 {
-				snap.Live.Items = slices.Clone(snap.Live.Items)
-				b := &snap.Live.Items[0]
-				b.Text = fmt.Sprintf("[%d 张图片] %s", len(b.Images), b.Text)
-				b.Images = nil
+			snap.Live.Items = slices.Clone(snap.Live.Items)
+			for i := range snap.Live.Items {
+				if b := &snap.Live.Items[i]; len(b.Images) > 0 {
+					b.Text = fmt.Sprintf("[%d 张图片] %s", len(b.Images), b.Text)
+					b.Images = nil
+				}
 			}
 			var win int
 			if snap.Live.Model != "" {
 				c.get("window:"+snap.Live.Model, &win)
 			}
-			data, _ := json.Marshal(map[string]any{"run": snap, "seq": seq, "list": list, "window": win, "workspaceRevision": revision})
+			// A duration, because the browser may be on a device with another clock.
+			var elapsed int64
+			if snap.ID != "" {
+				elapsed = time.Now().UnixMilli() - snap.Session.At
+			}
+			data, _ := json.Marshal(map[string]any{"run": snap, "elapsed": elapsed, "seq": seq, "list": list, "window": win, "workspaceRevision": revision})
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil || rc.Flush() != nil {
 				return
 			}

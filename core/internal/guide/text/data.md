@@ -106,7 +106,7 @@ Lite 启动的 Claude 进程会收到 `MOE_CLI`（当前 moe 可执行文件路�
 
 ### 应用内 Ask AI（Lite 工作台）
 
-只在用户主动操作时调用 `moe.chat.compose`（旧名 `moe.chat.request` 是同一函数）。应用提交问题与当时的必要资料，不要把整个题库、凭证或无关个人数据发过去。宿主展示可编辑的确认窗，用户可以选择当前、已有或新建对话和模型。取消不会调用 Claude；确认后忙时排队，回答只显示在 Chat。不要在应用里再实现聊天记录或运行管理。
+只在用户主动操作时调用 `moe.chat.compose`（旧名 `moe.chat.request` 是同一函数）。应用提交问题与当时的必要资料，不要把整个题库、凭证或无关个人数据发过去。宿主展示可编辑的确认窗，用户可以选择当前、已有或新建对话和模型。取消不会调用 Claude；确认后若 Claude 正忙，消息会插入正在进行的任务，回答只显示在 Chat。不要在应用里再实现聊天记录或运行管理。
 
 ```js
 const moe = createClient() // 从 /_moe/client.mjs 导入 createClient

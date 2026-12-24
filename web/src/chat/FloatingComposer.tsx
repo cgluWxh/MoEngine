@@ -483,15 +483,15 @@ function FloatingComposer({
         }
         images={images}
         setImages={setImages}
-        model={model}
-        effort={effort}
+        model={here && host.busy ? host.model : model}
+        effort={here && host.busy ? host.effort : effort}
         setModel={setModel}
         setEffort={setEffort}
         cwd={cwd || ''}
         submit={submit}
         sending={sending}
         disabled={!rec || !cwd || !!invalid || unknown}
-        busy={here ? host.busy || host.paused : other?.running}
+        busy={here ? host.busy : other?.running}
         footer={
           <Targets
             overview={host.overview}
@@ -512,7 +512,7 @@ function FloatingComposer({
             !cwd && '正在确认目标…',
             bind && '绑定此主题',
             size > 16384 && '资料将存为本地附件',
-            here && host.paused && '队列已暂停',
+            here && host.paused && '前面有消息 Claude 还没看到，需在对话中继续发送',
           ]
             .filter(Boolean)
             .join(' · ')}

@@ -28,6 +28,8 @@ export interface Block {
   text: string
   images?: string[]
   at?: string
+  since?: string
+  joined?: boolean // Sent into the turn already running.
 }
 export type ToolTarget = { project: string; name: string; version: string; intent: string }
 export interface Draft {
@@ -93,6 +95,8 @@ export interface ResourceDetails {
   tool?: ToolTarget & { sessions?: string[]; preferred?: string; shared?: boolean }
 }
 export interface Snapshot {
+  elapsed: number
+  started: number // The same moment on this device's clock.
   workspaceRevision: number
   list: number
   seq: number

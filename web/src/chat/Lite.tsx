@@ -201,17 +201,21 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
                       {s.title || '新对话'}
                     </strong>
                     <small>
-                      {s.pendingFork
-                        ? '待发送分支 · '
-                        : s.kind === 'fork'
-                          ? '分支 · '
-                          : s.kind === 'development'
-                            ? '开发 · '
-                            : s.kind === 'discussion'
-                              ? '讨论 · '
-                              : ''}
-                      {s.draft ? '草稿 · ' : ''}
-                      {displayPath(s.cwd || data.directory, data.home)}
+                      <span>
+                        {s.pendingFork
+                          ? '待发送分支 · '
+                          : s.kind === 'fork'
+                            ? '分支 · '
+                            : s.kind === 'development'
+                              ? '开发 · '
+                              : s.kind === 'discussion'
+                                ? '讨论 · '
+                                : ''}
+                        {s.draft ? '草稿 · ' : ''}
+                      </span>
+                      <span className="path">
+                        <bdi dir="ltr">{displayPath(s.cwd || data.directory, data.home)}</bdi>
+                      </span>
                     </small>
                   </button>
                   <div>

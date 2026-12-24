@@ -22,6 +22,9 @@ type Block struct {
 	Kind   string   `json:"kind"`
 	Text   string   `json:"text"`
 	At     string   `json:"at,omitempty"`
+	Since  string   `json:"since,omitempty"`  // Starts a turn nobody typed, at this time.
+	Joined bool     `json:"joined,omitempty"` // Sent into the turn already running.
+	CID    string   `json:"cid,omitempty"`
 	Images []string `json:"images,omitempty"`
 }
 type Session struct {
@@ -110,15 +113,20 @@ func onlyCards(text string) bool {
 }
 
 type record struct {
-	Type, Subtype, Cwd, Timestamp, CustomTitle, AiTitle string
-	IsMeta, IsSidechain, IsCompactSummary               bool
-	Origin                                              *struct{ Kind string }
-	Message                                             struct {
+	Type, Subtype, Cwd, Timestamp, CustomTitle, AiTitle, Entrypoint string
+	IsMeta, IsSidechain, IsCompactSummary                           bool
+	Origin                                                          *struct{ Kind string }
+	Message                                                         struct {
 		Content json.RawMessage
 		Model   string
 		Usage   usage
 	}
-	Content string
+	Content    string
+	Attachment struct {
+		Type, CommandMode string
+		Prompt            json.RawMessage
+		Origin            *struct{ Kind string }
+	}
 }
 
 var command = regexp.MustCompile(`<command-name>([^<]*)</command-name>`)
@@ -136,7 +144,11 @@ func (r record) blocks(images bool) []Block {
 		}
 		return nil
 	}
-	if r.Type != "assistant" && r.Type != "user" {
+	// Claude records a message it read during a turn as an attachment.
+	joined := r.Type == "attachment" && r.Attachment.Type == "queued_command" && r.Attachment.CommandMode == "prompt"
+	if joined {
+		r.Message.Content, r.Origin = r.Attachment.Prompt, r.Attachment.Origin
+	} else if r.Type != "assistant" && r.Type != "user" {
 		return nil
 	}
 	var parts []part
@@ -164,7 +176,7 @@ func (r record) blocks(images bool) []Block {
 	if r.Origin != nil && r.Origin.Kind != "human" {
 		return nil
 	}
-	b := Block{Kind: "user", At: r.Timestamp}
+	b := Block{Kind: "user", At: r.Timestamp, Joined: joined}
 	var text []string
 	for _, p := range parts {
 		switch p.Type {
@@ -198,6 +210,12 @@ func (r record) blocks(images bool) []Block {
 		return nil
 	}
 	return []Block{b}
+}
+
+// A finished background task wakes an idle terminal session for a turn of its
+// own. In print mode the same notice belongs to the turn that is still running.
+func (r record) wakes() bool {
+	return r.Type == "user" && r.Entrypoint == "cli" && !r.IsSidechain && r.Origin != nil && r.Origin.Kind != "human"
 }
 func ImageType(s string) bool {
 	return s == "image/png" || s == "image/jpeg" || s == "image/gif" || s == "image/webp"
@@ -280,6 +298,9 @@ func Read(path string, end int64) (Page, error) {
 					failed[p.ToolID] = true
 				}
 			}
+		}
+		if n := len(page.Items); n > 0 && r.wakes() && page.Items[n-1].Kind != "user" {
+			page.Items[n-1].Since = r.Timestamp
 		}
 		blocks := r.blocks(true)
 		for i := range blocks {

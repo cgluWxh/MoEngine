@@ -196,16 +196,13 @@ func (n *notices) stream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
-func completionStatus(err error, queued bool) string {
+func completionStatus(err error) string {
 	if err == nil {
 		return "任务已完成"
 	}
 	msg := strings.ToLower(err.Error())
 	if strings.Contains(msg, "rate_limit") || strings.Contains(msg, "usage limit") || strings.Contains(msg, "you've hit your limit") {
 		return "额度受限"
-	}
-	if queued {
-		return "任务失败，队列已暂停"
 	}
 	return "任务失败"
 }

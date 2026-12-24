@@ -1,7 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Square, X } from 'lucide-react'
 import type { ComposerHost } from './FloatingComposer'
-import { type ChatClient, type Overview, message, pathTail, preferredModel } from './client'
+import {
+  type Block,
+  type ChatClient,
+  type Overview,
+  message,
+  pathTail,
+  preferredModel,
+} from './client'
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
@@ -75,12 +82,16 @@ export function Conversation({
   const liveStates = useStates(id, allowed)
   const fixed = history?.session.cwd || run?.session.cwd
   const cwd = fixed || draft?.cwd || overview.directory
+  const queue = run?.queue ?? []
+  const busy = !!run?.id,
+    paused = !busy && queue.length > 0
+  // A message joins the running turn, which keeps the settings it began with.
   const model =
-    choice ||
+    (!busy && choice) ||
     history?.last?.model ||
     preferredModel(history?.session.model || session?.model || '') ||
     overview.defaults.model
-  const effort = effortChoice || history?.last?.effort || overview.defaults.effort
+  const effort = (!busy && effortChoice) || history?.last?.effort || overview.defaults.effort
   const used = run?.live.used || page?.used || 0,
     modelWindow = snapshot?.window || history?.window || 0,
     compactWindow = overview.defaults.autoCompact,
@@ -199,16 +210,17 @@ export function Conversation({
     fail('')
     void api.control(id, action, cid).catch((e) => fail(message(e)))
   }
-  const live = run?.live.items ?? []
   const active = run?.id && !run.stopping ? run.live : null
+  let live = run?.live.items ?? []
+  if (active?.activeTool) live = live.slice(0, -1) // Shown as the status instead.
+  // Sent already, though Claude reads them only after the current step.
+  if (busy && queue.length)
+    live = live.concat(queue.map((p): Block => ({ kind: 'user', text: p.text })))
   const output = active?.output ?? 0
   const count = output >= 1000 ? `${(output / 1000).toFixed(1)}k` : output
   const suffix = output ? ` · ${count} ↓` : ''
   const status = run?.stopping ? '正在停止…' : active ? active.status + suffix : ''
-  const queue = run?.queue ?? []
   const title = session?.title || history?.session.title || '新对话'
-  const busy = !!run?.id,
-    paused = !busy && queue.length > 0
   useLayoutEffect(
     () =>
       report(id, { cwd, title, model, effort, busy, paused, offline }, snapshot?.workspaceRevision),
@@ -226,18 +238,19 @@ export function Conversation({
         id={id}
         sent={sent}
         items={page?.items ?? []}
-        live={active?.activeTool ? live.slice(0, -1) : live}
+        live={live}
         before={page?.before ?? 0}
         older={older}
         status={status}
+        started={active ? snapshot?.started : undefined}
         ready={!!history}
       />
       <div className="compose-area z-column">
-        {queue.length > 0 && (
+        {paused && (
           <div className="z-queue">
             <header>
-              {run?.id ? '排队中' : '已暂停'} · {queue.length}
-              {!run?.id && <button onClick={() => control('resume')}>继续队列</button>}
+              Claude 还没看到 · {queue.length}
+              <button onClick={() => control('resume')}>继续发送</button>
             </header>
             {queue.map((p) => (
               <div key={p.cid}>
@@ -332,7 +345,7 @@ export function Conversation({
           {run?.id && (
             <button
               className="z-stop"
-              title="停止当前任务，暂停队列"
+              title="停止当前任务"
               disabled={run.stopping}
               onClick={() => control('stop', run.id)}
             >
