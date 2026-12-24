@@ -306,7 +306,7 @@ const Moe = (() => {
         message = '',
         context = '',
         images = [],
-        target = 'new',
+        target = 'current',
         topic = '',
         title = '',
       } = {}) {

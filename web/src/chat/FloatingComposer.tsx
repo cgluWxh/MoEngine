@@ -65,7 +65,7 @@ function parse(data: unknown): Request | undefined {
     message = '',
     context = '',
     images = [],
-    target = 'new',
+    target = 'current',
     topic = '',
     title = '',
   } = data as Record<string, unknown>

@@ -343,7 +343,7 @@
           type: 'moe.chat.request.v1',
           id: crypto.randomUUID(),
           message: '',
-          target: 'new',
+          target: 'current',
           context,
           shared: snapshot(),
         },

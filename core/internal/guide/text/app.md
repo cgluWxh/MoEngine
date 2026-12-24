@@ -59,6 +59,6 @@ const blob = await new Promise((done) => canvas.toBlob(done))
 await moe.chat.compose({ context: { frequency }, images: [blob] })
 ```
 
-`target` suggests a destination: `current` for the related conversation, `return` for the initiating one, `new` (default) for a new discussion, or `topic` to continue a stable topic within this workspace and app. Use a stable key up to 128 UTF-16 units, not a shuffled index. The user can edit, redirect or cancel before submission.
+`target` suggests a destination: `current` (default) for the related conversation used most recently, `return` for the initiating one, `new` for a separate discussion, or `topic` to continue a stable topic within this workspace and app. Use a stable key up to 128 UTF-16 units, not a shuffled index. The user can edit, redirect or cancel before submission.
 
 The app receives status, not the answer. `accepted` means submitted, not finished. Handle `cancelled`, `busy`, and `unknown`; don't automatically retry uncertain submissions. For `panel_required`, ask the user to open the app in the workspace. Never pass CLI credentials or conversation IDs to page scripts.
