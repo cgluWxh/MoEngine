@@ -65,6 +65,7 @@ body {
   --crepe-color-primary: var(--brand-strong);
   --crepe-color-outline: var(--line-strong);
   --crepe-color-inline-code: var(--ink);
+  --crepe-color-selected: var(--selection-bg);
   --crepe-font-title: var(--moe-sans);
   --crepe-font-default: var(--moe-sans);
   --crepe-font-code: var(--moe-mono);

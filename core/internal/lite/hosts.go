@@ -49,6 +49,14 @@ func (p project) id() string {
 	return fmt.Sprintf("m-%x", sum[:12])
 }
 
+// A single-file app is registered under an ID, so people see its title instead.
+func (p project) label() string {
+	if p.File != "" && p.Title != "" {
+		return p.Title
+	}
+	return p.Name
+}
+
 // Separate origins, same site: Strict app cookies work inside the console iframe.
 func (p project) host() string { return p.id() + "." + host }
 func (p project) root() (string, error) {
@@ -129,6 +137,7 @@ type hosts struct {
 func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.Stores) *hosts {
 	h := &hosts{store: m, stores: stores, console: gate, secret: rand.Text(), projects: map[string]project{}, grants: map[string]*grant{}, api: &moeapi.Handler{KV: moeapi.NewKV(stores), Files: moeapi.NewFiles(stores, 200<<20), Logger: slog.Default()}}
 	m.get("projects", &h.projects)
+	h.nameMaintenance()
 	h.convertPins()
 	h.fileInstance = rand.Text()
 	mux.HandleFunc("GET /api/chat/files", h.nodeFiles)

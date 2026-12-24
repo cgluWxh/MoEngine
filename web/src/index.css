@@ -77,11 +77,6 @@ textarea {
   font: inherit;
 }
 
-::selection {
-  background: var(--selection-bg);
-  color: var(--selection-ink);
-}
-
 /* 弹层动画：radix 在 data-state 变化时等 CSS 动画结束再卸载。 */
 @keyframes fade-in {
   from {

@@ -28,3 +28,6 @@ core/internal/lite/preinstalled/*/web/vendor/
 !core/internal/console/webdist/.gitkeep
 web/node_modules/
 web/.vite/
+
+# 本机私用的部署脚本
+deploy.local.sh

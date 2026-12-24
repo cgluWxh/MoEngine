@@ -1,6 +1,9 @@
 package lite
 
-import "testing"
+import (
+	"database/sql"
+	"testing"
+)
 
 func TestMaintenanceOwnership(t *testing.T) {
 	home := canonicalTempDir(t)
@@ -47,5 +50,43 @@ func TestMaintenanceOwnership(t *testing.T) {
 	}
 	if h.panel(next).ID != "" {
 		t.Fatal("unexpected presentation")
+	}
+}
+
+func TestSingleFileMaintenanceName(t *testing.T) {
+	home := canonicalTempDir(t)
+	db, err := openDB(home + "/lite.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := project{Name: "m-95e2", Stable: "m-95e2", Title: "PID 实验", Dir: home, File: home + "/pid.html"}
+	h := &hosts{store: metadata{db, home}, projects: map[string]project{p.Name: p}}
+	commit(t, db, func(tx *sql.Tx) error { return startMaintenance(tx, p, testID) })
+	title := func() (work, session string) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT w.title,s.title FROM workspaces w JOIN workspace_sessions s ON s.workspace=w.id`).Scan(&work, &session); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	check := func() {
+		t.Helper()
+		if work, session := title(); work != "修改 PID 实验" || session != work {
+			t.Fatal(work, session)
+		}
+	}
+	check()
+	// Titles written before this fix are corrected at startup.
+	for _, table := range []string{"workspaces", "workspace_sessions"} {
+		if _, err = db.Exec(`UPDATE ` + table + ` SET title='修改 m-95e2'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.nameMaintenance()
+	check()
+	info, err := h.maintenanceInfo(p)
+	if err != nil || info.Name != "PID 实验" {
+		t.Fatal(info, err)
 	}
 }

@@ -3,11 +3,12 @@ package lite
 import (
 	"database/sql"
 	"errors"
+	"log/slog"
 	"path/filepath"
 )
 
 type maintenanceTarget struct {
-	Name    string `json:"name"`
+	Name    string `json:"name"` // For display only.
 	Project string `json:"project"`
 	Version string `json:"version"`
 	Intent  string `json:"intent"`
@@ -54,7 +55,7 @@ func (h *hosts) resolveTool(target maintenanceTarget) (project, error) {
 	return p, nil
 }
 func (h *hosts) maintenanceInfo(p project) (maintenanceInfo, error) {
-	info := maintenanceInfo{maintenanceTarget: maintenanceTarget{Name: p.Name, Project: p.id(), Version: referenceVersion(p, presentation{})}}
+	info := maintenanceInfo{maintenanceTarget: maintenanceTarget{Name: p.label(), Project: p.id(), Version: referenceVersion(p, presentation{})}}
 	flags := map[string]string{}
 	h.store.get("flags", &flags)
 	rows, err := h.store.db.Query(`SELECT s.session FROM maintenance m JOIN workspace_sessions s ON s.workspace=m.scope WHERE m.project=? AND m.dir=? AND s.cwd=m.dir ORDER BY m.rowid DESC,s.created DESC`, p.id(), p.Dir)
@@ -85,9 +86,23 @@ func startMaintenance(tx *sql.Tx, p project, id string) error {
 	if active {
 		return errors.New("已有维护对话，请重新打开修改应用入口")
 	}
-	if err = createWork(tx, id, "修改 "+p.Name, p.Dir, "development", "修改 "+p.Name); err != nil {
+	if err = createWork(tx, id, "修改 "+p.label(), p.Dir, "development", "修改 "+p.label()); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`INSERT INTO maintenance(project,dir,scope) VALUES(?,?,?)`, p.id(), p.Dir, id)
 	return err
+}
+
+// Work on single-file apps used to be titled with the registration ID.
+func (h *hosts) nameMaintenance() {
+	for _, p := range h.projects {
+		if p.label() == p.Name {
+			continue
+		}
+		for _, table := range []string{"workspaces", "workspace_sessions"} {
+			if _, err := h.store.db.Exec(`UPDATE `+table+` SET title=? WHERE title=?`, "修改 "+p.label(), "修改 "+p.Name); err != nil {
+				slog.Warn("更新维护对话标题失败", "app", p.Name, "err", err)
+			}
+		}
+	}
 }

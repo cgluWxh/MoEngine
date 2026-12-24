@@ -10,8 +10,11 @@
   --brand: #bd6c8d;
   --brand-strong: #a84f6b;
   --brand-soft: #f8dce5;
-  --selection-bg: #edbed0;
+  /* Visible on --brand-soft as well as on white. */
+  --selection-bg: #e79ab8;
   --selection-ink: #40212f;
+  /* Where the text color stays: PDF pages and code, light or dark. */
+  --selection-overlay: rgb(207 53 113 / 50%);
   --ok: #27825b;
   --ok-soft: #dcf1e6;
   --warn: #a36a16;
@@ -27,4 +30,17 @@
   --moe-lift: 0 2px 4px rgb(var(--shadow-rgb) / 8%), 0 10px 28px rgb(var(--shadow-rgb) / 11%);
   --moe-pop: 0 14px 44px rgb(92 40 56 / 24%);
   --moe-radius: 18px;
+}
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--selection-ink);
+}
+/* CodeMirror text keeps its syntax colors, on a light or dark theme. */
+.cm-content ::selection {
+  background: var(--selection-overlay);
+  color: currentColor;
+}
+.cm-editor .cm-selectionBackground {
+  background: var(--selection-overlay) !important;
 }

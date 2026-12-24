@@ -241,7 +241,7 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 			target, seen := tools[name]
 			if !seen {
 				if p, ok := h.tool(t); ok {
-					target = &maintenanceTarget{Name: p.Name, Project: p.id(), Version: referenceVersion(p, presentation{})}
+					target = &maintenanceTarget{Name: p.label(), Project: p.id(), Version: referenceVersion(p, presentation{})}
 				}
 				tools[name] = target
 			}

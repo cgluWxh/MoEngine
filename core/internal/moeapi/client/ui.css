@@ -14,9 +14,6 @@
     -webkit-font-smoothing: antialiased;
     --gap: clamp(10px, 2.2vw, 18px);
   }
-  ::selection {
-    background: var(--brand-soft);
-  }
   :where(h1, h2, h3, p) {
     margin: 0;
     overflow-wrap: anywhere;
