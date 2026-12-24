@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -68,11 +69,14 @@ func Serve(ctx context.Context, open func(string), options ...string) error {
 	stores := moeapi.NewStores(filepath.Join(dir, "data"))
 	defer stores.Close()
 	gateway := newHosts(metadata{db, home}, gate, mux, stores)
-	if err := gateway.installApps(); err != nil {
-		fmt.Fprintln(os.Stderr, "安装预装应用:", err)
-	}
 	lines := terminal()
-	gateway.bridge, gateway.username = connect(ctx, gateway.store, mux, lines, len(options) > 0)
+	if err := gateway.installApps(askTerminal(ctx, lines), slices.Contains(options, "--update-apps")); err != nil {
+		fmt.Fprintln(os.Stderr, "安装或更新预装应用:", err)
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	gateway.bridge, gateway.username = connect(ctx, gateway.store, mux, lines, slices.Contains(options, "--local"))
 	if ctx.Err() != nil {
 		return nil
 	}

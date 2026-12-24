@@ -93,7 +93,7 @@ moe unhost my-app                             # 参数是清单里的 name；不
 
 预装「文本编辑器」使用 CodeMirror 6，默认支持 `.typ` 语法高亮。普通 UTF-8 文本（含无扩展名，最多 4 MiB）可直接打开，混合行尾仅查看。可用顶栏搜索、跳行、切换软换行，Ctrl/Cmd+S 或保存按钮写回原件。`moe show ./results.typ --state '{"line":132}'` 定位源码行；`--with text-editor` 可显式查看 HTML 源码。Markdown 默认用 Milkdown 阅读和编辑。视口移动约半屏（Markdown 为换到另一章节）、开始有未保存的修改或保存成功后，关联对话的状态卡可附带可见行范围、光标和保存位置等信息，不自动发送正文或调用 AI。光标不代表实际修改位置。编辑器不运行编译命令。
 
-首次启动会把文本编辑器、Markdown 编辑器、图片查看器、音视频播放器和 PDF 阅读器安装到 `~/.moe/preinstalled/<名称>/`。可以自己改，也可以让 AI 直接修改其中的 `web/`，保存手头文档后在工作台刷新应用，无需编译。编辑器的快捷键、主题、补全等集中在 `text-editor/web/extensions.js`，Markdown 编辑器的功能开关、快捷键和语法集中在 `markdown-editor/web/extensions.js`。`moe preinstalled diff text-editor` 与安装时的原版比较，`--stat` 只列文件。再次启动不覆盖个人改动。磁盘文件变化由节点监听并通知编辑器；有未保存内容时先处理冲突，不自动覆盖。
+首次启动会把文本编辑器、Markdown 编辑器、图片查看器、音视频播放器和 PDF 阅读器安装到 `~/.moe/preinstalled/<名称>/`。可以自己改，也可以让 AI 直接修改其中的 `web/`，保存手头文档后在工作台刷新应用，无需编译。编辑器的快捷键、主题、补全等集中在 `text-editor/web/extensions.js`，Markdown 编辑器的功能开关、快捷键和语法集中在 `markdown-editor/web/extensions.js`。`moe preinstalled diff text-editor` 与安装时的原版比较，`--stat` 只列文件。`moe` 更新后再次启动时，没改过的预装应用自动换成新版；改过的会在终端询问，默认保留你的版本，输入 `y` 才覆盖，原文件先备份到 `~/.moe/preinstalled-backup/`。同一个新版只问一次，想重新选择时运行 `moe zergit --update-apps`。已删除或 `unhost` 的不会恢复。磁盘文件变化由节点监听并通知编辑器；有未保存内容时先处理冲突，不自动覆盖。
 
 `moe show notes.md` 用预装的 Markdown 编辑器（`markdown-editor`）打开文档，也支持 `.markdown`；加 `--with text-editor` 查看源码。标签、工作区关联和历史记录属于文件，不属于编辑器。
 

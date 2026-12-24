@@ -33,7 +33,7 @@ func TestPreinstalledTextApp(t *testing.T) {
 		err := h.installApp(name, fstest.MapFS{
 			"moe.yaml":       {Data: []byte("name: " + name + "\nstatic: web\nopen: text\n")},
 			"web/index.html": {Data: []byte("original")},
-		})
+		}, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,18 +133,18 @@ func TestPreinstalledViewers(t *testing.T) {
 		}
 	}
 	for kind, name := range openKinds {
-		if err := h.installApp(name, app(name, kind)); err != nil {
+		if err := h.installApp(name, app(name, kind), nil, false); err != nil {
 			t.Fatal(err)
 		}
 		if h.show(testID, name) == nil {
 			t.Fatal("opened without a file:", name)
 		}
 	}
-	if err := h.installApp("my-pdf", app("my-pdf", "pdf")); err != nil {
+	if err := h.installApp("my-pdf", app("my-pdf", "pdf"), nil, false); err != nil {
 		t.Fatal(err)
 	}
 	// A Markdown file opens with a Markdown or a text app, and reopens the same.
-	if err := h.installApp("my-md", app("my-md", "markdown")); err != nil {
+	if err := h.installApp("my-md", app("my-md", "markdown"), nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "d.md"), []byte("# x"), 0600); err != nil {
@@ -253,5 +253,105 @@ func TestWatchDocumentReplacement(t *testing.T) {
 	release()
 	if len(watches.dirs) != 0 || len(other) != 0 {
 		t.Fatal("leaked watch or cross-file notification")
+	}
+}
+
+func TestPreinstalledUpdate(t *testing.T) {
+	home := canonicalTempDir(t)
+	db, err := openDB(filepath.Join(home, "lite.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	stores := moeapi.NewStores(home)
+	defer stores.Close()
+	h := newHosts(metadata{db, home}, nil, http.NewServeMux(), stores)
+	release := func(title string, files ...string) fstest.MapFS {
+		out := fstest.MapFS{"moe.yaml": {Data: []byte("name: demo\ntitle: " + title + "\nstatic: web\n")}, "web/index.html": {Data: []byte(title)}}
+		for _, f := range files {
+			out[f] = &fstest.MapFile{Data: []byte(title)}
+		}
+		return out
+	}
+	asked := 0
+	answer := func(yes, answered bool) asker {
+		return func(string) (bool, bool) { asked++; return yes, answered }
+	}
+	install := func(src fs.FS, ask asker, again bool, questions int) {
+		t.Helper()
+		asked = 0
+		if err := h.installApp("demo", src, ask, again); err != nil || asked != questions {
+			t.Fatal(asked, err)
+		}
+	}
+	dir := filepath.Join(home, ".moe", "preinstalled", "demo")
+	check := func(want map[string]string) {
+		t.Helper()
+		files, err := AppFiles(os.DirFS(dir))
+		if err != nil || len(files) != len(want)+1 { // moe.yaml
+			t.Fatal(files, err)
+		}
+		for f, text := range want {
+			if data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f))); err != nil || string(data) != text {
+				t.Fatal(f, string(data), err)
+			}
+		}
+	}
+	edit := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install(release("v1", "web/old.js"), nil, false, 0)
+	id := h.projects["demo"].id()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	edit(".git/HEAD", "mine")
+
+	// Untouched: files change, come and go; identity and the user's .git stay.
+	install(release("v2", "web/sub/new.js"), answer(false, true), false, 0)
+	check(map[string]string{"web/index.html": "v2", "web/sub/new.js": "v2"})
+	if p := h.projects["demo"]; p.id() != id || p.Title != "v2" {
+		t.Fatal(p)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, ".git", "HEAD")); string(data) != "mine" {
+		t.Fatal("touched .git")
+	}
+
+	// Interrupted half way: files of either release are not edits.
+	edit("web/index.html", "v3")
+	install(release("v3"), answer(false, true), false, 0)
+	check(map[string]string{"web/index.html": "v3"})
+
+	// Edited: kept unless the user agrees, and asked once per release.
+	edit("web/index.html", "mine")
+	edit("web/extra.js", "mine")
+	mine := map[string]string{"web/index.html": "mine", "web/extra.js": "mine"}
+	install(release("v3"), answer(true, true), false, 0) // Nothing newer.
+	install(release("v4"), nil, false, 0)
+	install(release("v4"), answer(false, false), false, 1) // Nobody there: not remembered.
+	install(release("v4"), answer(false, true), false, 1)
+	install(release("v4"), answer(true, true), false, 0)
+	check(mine)
+	install(release("v5"), answer(false, true), false, 1)
+	check(mine)
+	install(release("v5"), answer(true, true), true, 1)
+	check(map[string]string{"web/index.html": "v5"})
+	backups, err := filepath.Glob(filepath.Join(home, ".moe", "preinstalled-backup", "demo-*", "web", "extra.js"))
+	if err != nil || len(backups) != 1 {
+		t.Fatal(backups, err)
+	}
+	install(release("v5"), answer(true, true), true, 0)
+
+	// Unregistered by the user: left alone even though its files are still here.
+	if err := h.update(h.projects["demo"], true); err != nil {
+		t.Fatal(err)
+	}
+	install(release("v6"), answer(true, true), true, 0)
+	check(map[string]string{"web/index.html": "v5"})
+	if left, _ := filepath.Glob(filepath.Join(home, ".moe", "preinstalled-base", ".base-*")); len(left) != 0 {
+		t.Fatal(left)
 	}
 }

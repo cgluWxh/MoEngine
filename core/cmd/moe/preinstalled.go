@@ -2,7 +2,6 @@ package main
 
 import (
 	"archive/zip"
-	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"moengine/core/internal/lite"
 	"moengine/core/internal/manifest"
 )
 
@@ -65,45 +65,12 @@ func runPreinstalled(args []string, out io.Writer) error {
 	return diffApp(out, base, local.FS(), *stat)
 }
 
-func appFiles(tree fs.FS) (map[string][32]byte, error) {
-	files := make(map[string][32]byte)
-	err := fs.WalkDir(tree, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Name() == ".git" {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return fmt.Errorf("unsupported app file: %s", path)
-		}
-		f, err := tree.Open(path)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			return err
-		}
-		files[path] = [32]byte(h.Sum(nil))
-		return nil
-	})
-	return files, err
-}
-
 func diffApp(out io.Writer, base, local fs.FS, stat bool) error {
-	before, err := appFiles(base)
+	before, err := lite.AppFiles(base)
 	if err != nil {
 		return err
 	}
-	after, err := appFiles(local)
+	after, err := lite.AppFiles(local)
 	if err != nil {
 		return err
 	}

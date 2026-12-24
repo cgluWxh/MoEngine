@@ -1,7 +1,6 @@
 package lite
 
 import (
-	"archive/zip"
 	"embed"
 	"errors"
 	"fmt"
@@ -28,7 +27,7 @@ func (h *hosts) opener(name string) (handler, editor string) {
 	return name, ""
 }
 
-func (h *hosts) installApps() error {
+func (h *hosts) installApps(ask asker, askAgain bool) error {
 	var failed error
 	for name, vendor := range bundledVendor {
 		src, err := fs.Sub(bundledApps, "preinstalled/"+name)
@@ -38,7 +37,7 @@ func (h *hosts) installApps() error {
 			}
 		}
 		if err == nil {
-			err = h.installApp(name, src)
+			err = h.installApp(name, src, ask, askAgain)
 		}
 		if err != nil {
 			failed = errors.Join(failed, fmt.Errorf("%s: %w", name, err))
@@ -47,14 +46,14 @@ func (h *hosts) installApps() error {
 	return failed
 }
 
-// A baseline is also the first-install marker. Never overwrite a working copy
-// or silently recreate an app the user has removed.
-func (h *hosts) installApp(name string, src fs.FS) error {
+// A baseline is also the first-install marker: from then on the app is only
+// updated, never recreated after the user removed it.
+func (h *hosts) installApp(name string, src fs.FS, ask asker, askAgain bool) error {
 	root := filepath.Join(h.store.home, ".moe")
 	dir := filepath.Join(root, "preinstalled", name)
 	baseline := filepath.Join(root, "preinstalled-base", name+".zip")
 	if _, err := os.Lstat(baseline); err == nil {
-		return nil
+		return h.updateApp(name, src, ask, askAgain)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -80,15 +79,11 @@ func (h *hosts) installApp(name string, src fs.FS) error {
 	if err := os.CopyFS(staging, src); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(baseline), ".base-")
+	fresh, err := writeBaseline(filepath.Dir(baseline), src)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	archive := zip.NewWriter(f)
-	if err := errors.Join(archive.AddFS(src), archive.Close(), f.Close()); err != nil {
-		return err
-	}
+	defer os.Remove(fresh)
 	if err := os.Rename(staging, dir); err != nil {
 		return err
 	}
@@ -97,7 +92,7 @@ func (h *hosts) installApp(name string, src fs.FS) error {
 		err = fmt.Errorf("预装应用名称不匹配: %s", p.Name)
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), baseline)
+		err = os.Rename(fresh, baseline)
 	}
 	if err == nil {
 		if err = h.update(p, false); err == nil {

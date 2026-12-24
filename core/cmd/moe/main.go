@@ -84,6 +84,7 @@ const usage = `moe — MoEngine local workbench
 
 Workspace
   moe zergit [--local]              open workbench or force local only
+  moe zergit --update-apps          ask again about newer versions of preinstalled apps you changed
   moe zergit --revoke-core          revoke Core access
   moe zergit --revoke-devices       forget all remote device pairings
   moe host [dir] [--show]         register a static project and optionally show it in Chat
@@ -136,8 +137,11 @@ func run(args []string) error {
 	}
 	switch args[0] {
 	case "zergit":
-		if len(args) > 2 || len(args) == 2 && args[1] != "--local" && args[1] != "--revoke-core" && args[1] != "--revoke-devices" {
-			return errors.New("usage: moe zergit [--local|--revoke-core|--revoke-devices]")
+		revoke := len(args) == 2 && (args[1] == "--revoke-core" || args[1] == "--revoke-devices")
+		for _, arg := range args[1:] {
+			if !revoke && arg != "--local" && arg != "--update-apps" {
+				return errors.New("usage: moe zergit [--local] [--update-apps] | --revoke-core | --revoke-devices")
+			}
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
