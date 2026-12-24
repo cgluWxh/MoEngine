@@ -135,12 +135,6 @@ button.pdf-dismiss:hover:not(:disabled) {
   user-select: none;
   -webkit-user-select: none;
 }
-.pdf-region {
-  position: absolute;
-  pointer-events: none;
-  border: 2px solid #3686e6;
-  background: #3686e622;
-}
 @container (max-width: 420px) {
   .pdf-reader .pdf-controls {
     gap: 1px;

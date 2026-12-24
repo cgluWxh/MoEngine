@@ -45,7 +45,7 @@ export default [
     rules: { 'no-unused-vars': 'warn' },
   },
   {
-    files: ['core/internal/lite/preinstalled/*/web/*.js'],
+    files: ['core/internal/lite/preinstalled/*/web/*.js', 'core/internal/moeapi/client/region.js'],
     languageOptions: { sourceType: 'module' },
   },
 ]

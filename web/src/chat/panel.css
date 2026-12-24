@@ -90,8 +90,9 @@
 .panel-divider {
   position: absolute;
   z-index: 3;
-  inset: 0 calc(var(--panel-width) - 6px) 0 auto;
-  width: 12px;
+  inset: calc(50% - 18px) calc(var(--panel-width) - 8px) auto auto;
+  width: 16px;
+  height: 36px;
   touch-action: none;
   cursor: col-resize;
   display: grid;
@@ -103,7 +104,6 @@
   padding: 6px 0;
   height: 36px;
   border-radius: 8px;
-  transform: translateX(-2px);
 }
 .panel-divider:hover svg,
 .panel-divider:focus-visible svg {

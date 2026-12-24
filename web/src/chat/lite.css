@@ -49,6 +49,11 @@
     width: 8px;
     height: 8px;
   }
+  @media (min-width: 761px) {
+    .zergit .messages::-webkit-scrollbar {
+      width: 12px;
+    }
+  }
   .zergit ::-webkit-scrollbar-button {
     display: none;
     width: 0;

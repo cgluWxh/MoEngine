@@ -12,6 +12,9 @@ import (
 //go:embed client/client.js
 var clientSource []byte
 
+//go:embed client/region.js
+var regionSource []byte
+
 //go:embed client/theme.css
 var themeSource []byte
 
@@ -31,6 +34,7 @@ func newAsset(body []byte) asset {
 var (
 	scriptAsset = newAsset(append(bytes.Clone(clientSource), "\nglobalThis.Moe = Moe;\n"...))
 	moduleAsset = newAsset(append(bytes.Clone(clientSource), "\nexport default Moe;\nexport const { createClient, ssoLogin, gmFetch, MoeError } = Moe;\n"...))
+	regionAsset = newAsset(regionSource)
 	themeAsset  = newAsset(themeSource)
 	uiAsset     = newAsset(append(bytes.Clone(themeSource), uiSource...))
 )
@@ -51,7 +55,7 @@ func SDKSource(name string) (string, bool) {
 // IsClientPath 报告 path 是否是浏览器客户端。客户端不需要登录也能下载。
 func IsClientPath(path string) bool {
 	switch path {
-	case "/_moe/client.js", "/_moe/client.mjs", "/_moe/theme.css", "/_moe/ui.css":
+	case "/_moe/client.js", "/_moe/client.mjs", "/_moe/region.mjs", "/_moe/theme.css", "/_moe/ui.css":
 		return true
 	}
 	return false
@@ -64,6 +68,8 @@ func ServeClient(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/_moe/client.mjs":
 		a = moduleAsset
+	case "/_moe/region.mjs":
+		a = regionAsset
 	case "/_moe/theme.css":
 		a, kind = themeAsset, "text/css; charset=utf-8"
 	case "/_moe/ui.css":

@@ -13,11 +13,14 @@
         /\b(?:bearer\s+|(?:token|ticket|password|secret|api[_-]?key|authorization)\s*[:=]\s*)[^\s,;]+/gi,
         '[redacted]',
       )
+  // The browser postponed a size notification to the next frame. Nothing failed.
+  const benign = /^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/
   let start = Date.now(),
     count = 0
   function report(message, stack = '', at = '') {
     if (navigator.onLine === false && /fetch|network|load failed/i.test(message)) return
-    if (!message || network.test(message) || message === 'Script error.') return
+    if (!message || network.test(message) || benign.test(message) || message === 'Script error.')
+      return
     if (Date.now() - start > 10000) {
       start = Date.now()
       count = 0

@@ -1,6 +1,6 @@
 import { createClient } from '/_moe/client.mjs'
+import { createRegion } from '/_moe/region.mjs'
 import { getDocument, GlobalWorkerOptions, TextLayer } from './vendor/pdf.min.mjs'
-import { createRegion, picture } from './region.js'
 import { createSearch } from './search.js'
 import { createThumbs } from './thumbs.js'
 import { createZoom } from './zoom.js'
@@ -376,28 +376,59 @@ moe.chat.selection('.pdf-scroll', (range, text) => {
 })
 // A boxed part of a page goes to the composer as a picture. Nothing is sent
 // until the person confirms there.
-const region = createRegion(
-  scroll,
-  async (part) => {
+const region = createRegion({
+  area: scroll,
+  surfaceAt(e) {
+    const sheet = e.target.closest('.pdf-sheet')
+    if (!sheet) return
+    const { width: w, height: h } = sheet.getBoundingClientRect()
+    const width = 1000, // Any unit works: the page is drawn again from the PDF.
+      height = (width * h) / w
+    const n = Number(sheet.dataset.page),
+      pdf = reader.pdf
+    return {
+      page: n,
+      width,
+      height,
+      frame: { x: 0, y: 0, width, height },
+      limit: 3.6,
+      native: 0,
+      rect: () => sheet.getBoundingClientRect(),
+      // Small print stays sharp at any zoom.
+      async draw(canvas, crop, scale) {
+        const page = await pdf.getPage(n)
+        const viewport = page.getViewport({
+          scale: (scale * width) / page.getViewport({ scale: 1 }).width,
+          offsetX: -crop.x * scale,
+          offsetY: -crop.y * scale,
+        })
+        await page.render({ canvas, viewport }).promise
+      },
+    }
+  },
+  async done({ surface, box, capture }) {
+    const { page, width, height } = surface
     const percent = (value) => Math.round(value * 100) + '%'
     try {
+      const { images, note } = await capture()
       const { status } = await moe.chat.compose({
-        context: `${file.path}，第 ${part.page} 页，框选区域：左 ${percent(part.x)}，上 ${percent(part.y)}，宽 ${percent(part.width)}，高 ${percent(part.height)}`,
-        images: [await picture(reader.pdf, part)],
+        context: `${file.path}，第 ${page} 页，框选区域：左 ${percent(box.x / width)}，上 ${percent(box.y / height)}，宽 ${percent(box.width / width)}，高 ${percent(box.height / height)}\n${note}`,
+        images,
         target: 'current',
-        title: `第 ${part.page} 页`,
+        title: `第 ${page} 页`,
       })
       el('message').textContent = status === 'busy' ? '请先处理已打开的提问窗口，再重新框选' : ''
     } catch (error) {
       el('message').textContent = error.message
     }
   },
-  (on) => {
+  changed(on) {
+    scroll.classList.toggle('pdf-picking', on)
     el('region').ariaPressed = String(on)
     if (on) getSelection()?.removeAllRanges()
     if (on && el('hand').ariaPressed === 'true') el('hand').click()
   },
-)
+})
 
 // ---- Controls ----
 el('previous').onclick = () => jump(reader.page - 1)
