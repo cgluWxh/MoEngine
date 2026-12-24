@@ -183,7 +183,15 @@
   padding: 4px;
   z-index: 65;
 }
-.quote-popup > div {
+.zergit .quote-popup .moe-select {
+  max-width: min(180px, 40vw);
+  font-size: 13px;
+}
+.zergit .quote-reply .moe-select {
+  max-width: 100%;
+  margin-bottom: 4px;
+}
+.quote-reply {
   padding: 8px;
   width: min(320px, 90vw);
   max-height: calc(50dvh - 16px);
@@ -287,7 +295,7 @@
     height: fit-content;
     margin-bottom: max(8px, env(safe-area-inset-bottom));
   }
-  .quote-popup > div {
+  .quote-reply {
     max-height: calc(var(--work-height, 100dvh) - 28px);
   }
   .quote-popup textarea,

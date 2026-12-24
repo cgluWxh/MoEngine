@@ -11,17 +11,16 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { requestChatPermission, showHostedNotice } from './chatNotices'
-import type { Entry, Scene } from './Launcher'
+import type { NodeApp, Scene } from './launcher'
 import { browserPermissions } from './browserPermissions'
 import { signChallenge } from './deviceKey'
 
 const local = 'http://hosted.localhost:4533'
 const base = '/api/v1/workbench/'
-type NodeInfo = { id: string; origin: string; name: string; apps: Entry[] | null }
+type NodeInfo = { id: string; origin: string; name: string; apps: NodeApp[] | null }
 type Command = {
-  type: 'open' | 'pin' | 'chat' | 'preferences' | 'noticeOpen' | 'files' | 'download'
+  type: 'open' | 'chat' | 'apps' | 'preferences' | 'noticeOpen'
   id?: string
-  favorite?: boolean
 }
 type Link = {
   node: NodeInfo
@@ -39,25 +38,25 @@ function NodeFrame({
   link,
   visible,
   onScene,
-  onMenu,
-  onHistory,
+  onOutdated,
+  onUnpin,
+  onOpen,
   onFailure,
   onRecover,
   onPair,
   onCancel,
-  onPinError,
   onNotice,
 }: {
   link: Link
   visible: boolean
   onScene: (scene: Scene) => void
-  onMenu: (view: number) => void
-  onHistory: (items: Entry[]) => void
+  onOutdated: () => void
+  onUnpin: (app: string) => void
+  onOpen: (app: string, node: string) => void
   onFailure: (expired?: boolean) => void
   onRecover: () => void
   onPair: () => void
   onCancel: () => void
-  onPinError: () => void
   onNotice: (id: string) => void
 }) {
   const receive = useEffectEvent((m: Record<string, unknown>) => {
@@ -81,10 +80,14 @@ function NodeFrame({
         onScene(m.scene as Scene)
         break
       case 'moe.launcher':
-        onMenu(m.pinned ? 0 : 1)
+        // Older machines leave the library to Core.
+        onOutdated()
         break
-      case 'moe.records':
-        onHistory(m.items as Entry[])
+      case 'moe.unpin':
+        onUnpin(String(m.id))
+        break
+      case 'moe.openOn':
+        onOpen(String(m.id), String(m.node))
         break
       case 'moe.pairing':
         onPair()
@@ -100,9 +103,6 @@ function NodeFrame({
         break
       case 'moe.failed':
         onFailure()
-        break
-      case 'moe.pinFailed':
-        onPinError()
         break
     }
   })
@@ -190,8 +190,8 @@ function NodeFrame({
 export function useNodes(
   work: boolean,
   go: () => void,
-  menu: (v?: number) => void,
   report: (msg: string) => void,
+  unpin: (app: string) => void,
 ) {
   const status = useQuery({
     queryKey: ['local-status'],
@@ -205,7 +205,6 @@ export function useNodes(
   const [resume, setResume] = useState('')
   const [next, setNext] = useState<Link>()
   const [scene, setScene] = useState<Scene>()
-  const [records, setRecords] = useState<Entry[]>([])
   const [pairing, pair] = useState(false)
   const [failed, fail] = useState(false)
   const [chooser, choose] = useState(false)
@@ -283,7 +282,6 @@ export function useNodes(
     }
     setResume('')
     choose(false)
-    menu(undefined)
     fail(false)
     pair(false)
     setNext({ node: n, origin, frame: createRef(), key: crypto.randomUUID(), command })
@@ -322,20 +320,16 @@ export function useNodes(
       connect(n, command)
       return
     }
-    if (command.type !== 'pin') {
-      menu(undefined)
-      go()
-    }
-    send(command.type, { id: command.id, favorite: command.favorite })
+    go()
+    send(command.type, { id: command.id })
   }
-  const apps = nodes.flatMap((n) =>
-    (current?.node.id === n.id && scene ? scene.apps : (n.apps ?? [])).map((a) => ({
-      id: a.id,
-      title: a.title,
-      favorite: a.favorite,
-      node: n.id,
-      source: label(n),
-    })),
+  // The connected machine shows its own pins itself.
+  const others = nodes.flatMap((n) =>
+    n.id === current?.node.id
+      ? []
+      : (n.apps ?? [])
+          .filter((a) => a.favorite)
+          .map((a) => ({ id: a.id, title: a.title, node: n.id, source: label(n) })),
   )
   function cancel() {
     pair(false)
@@ -375,28 +369,26 @@ export function useNodes(
                 if (link === next) {
                   setCurrent(link)
                   setNext(undefined)
-                  setRecords([])
                   fail(false)
                   pair(false)
                   localStorage.setItem('moe.lastNode', link.node.id)
                   const cmd = link.command
-                  if (cmd) post(link, cmd.type, { id: cmd.id, favorite: cmd.favorite })
+                  if (cmd) post(link, cmd.type, { id: cmd.id })
                 }
                 setScene(info)
               }}
-              onMenu={menu}
-              onHistory={setRecords}
+              onOutdated={() => report('这台电脑上的 moe 版本较旧，更新并重启后才能打开资源库')}
+              onUnpin={unpin}
+              onOpen={(id, node) => act({ type: 'open', id }, node)}
               onPair={() => pair(true)}
               onCancel={cancel}
               onNotice={(id) => act({ type: 'noticeOpen', id }, link.node.id)}
-              onPinError={() => report('固定失败，请重试')}
               onRecover={() => {
                 if (link === current && !next) fail(false)
               }}
               onFailure={(expired) => {
                 if (expired && link === current) {
                   setScene(undefined)
-                  setRecords([])
                   setCurrent(undefined)
                   if (!next) {
                     fail(true)
@@ -426,14 +418,13 @@ export function useNodes(
   return {
     frames,
     scene,
-    apps,
+    others,
     nodes,
     label,
     near,
     current,
     next,
     send,
-    records,
     act,
     failed,
     retry,

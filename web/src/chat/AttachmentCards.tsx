@@ -16,6 +16,7 @@ import { Code } from './Code'
 import { isSendKey } from './sendKey'
 import { clearSelection, readSelection } from './shared'
 import { message } from './client'
+import { Select } from '@/ui/Select'
 import { toast } from '@/ui/toast'
 import { chatMarkdown, copyChatSelection } from './selectionMarkdown'
 import './composer.css'
@@ -305,7 +306,8 @@ export function QuoteLayer({
       if (!editing) set((old) => (old?.frame ? old : undefined))
     }
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape') set(undefined)
+      // The target menu closes first.
+      if (e.key === 'Escape' && !e.defaultPrevented) set(undefined)
     }
     document.addEventListener('copy', copyChatSelection)
     document.addEventListener('selectionchange', select)
@@ -352,17 +354,12 @@ export function QuoteLayer({
     slots.floating && slots.focus === 'floating' ? (
       <small>浮窗</small>
     ) : selection?.target !== undefined ? (
-      <select
-        aria-label="发送到"
+      <Select
+        label="发送到"
         value={selection.target}
-        onChange={(e) => set({ ...selection, target: e.target.value })}
-      >
-        {selection.options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+        options={selection.options}
+        onChange={(target) => set({ ...selection, target })}
+      />
     ) : null
   return (
     <Quotes.Provider value={slots}>
@@ -375,7 +372,7 @@ export function QuoteLayer({
           onPointerDown={() => (held.current = true)}
         >
           {editing ? (
-            <div>
+            <div className="quote-reply">
               <small>{selection.text.slice(0, 70)}</small>
               <textarea
                 autoFocus

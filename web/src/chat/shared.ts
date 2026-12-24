@@ -10,6 +10,7 @@ export type Snapshot = {
   fields?: string
   active?: boolean
   activeAtQuery?: boolean
+  brief?: boolean // Named, but its state has nothing new for this conversation.
   page: string
   instance: string
   version: number
@@ -35,6 +36,8 @@ type Frame = {
   origin: string
   version: number
   seen: Map<string, number>
+  given: Set<string> // Conversations that have received a snapshot.
+  dismissed: Set<string> // Conversations that removed it while it stayed selected.
 }
 type Reply = {
   controlVersion?: number
@@ -147,8 +150,11 @@ export function useSharedFrame(
           origin,
           version: 0,
           seen: new Map(),
+          given: new Set(),
+          dismissed: new Set(),
         }
         frames.set(frame.instance, frame)
+        emit()
         return
       }
       if (!frame || frame.instance !== m.instance) return
@@ -156,9 +162,8 @@ export function useSharedFrame(
         frame.registered = true
         frame.initialized = m.applied === true
         if (m.refresh && !frame.initialized) toast('应用已刷新，但新版未接受预设状态')
+        emit()
       }
-      // The browser vouches for a recent real gesture somewhere on this page.
-      if (m.op === 'attend' && navigator.userActivation?.isActive !== false) attend(resource)
       if (m.op === 'loaded') {
         frame.loaded = Date.now()
         if (reloaded && (frame.script || frame.registered)) {
@@ -221,24 +226,39 @@ export function beginDiscussion(resource?: string) {
 export function pendingReload(f: Frame, session: string) {
   return !!f.reloaded && !f.seen.has(session)
 }
+export function hasNews(f: Frame, session: string) {
+  return pendingReload(f, session) || f.version > (f.seen.get(session) ?? 0)
+}
+// What the next message carries: related apps with something new, and always the
+// active resource, so "here" has a meaning even when nothing changed.
 export function useStates(id: string, allowed: ReadonlySet<string>) {
   useSyncExternalStore(subscribe, getRevision)
+  const active = activeResource(allowed)
   return Array.from(frames.values()).filter(
-    (f) => allowed.has(f.resource) && (pendingReload(f, id) || f.version > (f.seen.get(id) ?? 0)),
+    (f) =>
+      allowed.has(f.resource) &&
+      (hasNews(f, id) ||
+        (f.resource === active && (f.registered || f.script) && !f.dismissed.has(id))),
   )
 }
-export function consume(session: string, states: Pick<Snapshot, 'instance' | 'version'>[]) {
+export function consume(
+  session: string,
+  states: Pick<Snapshot, 'instance' | 'version'>[],
+  delivered = true,
+) {
   for (const s of states) {
     const frame = frames.get(s.instance)
     if (!frame) continue
     frame.version = Math.max(frame.version, s.version)
     frame.seen.set(session, Math.max(frame.seen.get(session) ?? 0, s.version))
+    if (delivered) frame.given.add(session)
   }
   emit()
 }
 export async function ignore(session: string, f: Frame) {
   const { version } = f.script && !f.registered ? f : await call(f, 'ignore')
-  consume(session, [{ instance: f.instance, version }])
+  f.dismissed.add(session)
+  consume(session, [{ instance: f.instance, version }], false)
 }
 export function frozen(resource: string, data: unknown): Snapshot | undefined {
   if (!data || typeof data !== 'object') return
@@ -262,24 +282,19 @@ export function frozen(resource: string, data: unknown): Snapshot | undefined {
     json: m.json,
   }
 }
-// Where the person's attention last was, most recent first. Switching to chat,
-// covering or moving a view does not change it; an app or Agent update is not
-// attention. Where things are laid out is the person's business and stays here.
-let attended: string[] = []
-const watchers = new Set<(resource: string) => void>()
-export function attend(resource: string) {
-  attended = [resource, ...attended.filter((r) => r !== resource)]
-  watchers.forEach((fn) => fn(resource))
+// The resource tab selected on each side, focused side first. Only tabs decide
+// what is active, never what happens inside a page. On a phone the chat in front
+// covers the resource side without changing what is selected there.
+let selected: string[] = []
+export function setSelected(next: string[]) {
+  if (next.join('\n') === selected.join('\n')) return
+  // Coming back to a resource is a fresh reason to mention it.
+  for (const f of frames.values())
+    if (next.includes(f.resource) && !selected.includes(f.resource)) f.dismissed.clear()
+  selected = next
+  emit()
 }
-export function onAttend(fn: (resource: string) => void) {
-  watchers.add(fn)
-  return () => {
-    watchers.delete(fn)
-  }
-}
-export function retainAttention(open: string[]) {
-  attended = attended.filter((r) => open.includes(r))
-}
+const activeResource = (allowed: ReadonlySet<string>) => selected.find((r) => allowed.has(r))
 // Capture once, before any asynchronous iframe replies. Never trust app-provided
 // flags. A conversation only learns about resources it is related to.
 export function readResources(
@@ -288,11 +303,13 @@ export function readResources(
   context = false,
   session = '',
 ) {
-  const resource = attended.find((r) => allowed.has(r))
+  const resource = activeResource(allowed)
   return Promise.allSettled(
     targets.map(async (f) => {
+      const brief = !context && !!session && !hasNews(f, session) && f.given.has(session)
       const state = await readState(f)
       if (session && pendingReload(f, session)) state.reloaded = true
+      if (brief) state.brief = true
       if (resource && resource === f.resource) {
         if (context) state.activeAtQuery = true
         else state.active = true

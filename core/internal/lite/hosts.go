@@ -129,17 +129,7 @@ type hosts struct {
 func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.Stores) *hosts {
 	h := &hosts{store: m, stores: stores, console: gate, secret: rand.Text(), projects: map[string]project{}, grants: map[string]*grant{}, api: &moeapi.Handler{KV: moeapi.NewKV(stores), Files: moeapi.NewFiles(stores, 200<<20), Logger: slog.Default()}}
 	m.get("projects", &h.projects)
-	var favorites map[string]bool
-	m.get("favoriteApps", &favorites)
-	if favorites == nil {
-		favorites = map[string]bool{}
-		for _, p := range h.projects {
-			favorites[p.id()] = true
-		}
-		if err := m.put("favoriteApps", favorites); err != nil {
-			slog.Warn("初始化应用收藏失败", "error", err)
-		}
-	}
+	h.convertPins()
 	h.fileInstance = rand.Text()
 	mux.HandleFunc("GET /api/chat/files", h.nodeFiles)
 	mux.HandleFunc("POST /api/chat/files/probe", h.probeText)
@@ -152,7 +142,7 @@ func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.St
 	mux.HandleFunc("GET /api/lite/resources/{id}", h.resourceDetails)
 	mux.HandleFunc("GET /api/lite/apps", h.list)
 	mux.HandleFunc("GET /api/lite/library", h.library)
-	mux.HandleFunc("PUT /api/lite/apps/{name}/favorite", h.favoriteApp)
+	mux.HandleFunc("PUT /api/lite/resources/{id}/pin", h.pinResource)
 	mux.HandleFunc("POST /api/lite/resource-description", func(w http.ResponseWriter, r *http.Request) { h.describe(w, r, false) })
 	mux.HandleFunc("POST /api/lite/apps/{name}/open", h.launch)
 	return h
@@ -262,39 +252,6 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 		h.revision++
 	}
 	return err
-}
-func (h *hosts) favoriteApp(w http.ResponseWriter, r *http.Request) {
-	var q struct {
-		ProjectID string
-		Favorite  *bool
-	}
-	if !decode(w, r, &q) {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	p, ok := h.projects[r.PathValue("name")]
-	if !ok || p.id() != q.ProjectID {
-		commandError(w, "应用登记已变化，请重新打开列表", 409)
-		return
-	}
-	if q.Favorite == nil {
-		commandError(w, "缺少收藏状态", 400)
-		return
-	}
-	favorites := map[string]bool{}
-	h.store.get("favoriteApps", &favorites)
-	if *q.Favorite {
-		favorites[p.id()] = true
-	} else {
-		delete(favorites, p.id())
-	}
-	if err := h.store.put("favoriteApps", favorites); err != nil {
-		commandError(w, "保存收藏状态失败", 500)
-		return
-	}
-	h.revision++
-	w.WriteHeader(http.StatusNoContent)
 }
 func (h *hosts) list(w http.ResponseWriter, _ *http.Request) {
 	h.mu.Lock()

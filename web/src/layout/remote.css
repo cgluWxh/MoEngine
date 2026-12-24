@@ -32,8 +32,7 @@
   font-weight: 400;
   cursor: pointer;
 }
-.remote-fallback > button,
-.remote-list p button {
+.remote-fallback > button {
   margin: 16px 12px 16px 0;
   cursor: pointer;
   color: var(--brand-strong);
@@ -50,30 +49,6 @@
   width: 100%;
   padding-inline: 9px;
 }
-.remote-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 21;
-  background: rgb(var(--shadow-rgb) / 6%);
-}
-.remote-list {
-  display: flex;
-  flex-direction: column;
-  position: fixed;
-  z-index: 22;
-  top: 16px;
-  left: 80px;
-  width: min(420px, calc(100vw - 100px));
-  max-height: calc(100dvh - 32px);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 12px;
-  background: var(--surface);
-  box-shadow: 0 8px 42px rgb(var(--shadow-rgb) / 14%);
-  font-size: 14px;
-  color: var(--ink);
-}
-.remote-list header,
 .launch-row,
 .launch-row > :first-child {
   display: flex;
@@ -92,31 +67,16 @@
   flex: none;
   color: var(--muted);
 }
-.launch-row small,
-.remote-list header button:last-child {
+.launch-row small {
   margin-left: auto;
 }
-.remote-list button,
-.launch-row > a,
-.launch-row button,
-.zergit .launch-row button {
+.launch-row button {
   cursor: pointer;
   padding: 10px;
   border-radius: 10px;
 }
-.remote-list input {
-  margin: 10px 0;
-  padding: 8px 12px;
-  border-radius: 10px;
+.launch-row button:hover {
   background: var(--surface-2);
-}
-.remote-list button:hover,
-.launch-row > a:hover {
-  background: var(--surface-2);
-}
-.remote-list [aria-pressed='true'] {
-  color: var(--brand-strong);
-  background: var(--brand-soft);
 }
 @media (min-width: 761px) {
   .console-nav:not(.wide) .capsule .lite-tool {
@@ -124,12 +84,6 @@
   }
   .console-nav:not(.wide) .capsule span {
     display: none;
-  }
-  .console-nav.wide ~ .remote-list {
-    left: 252px;
-  }
-  .console-frame:has(.remote-list) .console-nav {
-    z-index: 23;
   }
 }
 @media (max-width: 760px) {
@@ -193,17 +147,6 @@
   .capsule .quota-ring svg {
     width: 24px;
     height: 24px;
-  }
-  .remote-list {
-    inset: auto 8px calc(64px + env(safe-area-inset-bottom));
-    width: auto;
-    max-height: calc(100dvh - 84px - env(safe-area-inset-bottom));
-  }
-  .remote-list header {
-    gap: 0;
-  }
-  .remote-list header button {
-    padding: 8px;
   }
 }
 @media (max-width: 370px) {

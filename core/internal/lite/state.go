@@ -26,6 +26,7 @@ type stateSnapshot struct {
 	ControlVersion                           *int64
 	Resource, Document, Fields               string
 	Active, ActiveAtQuery                    bool
+	Brief                                    bool // Nothing new: name the resource, omit its state.
 	Page, Instance, Title, JSON, Description string
 	Version                                  int64
 	Writable                                 bool
@@ -197,7 +198,7 @@ func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *
 		}
 		ref := instanceRef{invitation: a.invitation, tool: a.tool, page: a.Page, instance: a.Instance, session: session, resource: a.Resource, document: a.Document, title: name, version: control, writable: readable && a.Writable, readable: readable, until: time.Now().Add(stateTTL)}
 		title := ""
-		if a.Writable && a.Fields != "" {
+		if a.Writable && a.Fields != "" && !a.Brief {
 			title += " | Writable: " + claude.Short(strings.Join(strings.Fields(a.Fields), " "), 160)
 		}
 		if a.Reloaded {
@@ -208,10 +209,12 @@ func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *
 		} else if a.Active {
 			title += " | Active resource at send time"
 		}
-		if a.Description != "" {
+		if a.Brief && readable {
+			title += " | No new changes, state omitted"
+		} else if a.Description != "" {
 			title += " | Data: " + claude.Short(strings.Join(strings.Fields(a.Description), " "), 300)
 		}
-		block := snapshotBlock{ref: ref, meta: title, file: len(a.JSON) > 16<<10}
+		block := snapshotBlock{ref: ref, meta: title, file: len(a.JSON) > 16<<10 && !a.Brief}
 		if block.file {
 			path, err := temporaryResult("moe-state-*.json", a.JSON)
 			if err != nil {
@@ -219,7 +222,7 @@ func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *
 			}
 			paths = append(paths, path)
 			block.data = fmt.Sprintf("Local attachment: %q (temporary JSON snapshot, %d bytes)", path, len(a.JSON))
-		} else if readable {
+		} else if readable && !a.Brief {
 			block.data = promptJSON(a.JSON)
 		}
 		blocks = append(blocks, block)

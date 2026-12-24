@@ -84,9 +84,9 @@ func TestHostGrantAndStorage(t *testing.T) {
 	key := app + "/_moe/v1/kv/user/one"
 	request("PUT", key, auth, origin, 403)
 	request("PUT", key, auth, app, 200)
-	favorite := func(id, value string, status int) {
+	pin := func(id, value string, status int) {
 		t.Helper()
-		r := httptest.NewRequest("PUT", origin+"/api/lite/apps/demo/favorite", strings.NewReader(`{"projectId":"`+id+`","favorite":`+value+`}`))
+		r := httptest.NewRequest("PUT", origin+"/api/lite/resources/"+id+"/pin", strings.NewReader(`{"pinned":`+value+`}`))
 		r.Header.Set("Cookie", "moe_zergit=console")
 		r.Header.Set("Origin", origin)
 		w := httptest.NewRecorder()
@@ -95,21 +95,52 @@ func TestHostGrantAndStorage(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
-	favorite(p.id(), "true", 204)
-	request("GET", key, auth, "", 200)
-	checkLibrary := func(want int) {
+	checkLibrary := func(want, directory int) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		restored.library(w, httptest.NewRequest("GET", origin+"/api/lite/library", nil))
 		if w.Code != 200 || strings.Count(w.Body.String(), `"favorite":true`) != want || restored.panel(testID) != shown {
 			t.Fatal(w.Body.String())
 		}
+		if d := h.directorySnapshot(); len(d.Apps) != directory {
+			t.Fatal(d)
+		}
 	}
-	checkLibrary(2) // Both launcher and usage entries, without invalidating the grant.
-	favorite("stale-project", "false", 409)
-	checkLibrary(2)
-	favorite(p.id(), "false", 204)
-	checkLibrary(0)
+	pin("app:"+p.id(), "true", 204)
+	request("GET", key, auth, "", 200)
+	checkLibrary(2, 1) // Both launcher and usage entries, without invalidating the grant.
+	pin("app:stale-project", "false", 409)
+	checkLibrary(2, 1)
+	pin(shown.Resource, "false", 204) // Any use stands for the same resource.
+	checkLibrary(0, 0)
+
+	// A file is pinned like an app, but its name stays on this machine.
+	notes := filepath.Join(home, "notes.txt")
+	if err = os.WriteFile(notes, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.workspace = func(string) string { return home }
+	const reader = "22222222-2222-4222-8222-222222222222"
+	join(t, db, reader)
+	if err = h.presentWith(reader, notes, false, textEditor); err != nil {
+		t.Fatal(err)
+	}
+	pin(h.panel(reader).Resource, "true", 204)
+	checkLibrary(1, 0)
+	pin(h.panel(reader).Resource, "false", 204)
+
+	// Pins saved per project by earlier versions carry over once.
+	if _, err = db.Exec(`DELETE FROM metadata WHERE key=?`, pinsKey); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.store.put("favoriteApps", map[string]bool{p.id(): true}); err != nil {
+		t.Fatal(err)
+	}
+	h.convertPins()
+	checkLibrary(2, 1)
+	pin("app:"+p.id(), "false", 204)
+	h.convertPins()
+	checkLibrary(0, 0)
 	if err = h.update(p, true); err != nil {
 		t.Fatal(err)
 	}

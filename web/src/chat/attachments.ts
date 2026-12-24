@@ -156,6 +156,8 @@ export function parseMessage(text: string): { parts: Attachment[]; body: string 
     } else if (source && /^(Local attachment: |本地附件：)/.test(rows[i] ?? '')) {
       a.text = rows[i++].replace(/^Local attachment: /, '本地附件：')
       a.kind = 'file'
+    } else if (source && rows[i] === '' && / \| Instance: /.test(source)) {
+      a.text = / \| Reloaded/.test(source) ? '应用已刷新' : '当前资源，没有新变化'
     } else if (rows[i]?.startsWith('> ')) {
       a.text = take('> ')
       if (rows[i]?.startsWith('→ ')) a.reply = take('→ ')

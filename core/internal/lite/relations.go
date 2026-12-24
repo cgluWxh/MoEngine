@@ -212,12 +212,11 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 		commandError(w, err.Error(), 500)
 		return
 	}
-	var favorites map[string]bool
-	h.store.get("favoriteApps", &favorites)
+	pins := h.pins()
 	latest := map[string]int64{}
 	for i, t := range items {
 		items[i].Directed = h.directed[t.Resource] == t.ID
-		items[i].Favorite = favorites[t.ProjectID]
+		items[i].Favorite = pins[t.ResourceID]
 		if t.ProjectID != "" {
 			latest[t.ProjectID] = max(latest[t.ProjectID], t.LastShown)
 			items[i].Title = h.projects[t.Name].Title
@@ -231,7 +230,7 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 			return
 		}
 		key := "app:" + p.id()
-		items = append(items, presentation{ReferenceVersion: referenceVersion(p, presentation{}), ResourceID: id, ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true, Open: p.Open, Single: p.File != "", Favorite: favorites[p.id()], LastShown: latest[p.id()]})
+		items = append(items, presentation{ReferenceVersion: referenceVersion(p, presentation{}), ResourceID: id, ID: key, Resource: key, Name: p.Name, Title: p.Title, AppID: p.id(), ProjectID: p.id(), Standalone: true, Open: p.Open, Single: p.File != "", Favorite: pins[id], LastShown: latest[p.id()]})
 	}
 	tools := map[string]*maintenanceTarget{}
 	out := make([]libraryItem, 0, len(items))

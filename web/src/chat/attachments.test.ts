@@ -101,3 +101,13 @@ test('only complete attachment groups are folded', () => {
     expect(parseMessage(text).body).toBe(text)
   expect(parseMessage('[quiz]\n```json\n{"x":1}\n```\n\n---').parts[0].kind).toBe('json')
 })
+
+test('a resource named without state is still a card', () => {
+  const text =
+    '[a.png | Instance: ABC (js) | Active resource at send time]\n\n[File: a]\n> x\n\n---\n\n这是什么'
+  const { parts, body } = parseMessage(text)
+  expect(parts).toHaveLength(2)
+  expect(parts[0].text).toBe('当前资源，没有新变化')
+  expect(body).toBe('这是什么')
+  expect(parseMessage('[a]\n\n---\n\nx').parts).toHaveLength(0)
+})

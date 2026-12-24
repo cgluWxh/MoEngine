@@ -1,6 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router'
-import { useQuery } from '@tanstack/react-query'
 import {
   Bell,
   Bot,
@@ -10,21 +9,18 @@ import {
   Settings,
   ShieldCheck,
   LoaderCircle,
-  X,
   Monitor,
   type LucideIcon,
 } from 'lucide-react'
 import { useMe } from '@/api/hooks'
-import { api, loginRedirect } from '@/api/client'
+import { loginRedirect } from '@/api/client'
 import { ConsoleFrame } from './ConsoleFrame'
-import { Entries, type Entry } from './Launcher'
+import { pinCloudApp, useCloudApps, type OuterPin } from './launcher'
 import { QuotaRing } from './QuotaRing'
 import { MachinePanel } from './MachinePanel'
 import { useNodes } from './useNodes'
 import './remote.css'
 
-const base = '/api/v1/workbench/'
-const views = ['已固定', '全部应用', '展示记录']
 export async function logout() {
   await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual' }).catch(
     () => null,
@@ -41,70 +37,43 @@ export function Shell() {
     loc = useLocation()
   const work = loc.pathname === '/workbench',
     previous = useRef('/apps')
-  const [view, setView] = useState<number>()
   const [error, setError] = useState('')
-  const [term, search] = useState('')
   const [left, setLeft] = useState(work || loc.pathname === '/notifications')
   const go = () => {
     if (!work) navigate('/workbench')
   }
-  const remote = useNodes(work, go, setView, setError)
-  const { scene, send, records, current, next, nodes, failed, chooser, choose, act } = remote
-  const online = !!(nodes.length || current)
-  const cloud = useQuery({
-    queryKey: ['launcher'],
-    queryFn: () => api<Entry[]>('GET', base + 'apps'),
-    enabled: view !== undefined || !!scene?.empty || work,
+  const cloud = useCloudApps()
+  const remote = useNodes(work, go, setError, (id) => {
+    void pinCloudApp(id, false)
+      .then(() => cloud.refetch())
+      .catch(() => setError('取消固定失败，请重试'))
   })
-  const catalog = [...(cloud.data ?? []), ...remote.apps]
-  const pinned = catalog.filter((t) => t.favorite)
+  const { scene, send, others, current, next, nodes, failed, chooser, choose, act } = remote
+  const online = !!(nodes.length || current)
+  const pins: OuterPin[] = [
+    ...(cloud.data ?? [])
+      .filter((a) => a.favorite)
+      .map(({ id, title, url }) => ({ id, title, url, source: '云端' })),
+    ...others,
+  ]
+  const pinned = JSON.stringify(pins)
+  // Every scene may come from a page that was just loaded again.
+  useEffect(() => {
+    if (scene) send('pins', { items: JSON.parse(pinned) })
+  }, [scene, pinned, send])
   useEffect(() => {
     if (!work && (loc.pathname !== '/notifications' || online))
       previous.current = loc.pathname + loc.search
     setLeft(work || (!online && loc.pathname === '/notifications'))
-    setView(undefined)
   }, [loc.pathname, loc.search])
   useEffect(() => {
     if (scene) {
       send('visibility', { visible: work && !next })
     }
   }, [work, scene, send, next])
-  useEffect(() => {
-    if (view === undefined) return
-    search('')
-    setError('')
-    send('dismiss')
-    if (view === 2) {
-      if (!scene) {
-        setView(0)
-        return
-      }
-      send('history')
-    }
-    function esc(e: KeyboardEvent) {
-      if (e.key === 'Escape') setView(undefined)
-    }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [view, !!scene, send])
   if (me.isError) {
     loginRedirect()
     return null
-  }
-  function open(id: string, node?: string) {
-    act({ type: 'open', id }, node)
-  }
-  async function pin(item: Entry) {
-    if (!item.url) {
-      act({ type: 'pin', id: item.id, favorite: !item.favorite }, item.node)
-      return
-    }
-    try {
-      await api('PUT', base + 'apps/' + encodeURIComponent(item.id), { favorite: !item.favorite })
-      await cloud.refetch()
-    } catch {
-      setError('固定失败，请刷新重试')
-    }
   }
   function toolbar(mobile: boolean) {
     function tool(label: string, Icon: LucideIcon, click: () => void, active = false, dot = false) {
@@ -123,34 +92,18 @@ export function Shell() {
       )
     }
     function page(label: string, Icon: LucideIcon, path: string) {
-      return tool(
-        label,
-        Icon,
-        () => {
-          setView(undefined)
-          navigate(path)
-        },
-        loc.pathname.startsWith(path),
-      )
+      return tool(label, Icon, () => navigate(path), loc.pathname.startsWith(path))
     }
     const notification = page('通知', Bell, '/notifications')
     const apps = tool(
       '资源',
       Boxes,
       () => {
-        if (view !== undefined) {
-          setView(undefined)
-          return
-        }
-        if (scene && !work && scene.visible === 'apps') {
-          go()
-          return
-        }
-        if (scene && mobile && work && scene.visible !== 'apps' && !scene.empty && !next && !failed)
-          send('apps')
-        else setView(0)
+        if (!online) navigate('/apps')
+        else if (next || (!work && (scene?.visible === 'apps' || scene?.menu === 'apps'))) go()
+        else act({ type: 'apps' })
       },
-      view !== undefined || (mobile && work && scene?.visible === 'apps'),
+      work && (mobile ? scene?.visible === 'apps' : scene?.menu === 'apps'),
     )
     return (
       <>
@@ -173,7 +126,6 @@ export function Shell() {
                 '对话',
                 MessageSquare,
                 () => {
-                  setView(undefined)
                   if (next) {
                     go()
                     return
@@ -191,7 +143,6 @@ export function Shell() {
               <QuotaRing
                 quota={scene?.quota}
                 onOpen={() => {
-                  setView(undefined)
                   go()
                   send('dismiss')
                   choose(true)
@@ -212,7 +163,6 @@ export function Shell() {
               aria-label="返回平台"
               onClick={() => {
                 setLeft(false)
-                setView(undefined)
                 navigate(
                   previous.current === '/notifications' && !online ? '/apps' : previous.current,
                 )
@@ -232,9 +182,6 @@ export function Shell() {
       </>
     )
   }
-  const entries = (view === 2 ? records : view === 1 ? catalog : pinned).filter((t) =>
-    t.title.toLowerCase().includes(term.trim().toLowerCase()),
-  )
   const connecting = !!next || (remote.pending && !current)
   return (
     <ConsoleFrame
@@ -344,7 +291,7 @@ export function Shell() {
             )}
           </section>
         )}
-        {error && view === undefined && (
+        {error && (
           <button
             className="absolute top-3 left-3 rounded-lg bg-white p-3 shadow"
             onClick={() => setError('')}
@@ -357,60 +304,6 @@ export function Shell() {
         <main className="mx-auto w-full min-w-0 max-w-6xl px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-8 md:pb-10">
           <Outlet />
         </main>
-      )}
-      {view !== undefined && (
-        <>
-          <button
-            className="remote-mask"
-            aria-label="关闭资源库"
-            onClick={() => setView(undefined)}
-          />
-          <aside className="remote-list">
-            <header>
-              {views.map((v, i) =>
-                i === 2 && (!scene || failed) ? null : (
-                  <button key={v} aria-pressed={view === i} onClick={() => setView(i)}>
-                    {v}
-                  </button>
-                ),
-              )}
-              <button title="关闭" onClick={() => setView(undefined)}>
-                <X size={17} />
-              </button>
-            </header>
-            <input
-              placeholder={view === 2 ? '搜索展示记录' : '搜索应用'}
-              value={term}
-              onChange={(e) => search(e.target.value)}
-            />
-            <div className="overflow-auto">
-              {view !== 0 && (
-                <button
-                  className="w-full p-3 text-left text-sm"
-                  onClick={() => act({ type: 'files' })}
-                >
-                  打开文件
-                </button>
-              )}
-              <Entries
-                items={entries}
-                open={open}
-                pin={view === 2 ? undefined : pin}
-                download={(item) => act({ type: 'download', id: item.id }, item.node)}
-              />
-              {error || cloud.error?.message}
-              {!entries.length && (
-                <p>
-                  {view === 0 ? (
-                    <button onClick={() => setView(1)}>还没有固定应用，查看全部应用</button>
-                  ) : (
-                    '暂无匹配项'
-                  )}
-                </p>
-              )}
-            </div>
-          </aside>
-        </>
       )}
     </ConsoleFrame>
   )

@@ -23,10 +23,12 @@ func (h *hosts) directorySnapshot() relay.Directory {
 	d := relay.Directory{Name: name, Apps: []relay.Entry{}}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var pins map[string]bool
-	h.store.get("favoriteApps", &pins)
+	pins := h.pins()
 	for _, p := range h.projects {
-		d.Apps = append(d.Apps, relay.Entry{ID: "app:" + p.id(), Title: p.Title, Favorite: pins[p.id()]})
+		// Core only shows other machines' pinned apps, so nothing else leaves here.
+		if id, err := h.projectResource(p); err == nil && pins[id] {
+			d.Apps = append(d.Apps, relay.Entry{ID: "app:" + p.id(), Title: p.Title, Favorite: true})
+		}
 	}
 	sort.Slice(d.Apps, func(i, j int) bool { return d.Apps[i].ID < d.Apps[j].ID })
 	return d

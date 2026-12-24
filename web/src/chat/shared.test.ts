@@ -6,8 +6,8 @@ import {
   executeScript,
   useTests,
   readResources,
-  attend,
-  retainAttention,
+  ignore,
+  setSelected,
   acceptRefresh,
   consume,
   hasInitial,
@@ -25,7 +25,7 @@ vi.mock('react', () => ({
 }))
 vi.mock('@/ui/toast', () => ({ toast: vi.fn() }))
 afterEach(() => {
-  retainAttention([])
+  setSelected([])
   while (cleanups.length) cleanups.pop()!()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -87,11 +87,12 @@ test('document saves expose read-only metadata once per related conversation', a
   expect(pending('b')).toHaveLength(1)
 })
 
-test('active is the related resource a person last used, frozen before reads', async () => {
+test('active is the related resource selected, frozen before reads', async () => {
   vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('location', { origin: 'http://app.localhost' })
   const allowed = new Set(['a', 'b'])
-  const readers = ['a', 'b', 'other'].map((resource) =>
+  const open = ['a', 'b', 'other']
+  const readers = open.map((resource) =>
     connect({ ...panel, resource }, () => ({ active: 'app data' })),
   )
   const pending = () => useStates('chat', allowed)
@@ -100,33 +101,60 @@ test('active is the related resource a person last used, frozen before reads', a
       if (r.status === 'rejected') throw r.reason
       return [r.value.active, r.value.activeAtQuery]
     })
-  // Program updates are not attention, and attention alone is not a new state.
+  // An update in a background tab does not bring it into view.
   readers[0].changed()
   readers[1].changed()
   expect(await flags()).toEqual([
     [undefined, undefined],
     [undefined, undefined],
   ])
-  attend('b')
+  setSelected(['b'])
   const sending = flags()
-  attend('a')
+  setSelected(['a'])
   expect(await sending).toEqual([
     [undefined, undefined],
     [true, undefined],
   ])
   // An unrelated resource is neither revealed nor allowed to hide the related one.
-  attend('other')
+  setSelected(['other', 'a'])
   expect(await flags(true)).toEqual([
     [undefined, true],
     [undefined, undefined],
   ])
   const [first] = await readResources(pending(), allowed)
   expect(first).toMatchObject({ value: { json: '{"active":"app data"}' } })
-  retainAttention(['b', 'other'])
+  setSelected(['b'])
   expect((await flags())[1][0]).toBe(true)
-  attend('a')
-  consume('chat', [{ instance: pending()[0].instance, version: 9 }])
-  expect(pending()).toHaveLength(1)
+})
+
+test('the selected resource is always named, its state only when new', async () => {
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('location', { origin: 'http://app.localhost' })
+  const allowed = new Set(['a', 'b'])
+  const a = connect({ ...panel, resource: 'a' }, () => ({ page: 1 }))
+  connect({ ...panel, resource: 'b' }, () => ({ page: 1 }))
+  const next = () => useStates('chat', allowed)
+  const read = async () => {
+    const [r] = await readResources(next(), allowed, false, 'chat')
+    if (r.status === 'rejected') throw r.reason
+    return r.value
+  }
+  expect(next()).toHaveLength(0)
+  setSelected(['a'])
+  expect(next().map((f) => f.resource)).toEqual(['a'])
+  const first = await read()
+  expect(first).toMatchObject({ active: true, resource: 'a' })
+  expect(first.brief).toBeUndefined()
+  consume('chat', [first])
+  expect(await read()).toMatchObject({ active: true, brief: true })
+  a.changed()
+  expect((await read()).brief).toBeUndefined()
+  // Removed until it is selected again or changes.
+  await ignore('chat', next()[0])
+  expect(next()).toHaveLength(0)
+  setSelected(['b'])
+  setSelected(['a'])
+  expect(next().map((f) => f.resource)).toEqual(['a'])
 })
 
 test('test invitations cannot follow another tab, session, or replacement', async () => {

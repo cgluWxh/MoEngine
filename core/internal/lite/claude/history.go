@@ -74,6 +74,41 @@ func Short(s string, n int) string {
 	return s
 }
 
+const titleRunes = 48
+
+// Title previews a conversation by what the person wrote. Cards precede the
+// message body. If nothing follows them, the first card's own name is used.
+func Title(text string) string {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if cards, body, ok := strings.Cut(text+"\n", "\n\n---\n"); ok && onlyCards(cards) {
+		text = body
+		if strings.TrimSpace(body) == "" {
+			text, _, _ = strings.Cut(cards, "\n")
+			text = strings.TrimPrefix(text, "> ")
+			if strings.HasPrefix(text, "[") {
+				text = strings.TrimSuffix(text[1:], "]")
+				text, _, _ = strings.Cut(text, " | ")
+			}
+		}
+	}
+	title := []rune(strings.Join(strings.Fields(text), " "))
+	if len(title) > titleRunes {
+		return strings.TrimSpace(string(title[:titleRunes])) + "…"
+	}
+	return string(title)
+}
+
+// A separator the person typed in ordinary prose does not end a card group.
+func onlyCards(text string) bool {
+	for block := range strings.SplitSeq(text, "\n\n") {
+		first, _, _ := strings.Cut(block, "\n")
+		if !strings.HasPrefix(first, "> ") && !(strings.HasPrefix(first, "[") && strings.HasSuffix(first, "]")) {
+			return false
+		}
+	}
+	return true
+}
+
 type record struct {
 	Type, Subtype, Cwd, Timestamp, CustomTitle, AiTitle string
 	IsMeta, IsSidechain, IsCompactSummary               bool
@@ -337,11 +372,8 @@ func (i *Index) describe(path string) Session {
 			}
 			if s.Title == "" && r.Type == "user" {
 				if b := r.blocks(false); len(b) > 0 {
-					s.FirstPrompt = strings.Join(strings.Fields(b[0].Text), " ")
-					if len(s.FirstPrompt) > 64 {
-						s.FirstPrompt = Short(s.FirstPrompt, 64)
-					}
-					s.Title = Short(b[0].Text, 110)
+					s.Title = Title(b[0].Text)
+					s.FirstPrompt = s.Title
 				}
 			}
 			if r.CustomTitle != "" {

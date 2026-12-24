@@ -15,9 +15,9 @@ import {
   Maximize2,
   MessageSquare,
   PencilLine,
+  Pin,
   Plus,
   RefreshCw,
-  Star,
   TriangleAlert,
   Wrench,
   X,
@@ -32,8 +32,7 @@ export type TabActions = {
   move: (tab: Tab) => void
   close: (tab: Tab) => void
   refresh: (t: Presentation) => void
-  favorite: (t: Presentation) => void
-  create: () => void
+  pin: (t: Presentation) => void
   // Conversations around a resource, or the work around a conversation.
   related: (tab: Tab, side: Side) => void
   expand: (side: Side) => void
@@ -61,6 +60,7 @@ export function PanelBar({
   panel,
   off,
   solo,
+  single,
   overview,
   resources,
   open,
@@ -72,6 +72,7 @@ export function PanelBar({
   panel: Panel
   off: boolean
   solo?: boolean // Absent when the other side has nothing to share the page with.
+  single: boolean // A phone: chats and resources each have their place.
   overview: Overview
   resources: Map<string, Presentation>
   open: Presentation[] // On either side.
@@ -136,7 +137,9 @@ export function PanelBar({
         </ContextMenu.Trigger>
         <ContextMenu.Portal>
           <ContextMenu.Content className="app-more" collisionPadding={8}>
-            <ContextMenu.Item onSelect={() => actions.move(t)}>{move}</ContextMenu.Item>
+            {!single && (
+              <ContextMenu.Item onSelect={() => actions.move(t)}>{move}</ContextMenu.Item>
+            )}
             <ContextMenu.Item onSelect={() => actions.close(t)}>
               <X size={16} />
               关闭
@@ -168,7 +171,7 @@ export function PanelBar({
           {solo ? <Columns2 size={16} /> : <Maximize2 size={16} />}
         </button>
       )}
-      {selected && (
+      {selected && (current || !single) && (
         <DropdownMenu.Root modal={false}>
           <DropdownMenu.Trigger title="更多" aria-label="更多">
             <Ellipsis size={18} />
@@ -180,11 +183,9 @@ export function PanelBar({
               sideOffset={6}
               collisionPadding={8}
             >
-              <DropdownMenu.Item onSelect={() => actions.move(selected)}>{move}</DropdownMenu.Item>
-              {side === 'left' && (
-                <DropdownMenu.Item onSelect={actions.create}>
-                  <Plus size={16} />
-                  新建空白对话
+              {!single && (
+                <DropdownMenu.Item onSelect={() => actions.move(selected)}>
+                  {move}
                 </DropdownMenu.Item>
               )}
               {current && (
@@ -192,6 +193,10 @@ export function PanelBar({
                   <DropdownMenu.Item onSelect={() => actions.refresh(current)}>
                     <RefreshCw size={16} />
                     刷新
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => actions.pin(current)}>
+                    <Pin size={16} />
+                    {current.favorite ? '取消固定' : '固定'}
                   </DropdownMenu.Item>
                   {(!current.handler || current.tool) && (
                     <DropdownMenu.Item onSelect={() => notices.fix(current.resource)}>
@@ -210,10 +215,6 @@ export function PanelBar({
                       <DropdownMenu.Item onSelect={() => external.current?.requestSubmit()}>
                         <ExternalLink size={16} />
                         外部打开
-                      </DropdownMenu.Item>
-                      <DropdownMenu.Item onSelect={() => actions.favorite(current)}>
-                        <Star size={16} />
-                        {current.favorite ? '取消收藏' : '收藏'}
                       </DropdownMenu.Item>
                     </>
                   )}

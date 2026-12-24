@@ -188,6 +188,11 @@ export function displayPath(path: string, home: string) {
       ? '~' + path.slice(home.length)
       : path
 }
+// The end of a path tells folders apart where the whole does not fit.
+export function pathTail(path: string) {
+  const parts = path.split(/[\\/]/).filter(Boolean)
+  return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : path
+}
 export function preferredModel(model: string) {
   return ['opus', 'sonnet', 'haiku'].find((m) => model.includes(m))
 }

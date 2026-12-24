@@ -23,15 +23,16 @@ export function Select({
   className = '',
 }: Props) {
   // A mobile composer lives in the browser's top layer. Its menu must be
-  // portalled inside that dialog, not underneath its backdrop.
-  const [container, setContainer] = useState<HTMLDialogElement | null>(null)
+  // portalled inside that dialog, not underneath its backdrop. A quote popup
+  // closes on any press outside itself, so its menu belongs inside too.
+  const [container, setContainer] = useState<HTMLElement | null>(null)
   const choices = options.map((o) => (typeof o === 'string' ? { label: o, value: o } : o))
   const text = choices.find((o) => o.value === value)?.label ?? placeholder ?? value
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger
         ref={(node) => {
-          if (node) setContainer(node.closest('dialog'))
+          if (node) setContainer(node.closest<HTMLElement>('dialog, .quote-popup'))
         }}
         disabled={disabled || !choices.length}
         aria-label={label}

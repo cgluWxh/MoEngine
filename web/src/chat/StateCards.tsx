@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { pendingReload, readState, ignore, type Snapshot, type useStates } from './shared'
+import { hasNews, pendingReload, readState, ignore, type Snapshot, type useStates } from './shared'
 import { message } from './client'
 
 type Live = ReturnType<typeof useStates>[number]
@@ -26,7 +26,7 @@ export function StateCards({
       show(
         snapshot.json
           ? JSON.stringify(JSON.parse(snapshot.json), null, 2)
-          : '应用已刷新，将附带新实例信息。此应用未提供共享状态。',
+          : '此应用未提供共享状态，只告知 AI 你正在看它。',
       )
       dialog.current?.showModal()
     } catch (e) {
@@ -40,11 +40,19 @@ export function StateCards({
         <div className="attachment app-state" key={item.instance}>
           <button className="card-preview" onClick={() => void view(item)}>
             <strong>
-              {!('json' in item) && pendingReload(item, session) ? '应用已刷新' : '应用状态'} ·{' '}
-              {item.title}
+              {'json' in item || hasNews(item, session)
+                ? !('json' in item) && pendingReload(item, session)
+                  ? '应用已刷新'
+                  : '应用状态'
+                : '当前资源'}{' '}
+              · {item.title}
             </strong>
             <span>
-              {'json' in item ? '已固定' : '发送时读取'}
+              {'json' in item
+                ? '已固定'
+                : hasNews(item, session) || (item.registered && !item.given.has(session))
+                  ? '发送时读取'
+                  : '没有新变化，仅告知名称'}
               {'writable' in item && !item.writable ? ' · 只读' : ''}
             </span>
           </button>

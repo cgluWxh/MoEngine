@@ -199,7 +199,7 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		}
 		s := byID[id]
 		if s.ID == "" {
-			title := claude.Short(d.Text, 90)
+			title := claude.Title(d.Text)
 			if title == "" {
 				title = "引用草稿"
 			}
@@ -594,7 +594,7 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 		if s.Cwd = c.plannedDir(id); s.Cwd == "" {
 			s.Cwd = cwd
 		}
-		s.Title = claude.Short(p.Text, 110)
+		s.Title = claude.Title(p.Text)
 		if s.Title == "" {
 			s.Title = "图片"
 		}
@@ -643,7 +643,7 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 			if strings.TrimSpace(first) == "" {
 				first = "图片"
 			}
-			_ = c.put("notice-title:"+id, projectTitle(dir, first))
+			_ = c.put("notice-title:"+id, projectTitle(dir, claude.Title(first)))
 		}
 		r = &run{}
 		c.sessions[id] = r

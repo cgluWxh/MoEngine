@@ -129,7 +129,11 @@ async function create(text) {
 
 function update() {
   const changed = !!view && editing && !view.state.doc.eq(saved)
-  if (changed !== dirty) moe.lifecycle.setDirty(changed)
+  if (changed !== dirty) {
+    moe.lifecycle.setDirty(changed)
+    // Before the getter reports it. Further typing announces nothing.
+    if (shared) shared.dirty = changed
+  }
   dirty = changed
   el('mode').disabled = !view || writing || (mixed && !editing)
   el('mode').textContent = editing ? '退出编辑' : '编辑'
@@ -254,6 +258,7 @@ function share() {
       get dirty() {
         return dirty
       },
+      set dirty(_) {}, // Assigned only to announce a change.
       get find() {
         return undefined
       },
@@ -288,7 +293,9 @@ function share() {
     timer = setTimeout(() => {
       position.save(key, position.capture(scroller))
       const now = visible()
-      if (JSON.stringify(now) !== baseline) shared.section = now
+      // A new array: section() returns the same one for the same heading, and
+      // assigning what the getter already reports would not count as a change.
+      if (JSON.stringify(now) !== baseline) shared.section = [...now]
     }, 220)
   })
   addEventListener('pagehide', () => {

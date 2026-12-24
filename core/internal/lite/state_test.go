@@ -171,3 +171,20 @@ func TestSharedRoute(t *testing.T) {
 		t.Fatal("closed page")
 	}
 }
+
+func TestBriefSnapshot(t *testing.T) {
+	s := newStateRouter()
+	p := claude.Prompt{Text: "这里呢？"}
+	big := `{"x":"` + strings.Repeat("x", 17000) + `"}`
+	a := stateSnapshot{Page: testID, Instance: testID, Resource: "doc", Title: "B.pdf", JSON: big, Writable: true, Fields: "page", Description: "PDF", Active: true, Brief: true}
+	if err := s.admit(testID, []stateSnapshot{a}, &p, nil); err != nil {
+		t.Fatal(err)
+	}
+	head, body, _ := strings.Cut(p.Text, "]\n\n---\n\n")
+	if body != "这里呢？" || strings.Contains(head, "\n") || !strings.HasSuffix(head, "(state get, state set) | Active resource at send time | No new changes, state omitted") {
+		t.Fatal(p.Text)
+	}
+	if claude.Title(p.Text) != "这里呢？" {
+		t.Fatal(claude.Title(p.Text))
+	}
+}

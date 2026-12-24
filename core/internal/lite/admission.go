@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 
 	"moengine/core/internal/lite/claude"
@@ -119,12 +118,8 @@ func (h *hosts) admitSession(tx *sql.Tx, session string, j joinRequest) (scope s
 	return scope, true, nil
 }
 
-// Serialized cards precede the message body. Name new work after the body.
 func workTitle(text string) string {
-	if i := strings.LastIndex(text, "\n\n---\n\n"); i >= 0 {
-		text = text[i+7:]
-	}
-	if title := claude.Short(strings.Join(strings.Fields(text), " "), 60); title != "" {
+	if title := claude.Title(text); title != "" {
 		return title
 	}
 	return "新工作"

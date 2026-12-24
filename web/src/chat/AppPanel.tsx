@@ -181,7 +181,7 @@ export function Panels({
   layout,
   single,
   resources,
-  favorite,
+  pin,
   askFor,
   actions,
   children,
@@ -190,9 +190,9 @@ export function Panels({
   layout: Layout
   single: boolean
   resources: Map<string, Presentation>
-  favorite: (t: Presentation) => void
+  pin: (t: Presentation) => void
   askFor: (t: Presentation) => ComposerHost
-  actions: Omit<TabActions, 'refresh' | 'favorite'>
+  actions: Omit<TabActions, 'refresh' | 'pin'>
   overview: Overview
   chatTitle: (session: string) => string
   children: ReactNode
@@ -236,13 +236,14 @@ export function Panels({
           panel={layout[side]}
           off={!isShown(layout, side, single)}
           solo={bothOpen(layout) ? layout.solo : undefined}
+          single={single}
           resources={resources}
           open={open}
           notices={notices}
           actions={{
             ...actions,
             refresh,
-            favorite,
+            pin,
             close: (t) => {
               if (t.kind === 'chat' || canCloseDocument(t.view)) actions.close(t)
             },

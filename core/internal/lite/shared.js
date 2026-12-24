@@ -247,17 +247,6 @@
     }
   }
   parent.postMessage({ type: 'moe.state.v1', instance, op: 'ready' }, host, [bridge.port2])
-  // Frame events do not bubble to the workbench. Say only that a person used this
-  // page, never what they did. Scripted events and app updates do not count.
-  let attended = 0
-  function attend(e) {
-    if (!e.isTrusted || Date.now() - attended < 5000) return
-    attended = Date.now()
-    post('attend')
-  }
-  addEventListener('click', attend, true)
-  addEventListener('keydown', attend, true)
-  addEventListener('blur', () => (attended = 0))
   addEventListener('load', () => post('loaded'))
   addEventListener('pagehide', () => {
     bridge.port1.close()

@@ -70,15 +70,16 @@ test('material goes to the related chat used last, then its origin, else a new o
   expect(recommend(a, archived, items, ['A'])).toBeUndefined()
 })
 
-test('library groups one resource, favourites first, keeping distinct uses', () => {
+test('library groups one resource, pinned first whatever its kind, keeping distinct uses', () => {
   const rows = candidates([
     { ...app, resource: 'use', resourceId: 'r1', appId: 'copy', lastShown: 9 },
     { ...independent, resourceId: 'r1', appId: 'site', lastShown: 1 },
     { ...app, resource: 'same', resourceId: 'r1', appId: 'site', lastShown: 8 },
     { ...file, resourceId: 'r2', lastShown: 5 },
+    { ...file, resource: 'pinned', resourceId: 'r4', lastShown: 3, favorite: true },
     { ...independent, resource: 'app:b', resourceId: 'r3', appId: 'b', favorite: true },
   ])
   const ids = (hide: boolean) => libraryGroups(rows, hide).map((g) => g.map((x) => x.item.resource))
-  expect(ids(false)).toEqual([['app:b'], ['app:quiz', 'use'], ['file']])
+  expect(ids(false)).toEqual([['pinned'], ['app:b'], ['app:quiz', 'use'], ['file']])
   expect(ids(true)).toEqual([['app:quiz', 'use'], ['file']])
 })

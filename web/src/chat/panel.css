@@ -200,7 +200,7 @@
   display: flex;
   align-items: center;
 }
-.library-row > button:first-child {
+.library-row > :first-child {
   min-width: 0;
   flex: 1;
 }
@@ -239,7 +239,7 @@
 }
 @media (max-width: 760px) {
   .z-dialog.resource-note[open] {
-    height: 100dvh;
+    height: var(--room);
   }
   .resource-note textarea {
     font-size: 16px;
@@ -268,11 +268,11 @@
 .app-more [data-highlighted] {
   background: var(--surface-2);
 }
-.zergit .favorite-app {
+.zergit .pin-resource {
   color: var(--muted);
   flex: none;
 }
-.zergit .library-row > button:first-child,
+.zergit .library-row > :first-child,
 .zergit .library-items > button {
   display: flex;
   width: 100%;

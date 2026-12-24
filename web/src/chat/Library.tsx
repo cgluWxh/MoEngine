@@ -3,17 +3,20 @@ import { DropdownMenu } from 'radix-ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Boxes,
+  Cloud,
   Download,
   EyeOff,
   FileText,
   FolderOpen,
   MessageSquare,
+  Monitor,
   MoreHorizontal,
+  Pin,
   Search,
-  Star,
   X,
 } from 'lucide-react'
 import { api } from '@/api/client'
+import type { OuterPin } from '@/layout/launcher'
 import { pack } from './attachments'
 import {
   client,
@@ -38,25 +41,25 @@ export function useDetails(resource: string) {
     gcTime: 0,
   })
 }
-export async function favoriteApp(t: Presentation, favorite = !t.favorite) {
-  await api('PUT', `/api/lite/apps/${encodeURIComponent(t.name)}/favorite`, {
-    projectId: t.projectId,
-    favorite,
+// Pins the resource behind this entry, so every use of it agrees.
+export async function pinResource(t: Presentation) {
+  await api('PUT', `/api/lite/resources/${encodeURIComponent(t.resource)}/pin`, {
+    pinned: !t.favorite,
   })
 }
 
-// One entry per resource, its default opening first. A launcher already opens
+// One entry per resource, pinned ones before the rest, each part keeping the
+// given order. Its default opening comes first within an entry. A launcher already opens
 // its default site; other roots and data stay individually selectable.
-export function libraryGroups(all: Candidate[], hideFavorites = false) {
+export function libraryGroups(all: Candidate[], hidePinned = false) {
   const defaults = new Set(all.flatMap((c) => (c.item.standalone ? c.item.appId : [])))
   const groups = new Map<string, Candidate[]>()
-  const favorite = (c: Candidate) => !!c.item.standalone && !!c.item.favorite
   for (const c of all
     .filter(
       ({ item: t }) =>
-        !(hideFavorites && t.favorite) && (t.standalone || t.handler || !defaults.has(t.appId)),
+        !(hidePinned && t.favorite) && (t.standalone || t.handler || !defaults.has(t.appId)),
     )
-    .sort((a, b) => Number(favorite(b)) - Number(favorite(a)))) {
+    .sort((a, b) => Number(!!b.item.favorite) - Number(!!a.item.favorite))) {
     const key = c.item.resourceId || c.item.resource
     const rows = groups.get(key) ?? []
     if (c.item.standalone) rows.unshift(c)
@@ -258,20 +261,68 @@ export function RelatedChats({
   )
 }
 
+// Pinned in the cloud or on another machine. Opening one leaves this machine,
+// so it takes no part in conversations here.
+function OuterRow({
+  pin: p,
+  open,
+  unpin,
+}: {
+  pin: OuterPin
+  open: (pin: OuterPin) => void
+  unpin: (pin: OuterPin) => void
+}) {
+  const content = (
+    <>
+      {p.url ? <Cloud size={16} /> : <Monitor size={16} />}
+      <span>
+        {p.title}
+        <small>{p.source}</small>
+      </span>
+    </>
+  )
+  return (
+    <div className="library-row">
+      {p.url ? (
+        <a href={p.url} target="_blank" rel="noopener noreferrer">
+          {content}
+        </a>
+      ) : (
+        <button onClick={() => open(p)}>{content}</button>
+      )}
+      {p.url && (
+        <button
+          className="pin-resource"
+          title={`取消固定 ${p.title}`}
+          aria-pressed
+          onClick={() => unpin(p)}
+        >
+          <Pin size={16} fill="currentColor" />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function Library({
   items,
+  outer,
   files,
   open,
+  openOuter,
+  unpinOuter,
   ...common
 }: Common & {
   items: Presentation[]
+  outer: OuterPin[]
   files: (handler: string) => void
   open: (resource: string) => void
+  openOuter: (pin: OuterPin) => void
+  unpinOuter: (pin: OuterPin) => void
 }) {
   const { overview, close } = common
   const [filter, search] = useState('')
-  const [hideFavorites, setHide] = useState(false)
-  const [category, setCategory] = useState('全部')
+  const [hidePinned, setHide] = useState(false)
   const [description, describe] = useState('')
   const [details, setDetails] = useState<Presentation>()
   const [saving, setSaving] = useState(false)
@@ -280,11 +331,11 @@ export function Library({
   const cache = useQueryClient()
   if (details)
     return <RelatedChats {...common} resource={details} back={() => setDetails(undefined)} />
-  async function favorite(t: Presentation) {
+  async function pin(t: Presentation) {
     setSaving(true)
     fail('')
     try {
-      await favoriteApp(t)
+      await pinResource(t)
       await cache.invalidateQueries({ queryKey: ['lite-library'] })
     } catch (e) {
       fail(e instanceof Error ? e.message : '保存失败')
@@ -292,12 +343,16 @@ export function Library({
       setSaving(false)
     }
   }
-  const choices = candidates(items, overview).filter(
-    (c) =>
-      matches(c, filter) &&
-      (category === '全部' || (category === '文件' ? c.item.handler : !c.item.handler)),
+  const groups = libraryGroups(
+    candidates(items, overview).filter((c) => matches(c, filter)),
+    hidePinned,
   )
-  const row = ({ item: t, owner, ownerDir }: Candidate) => {
+  const rest = groups.findIndex(([first]) => !first.item.favorite)
+  const split = rest < 0 ? groups.length : rest
+  const away = outer.filter(
+    (p) => !hidePinned && p.title.toLowerCase().includes(filter.trim().toLowerCase()),
+  )
+  const row = ({ item: t, owner, ownerDir }: Candidate, main = false) => {
     const desc = t.open
       ? '选择文件打开'
       : t.standalone
@@ -347,19 +402,32 @@ export function Library({
             </DropdownMenu.Root>
           </>
         )}
-        {t.standalone && (
+        {main && t.resourceId && (
           <button
-            className="favorite-app"
-            title={`${t.favorite ? '取消收藏' : '收藏'} ${t.title}`}
+            className="pin-resource"
+            title={`${t.favorite ? '取消固定' : '固定'} ${t.title}`}
+            aria-pressed={!!t.favorite}
             disabled={saving}
-            onClick={() => void favorite(t)}
+            onClick={() => void pin(t)}
           >
-            <Star size={16} fill={t.favorite ? 'currentColor' : 'none'} />
+            <Pin size={16} fill={t.favorite ? 'currentColor' : 'none'} />
           </button>
         )}
       </div>
     )
   }
+  const group = ([first, ...others]: Candidate[]) =>
+    others.length ? (
+      <div key={first.item.resource}>
+        {row(first, true)}
+        <details open={filter.trim() ? true : undefined}>
+          <summary>其他来源与打开方式（{others.length}）</summary>
+          {others.map((c) => row(c))}
+        </details>
+      </div>
+    ) : (
+      row(first, true)
+    )
   return (
     <aside className="sessions library" aria-label="资源库">
       {description && <Description id={description} close={() => describe('')} />}
@@ -377,27 +445,17 @@ export function Library({
         <Search size={15} />
         <input placeholder="搜索" value={filter} onChange={(e) => search(e.target.value)} />
       </label>
-      <div className="workspace-group">
-        {['全部', '全部应用', '文件'].map((c) => (
-          <button key={c} aria-pressed={category === c} onClick={() => setCategory(c)}>
-            {c}
-          </button>
-        ))}
-      </div>
       <div className="library-items">
-        {libraryGroups(choices, hideFavorites).map(([first, ...others]) =>
-          others.length ? (
-            <div key={first.item.resource}>
-              {row(first)}
-              <details open={filter.trim() ? true : undefined}>
-                <summary>其他来源与打开方式（{others.length}）</summary>
-                {others.map(row)}
-              </details>
-            </div>
-          ) : (
-            row(first)
-          ),
-        )}
+        {groups.slice(0, split).map(group)}
+        {away.map((p) => (
+          <OuterRow
+            key={(p.node ?? 'cloud') + ':' + p.id}
+            pin={p}
+            open={openOuter}
+            unpin={unpinOuter}
+          />
+        ))}
+        {groups.slice(split).map(group)}
       </div>
       {(failure || error) && (
         <p className="z-error" role="alert">
@@ -405,12 +463,12 @@ export function Library({
         </p>
       )}
       <button
-        className="favorite-link"
-        aria-pressed={hideFavorites}
-        onClick={() => setHide(!hideFavorites)}
+        className="hide-pinned"
+        aria-pressed={hidePinned}
+        onClick={() => setHide(!hidePinned)}
       >
         <EyeOff size={15} />
-        隐藏已收藏应用
+        隐藏已固定
       </button>
     </aside>
   )

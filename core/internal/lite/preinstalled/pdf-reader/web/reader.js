@@ -354,6 +354,15 @@ async function locate() {
   search.clear()
   jump(page, false)
 }
+// Typing a reply moves the focus out of this page, and a finished quote clears
+// the selection. Keep showing what was quoted until the next click here.
+function hold(range) {
+  if (!globalThis.Highlight) return
+  if (range) CSS.highlights.set('quoted', new Highlight(range.cloneRange()))
+  else CSS.highlights.delete('quoted')
+  scroll.toggleAttribute('data-quoted', !!range)
+}
+addEventListener('pointerdown', () => hold(), true)
 // Quotes carry the page they came from.
 moe.chat.selection('.pdf-scroll', (range, text) => {
   const page = (node) =>
@@ -362,6 +371,7 @@ moe.chat.selection('.pdf-scroll', (range, text) => {
     )
   const first = page(range.startContainer),
     last = page(range.endContainer) || first
+  hold(range)
   return { text, location: `第 ${first}${last > first ? '–' + last : ''} 页` }
 })
 // A boxed part of a page goes to the composer as a picture. Nothing is sent

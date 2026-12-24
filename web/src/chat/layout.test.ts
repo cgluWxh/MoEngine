@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import type { Presentation } from './client'
 import {
   barAction,
+  byKind,
   chatTab,
   closeTab,
   deliver,
@@ -65,6 +66,19 @@ test('phone bar keeps its two names whatever each side holds', () => {
   expect(barAction(closeTab(l, resourceTab('pdf')), 'left', true, false)).toBe('list')
   expect(barAction(l, 'left', false, false)).toBe('list')
   expect([isShown(l, 'left', true), isShown(l, 'left', false)]).toEqual([false, true])
+})
+
+test('a phone keeps chats left and resources right, with the same view in front', () => {
+  const plain = open(chatTab(A), resourceTab('pdf'))
+  expect(byKind(plain)).toBe(plain)
+  // The pdf covers chat A on the left; chat B is alone on the right.
+  let l = moveTab(open(chatTab(A), resourceTab('typ'), resourceTab('pdf')), resourceTab('pdf'))
+  l = moveTab(openTab(l, chatTab(B), false), chatTab(B))
+  l = byKind(openTab(l, resourceTab('pdf')))
+  expect(l.left).toEqual({ tabs: [chatTab(A), chatTab(B)], selected: chatTab(B) })
+  expect(l.right.tabs).toEqual([resourceTab('pdf'), resourceTab('typ')])
+  expect([l.right.selected, l.focused]).toEqual([resourceTab('pdf'), 'right'])
+  expect(byKind(l)).toBe(l)
 })
 
 test('an empty side takes no room, and its phone button opens the list', () => {

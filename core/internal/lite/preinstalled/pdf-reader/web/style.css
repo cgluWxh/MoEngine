@@ -269,3 +269,11 @@ button.pdf-dismiss:hover:not(:disabled) {
 .pdf-sheet .textLayer br::selection {
   background: transparent;
 }
+/* The quoted text stays marked after the selection itself is gone. */
+.pdf-sheet .textLayer ::highlight(quoted) {
+  background-color: #3686e655;
+}
+.pdf-sheet .textLayer br::highlight(quoted),
+[data-quoted] .pdf-sheet .textLayer ::selection {
+  background-color: transparent;
+}

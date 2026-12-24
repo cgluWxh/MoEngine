@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Square, X } from 'lucide-react'
 import type { ComposerHost } from './FloatingComposer'
-import { type ChatClient, type Overview, message, preferredModel } from './client'
+import { type ChatClient, type Overview, message, pathTail, preferredModel } from './client'
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
@@ -98,7 +98,7 @@ export function Conversation({
         if (/^\/\w*$/.test(draft.text)) change({ text: '' })
         const rev = await savedRevision()
         await api.request<void>(`/fork/${id}`, 'POST', { child, rev })
-        consume(child, baseline)
+        consume(child, baseline, false)
         refresh()
         openFork(child)
       } catch (e) {
@@ -306,8 +306,14 @@ export function Conversation({
           submit={send}
           reveal={reveal}
         >
-          {draft?.discussionOf && <small>发送后加入同一工作 · {cwd}</small>}
-          {draft?.maintenance && <small>维护源码 · {draft.maintenance.name}</small>}
+          {draft?.discussionOf && (
+            <small className="compose-note" title={cwd}>
+              发送后加入同一工作 · {pathTail(cwd)}
+            </small>
+          )}
+          {draft?.maintenance && (
+            <small className="compose-note">维护源码 · {draft.maintenance.name}</small>
+          )}
           {!fixed && !draft?.discussionOf && !draft?.maintenance && (
             <DirectoryPicker
               api={api}

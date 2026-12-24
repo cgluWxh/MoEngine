@@ -18,7 +18,7 @@ import { toast } from '@/ui/toast'
 import { Panels } from './AppPanel'
 import { QuoteLayer, type QuoteRoute } from './AttachmentCards'
 import { OpenChatFile } from './ChatFiles'
-import { client, downloadURL, message, type Overview, type Presentation } from './client'
+import { client, message, type Overview, type Presentation } from './client'
 import { ManageFiles } from './Composer'
 import { Conversation } from './Conversation'
 import { DirectoryPicker } from './DirectoryPicker'
@@ -35,7 +35,9 @@ import {
   liveChat,
   load,
   moveTab,
+  byKind,
   onScreen,
+  other,
   openTab,
   resourceTab,
   save,
@@ -49,15 +51,14 @@ import {
   type Side,
   type Tab,
 } from './layout'
-import { favoriteApp, Library, RelatedChats } from './Library'
+import type { OuterPin } from '@/layout/launcher'
+import { pinResource, Library, RelatedChats } from './Library'
 import { discussResource } from './NewTask'
-import { displayRecords, Entry, unread } from './PanelBar'
+import { Entry, unread } from './PanelBar'
 import { recommend, relatedSessions, workOf } from './relations'
 import {
-  attend,
   handoffPlayback,
-  onAttend,
-  retainAttention,
+  setSelected,
   showResource,
   stageRefresh,
   type ShowRequest,
@@ -103,7 +104,7 @@ const watchWidth = (fn: () => void) => {
   query.addEventListener('change', fn)
   return () => query.removeEventListener('change', fn)
 }
-// How many sides fit is a fact about the window. It never changes the layout.
+// How many sides fit is a fact about the window. One also means a side per kind.
 const useSingle = () => useSyncExternalStore(watchWidth, () => matchMedia(narrow).matches)
 
 const sessionsQuery = { queryKey: [client.base, 'sessions'], queryFn: client.list }
@@ -162,16 +163,11 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
     session?: string
   }>()
   const [background, setBackground] = useState(false)
-  const show = useCallback(
-    (next?: Popup, side: Side = 'left') => {
-      setAnchor(side)
-      if (core && next?.kind === 'apps') {
-        setPopup(undefined)
-        parent.postMessage({ type: 'moe.launcher' }, core)
-      } else setPopup(next)
-    },
-    [core],
-  )
+  const [outer, setOuter] = useState<OuterPin[]>([])
+  const show = useCallback((next?: Popup, side: Side = 'left') => {
+    setAnchor(side)
+    setPopup(next)
+  }, [])
 
   const tabs = sides.flatMap((side) => layout[side].tabs)
   const openChats = tabs.flatMap((t) => (t.kind === 'chat' ? t.session : []))
@@ -218,6 +214,9 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
   )
 
   useLayoutEffect(() => setDesk((d) => arrive(d, route)), [route])
+  useLayoutEffect(() => {
+    if (single) arrange(byKind)
+  }, [single, arrange])
   useLayoutEffect(() => save(viewer, desk), [viewer, desk])
   useEffect(() => {
     setDesk((d) => {
@@ -230,22 +229,15 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
       return deliver(d, items, works)
     })
   }, [items, overview, liveKey, single])
-  // A closed view is no longer something the person is working with.
   useLayoutEffect(() => {
-    retainAttention(openViews)
+    const selected = [layout.focused, other(layout.focused)].flatMap((side) => {
+      const t = layout[side].selected
+      return t?.kind === 'resource' ? t.view : []
+    })
+    setSelected(selected)
   }, [layout])
   const focusSide = useCallback(
     (side: Side) => arrange((l) => (l.focused === side ? l : { ...l, focused: side })),
-    [arrange],
-  )
-  useEffect(
-    () =>
-      onAttend((resource) =>
-        arrange((l) => {
-          const side = sideOf(l, resourceTab(resource))
-          return !side || l.focused === side ? l : { ...l, focused: side }
-        }),
-      ),
     [arrange],
   )
   useEffect(() => {
@@ -254,24 +246,24 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
     function blurred() {
       setTimeout(() => {
         const el = document.activeElement
-        const resource =
+        const side =
           el instanceof HTMLIFrameElement &&
-          el.closest<HTMLElement>('[data-resource]:not([data-off])')?.dataset.resource
-        if (resource && navigator.userActivation?.isActive) attend(resource)
+          el.closest<HTMLElement>('[data-side]:not([data-off])')?.dataset.side
+        if (side && navigator.userActivation?.isActive) focusSide(side as Side)
       }, 50)
     }
     window.addEventListener('blur', blurred)
     return () => window.removeEventListener('blur', blurred)
-  }, [])
+  }, [focusSide])
   // Only pointer and key events: a focus event can also come from a script.
-  // Menus bubble here from their portals, and carry a data-side of their own.
+  // Menus bubble here from their portals. One opened inside a dialog or popup is
+  // in the bench too; its data-side says where it opened, not which side it is on.
   function touched(target: EventTarget, trusted: boolean, bench: Element) {
     if (!trusted || !(target instanceof Element) || !bench.contains(target)) return
-    const side = target.closest<HTMLElement>('[data-side]')?.dataset.side as Side | undefined
+    const side = target.closest<HTMLElement>('[data-side]:not([role="menu"])')?.dataset.side as
+      Side | undefined
     if (!side) return
     focusSide(side)
-    const resource = target.closest<HTMLElement>('[data-resource]')?.dataset.resource
-    if (resource) attend(resource)
     const session = target.closest<HTMLElement>('[data-session]')?.dataset.session
     if (session)
       setDesk((d) => (d.recent[0] === session ? d : { ...d, recent: touch(d.recent, session) }))
@@ -345,10 +337,7 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
       const kind = side === 'left' ? 'chats' : 'apps'
       const action = barAction(layout, side, single, popup?.kind === kind)
       if (action === 'list') {
-        if (side === 'right' && core) {
-          setPopup(undefined)
-          parent.postMessage({ type: 'moe.launcher', pinned: true }, core)
-        } else show({ kind })
+        show({ kind })
         return
       }
       setPopup(undefined)
@@ -362,9 +351,10 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
       chat: () => press('left'),
     })
     return () => surface(undefined)
-  }, [surface, layout, single, visible, attention, menu, popup, core, show, focusSide])
+  }, [surface, layout, single, visible, attention, menu, popup, show, focusSide])
   useEffect(() => {
     if (!core) return
+    // Only a Core from before the shared library reads these.
     const apps = items
       .filter((t) => t.standalone && !t.unavailable)
       .map((t) => ({ id: t.resource, title: t.title, favorite: t.favorite, single: t.single }))
@@ -409,31 +399,13 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
         return
       }
       if (m?.type === 'moe.dismiss') setPopup(undefined)
-      if (m?.type === 'moe.files') {
-        setPopup(undefined)
-        setPicker({ handler: m.id || '' })
+      if (m?.type === 'moe.pins') {
+        setOuter(m.items)
         return
-      }
-      if (m?.type === 'moe.history') {
-        const history = displayRecords(items).map((t) => ({
-          id: t.resource,
-          title: t.title,
-          at: t.lastShown,
-          markdown: !!t.handler,
-          single: t.single,
-        }))
-        parent.postMessage({ type: 'moe.records', items: history }, e.origin)
       }
       const item = resources.get(m?.id)
       if (!item) return
       if (m.type === 'moe.open') openResource(item.resource)
-      if (m.type === 'moe.download' && (item.handler || item.single)) {
-        if (downloadFrame.current) downloadFrame.current.src = downloadURL(item.resource)
-      }
-      if (m.type === 'moe.pin' && item.standalone)
-        void favoriteApp(item, typeof m.favorite === 'boolean' ? m.favorite : undefined)
-          .then(sync)
-          .catch(() => parent.postMessage({ type: 'moe.pinFailed' }, e.origin))
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
@@ -463,8 +435,6 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
       return
     }
     arrange((l) => openTab(l, resourceTab(resource)))
-    // After the new layout is known, so a view opened just now also counts.
-    setTimeout(() => attend(resource))
   }
   const select = (t: Tab) => (t.kind === 'chat' ? pick(t.session) : openResource(t.view))
   async function openFile(resource: string, time?: number) {
@@ -616,11 +586,10 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
                   resources={resources}
                   chatTitle={chatTitle}
                   askFor={askFor}
-                  favorite={(t) => void favoriteApp(t).then(sync, (e) => toast.error(e))}
+                  pin={(t) => void pinResource(t).then(sync, (e) => toast(message(e)))}
                   actions={{
                     select,
                     close,
-                    create,
                     move: (t) => {
                       arrange((l) => moveTab(l, t))
                       if (t.kind === 'chat') pick(t.session)
@@ -701,7 +670,18 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
               {...common}
             />
           ) : popup.kind === 'apps' ? (
-            <Library items={items} files={files} open={openResource} {...common} />
+            <Library
+              items={items}
+              outer={outer}
+              files={files}
+              open={openResource}
+              openOuter={(p) => {
+                setPopup(undefined)
+                if (core) parent.postMessage({ type: 'moe.openOn', id: p.id, node: p.node }, core)
+              }}
+              unpinOuter={(p) => core && parent.postMessage({ type: 'moe.unpin', id: p.id }, core)}
+              {...common}
+            />
           ) : (
             related && <RelatedChats key={related.resource} resource={related} {...common} />
           )}

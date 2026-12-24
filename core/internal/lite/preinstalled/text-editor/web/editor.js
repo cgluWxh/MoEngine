@@ -100,6 +100,7 @@ function openEditor(file) {
         get dirty() {
           return dirty
         },
+        set dirty(_) {}, // Assigned only to announce a change.
       },
       locate,
       {
@@ -124,7 +125,11 @@ function openEditor(file) {
   }
   function update() {
     const changed = !saved.eq(view.state.doc)
-    if (dirty !== changed) moe.lifecycle.setDirty(changed)
+    if (dirty !== changed) {
+      moe.lifecycle.setDirty(changed)
+      // Before the getter reports it. Further typing announces nothing.
+      if (shared) shared.dirty = changed
+    }
     dirty = changed
     const { line, col } = cursor()
     el('position').textContent = `${line}:${col}`

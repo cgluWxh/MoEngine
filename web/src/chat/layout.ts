@@ -73,6 +73,26 @@ export function moveTab(layout: Layout, tab: Tab): Layout {
     solo: false,
   }
 }
+// A phone has no sides to arrange: the left is always chats, the right always
+// resources. Each keeps what was last selected, and the one in front stays there.
+export function byKind(layout: Layout): Layout {
+  const home = (t: Tab): Side => (t.kind === 'chat' ? 'left' : 'right')
+  if (sides.every((side) => layout[side].tabs.every((t) => home(t) === side))) return layout
+  const facing = front(layout)
+  const selected = [layout[facing].selected, layout[other(facing)].selected]
+  const all = sides.flatMap((side) => layout[side].tabs)
+  const panel = (side: Side): Panel => {
+    const tabs = all.filter((t) => home(t) === side)
+    return { tabs, selected: selected.find((t) => t && home(t) === side) ?? tabs.at(-1) ?? null }
+  }
+  return {
+    ...layout,
+    left: panel('left'),
+    right: panel('right'),
+    focused: selected[0] ? home(selected[0]) : layout.focused,
+    solo: false,
+  }
+}
 // An empty side takes no room: what is open fills the page until the person or
 // an Agent puts something beside it.
 export const front = (layout: Layout): Side =>

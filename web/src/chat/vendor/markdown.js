@@ -11,7 +11,7 @@
 // 语言为 choices 的代码块不输出（那是给页面做快捷选项按钮的，见 choicesOf）。
 //
 // 转义的原则：整段文字先 esc()，再在转义后的文字上做行内替换，所以输出里只会有这里自己拼的标签。
-// 占位符（\u0000 = 行内代码、\u0002 = 已生成的链接）用控制字符，render() 一进门就把正文里的控制字符删掉，正文伪造不了。
+// 占位符（\u0000 = 行内代码、\u0001 = 反斜杠转义的字符、\u0002 = 已生成的链接、\u0003 = 表格里的 \|）用控制字符，render() 一进门就把正文里的控制字符删掉，正文伪造不了。
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const UNESC = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
@@ -88,8 +88,29 @@ function mapLinks(s, image, fn) {
 // 同一段里出现 & 的也拦：「java&#115;cript:」「java&colon;script」靠 HTML 实体拼出协议，钩子要是忘了 esc() 就中招
 const safeHref = (h) => !/^[^/?]*[:&]/.test(h) || /^(https?|file):/i.test(h);
 // 自动成链：前面得是行首 / 空白 / 左括号。\u0000 \u0002 是占位符，不能被网址吞进去
-const RE_AUTO = /(^|[\s(（])(https?:\/\/[^\s<)）\u0000\u0002]+)/g;
+const RE_AUTO = /(^|[\s(（]|<br>)(https?:\/\/[^\s<)）\u0000\u0002]+)/g;
 const emph = (s) => s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<i>$2</i>');
+
+// 反斜杠转义：\* \_ \| 等 ASCII 标点原样显示。和行内代码一趟扫完：代码里的反斜杠不动，\` 也不会开始一段代码
+const RE_LITERAL = /\\(&(?:amp|lt|gt|quot|#39);|[!-\/:-@[-`{-~])|`([^`\n]+)`/g;
+// 作者直接写的 HTML：只认下面这些纯排版标签，不能带任何属性，开合必须在同一行里配对（<br> 除外）。
+// 其余一律当普通文字显示，不会消失
+const RE_TAG = /&lt;(\/?)(br|b|strong|i|em|u|s|del|mark|sub|sup|kbd)\s*(\/?)&gt;/gi;
+function tags(s) {
+  if (!s.includes('&lt;')) return s;
+  const found = [...s.matchAll(RE_TAG)], keep = new Map(), open = [];
+  found.forEach((m, i) => {
+    const name = m[2].toLowerCase();
+    if (name === 'br') { if (!m[1]) keep.set(i, '<br>'); }
+    else if (m[3]) return;
+    else if (!m[1]) open.push([name, i]);
+    else if (open.length && open[open.length - 1][0] === name) {
+      keep.set(open.pop()[1], `<${name}>`); keep.set(i, `</${name}>`);
+    }
+  });
+  let i = 0;
+  return s.replace(RE_TAG, (m) => keep.get(i++) ?? m);
+}
 
 const REL = 'rel="noopener noreferrer nofollow"';
 // 默认：只有网上的地址出链接；本机路径这里没法给（要看是页面还是分享页），只留文字。
@@ -111,27 +132,30 @@ export function createMarkdown(hooks = {}) {
   const heading = hooks.heading ?? defaultHeading, media = hooks.media ?? null;
 
   function inline(s) {   // s 已 esc
-    const codes = [], held = [];
+    const codes = [], held = [], literals = [];
     const hold = (h) => '\u0002' + (held.push(h) - 1) + '\u0002';
-    const back = (t) => t.replace(/\u0000(\d+)\u0000/g, (m, i) => '<code>' + codes[+i] + '</code>');
-    s = s.replace(/`([^`\n]+)`/g, (m, c) => '\u0000' + (codes.push(c) - 1) + '\u0000');
+    const plain = (t) => t.replace(/\u0001(\d+)\u0001/g, (m, i) => literals[+i]);
+    const back = (t) => plain(t).replace(/\u0000(\d+)\u0000/g, (m, i) => '<code>' + codes[+i] + '</code>');
+    s = s.replace(RE_LITERAL, (m, c, code) => c
+      ? '\u0001' + (literals.push(c) - 1) + '\u0001'
+      : '\u0000' + (codes.push(code) - 1) + '\u0000');
     // 先 ![alt](地址)，再 [文字](地址)（和原来的顺序一样：[![徽章](图)](链接) 里面的图先成链）。
     // 都先生成、先占位：地址里的 * 不会被当成强调，网址也不会在链接文字里再被自动成链
     const mk = (image) => (t, p) => {
       if (!image && !t) return null;   // [](x) 不是链接；![](x) 是（文字用文件名）
-      const href = unesc(p.replace(/\u0000(\d+)\u0000/g, (_, i) => '`' + codes[+i] + '`'));   // 地址里的反引号还原成作者写的样子
+      const href = unesc(plain(p).replace(/\u0000(\d+)\u0000/g, (_, i) => '`' + codes[+i] + '`'));   // 地址里的反引号还原成作者写的样子
       const text = t || esc(baseName(href));
       if (!safeHref(href)) return text;
-      if (image && hooks.image) return hold(hooks.image(unesc(t), href));
-      return hold(link(back(emph(text.replace(/\u0002(\d+)\u0002/g, (m, i) => held[+i]))), href));
+      if (image && hooks.image) return hold(hooks.image(unesc(plain(t)), href));
+      return hold(link(back(tags(emph(text.replace(/\u0002(\d+)\u0002/g, (m, i) => held[+i])))), href));
     };
     // Document images may use angle-bracket destinations with spaces or parentheses.
     if (hooks.image) s = s.replace(/(!\[[^\]\n]{0,1000}\]\()&lt;(.{1,4096}?)&gt;\)/g,
       (_, start, path) => start + path.replace(/ /g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29') + ')');
     s = mapLinks(s, true, mk(true));
     s = mapLinks(s, false, mk(false));
-    s = emph(s);
-    s = s.replace(RE_AUTO, (m, pre, u) => pre + hold(link(u, unesc(u))));
+    s = tags(emph(s));
+    s = s.replace(RE_AUTO, (m, pre, u) => { u = plain(u); return pre + hold(link(u, unesc(u))); });
     return back(s.replace(/\u0002(\d+)\u0002/g, (m, i) => held[+i]));
   }
 
@@ -152,7 +176,7 @@ export function createMarkdown(hooks = {}) {
       }
       if (isTableStart(L, i)) {
         const rows = []; while (i < L.length && /^\s*\|/.test(L[i])) rows.push(L[i++]);
-        const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => inline(esc(c.trim())));
+        const cells = (r) => r.trim().replace(/\\\|/g, '\u0003').replace(/^\||\|$/g, '').split('|').map((c) => inline(esc(c.trim().replace(/\u0003/g, '|'))));
         out.push('<div class="tw"><table><tr>' + cells(rows[0]).map((c) => '<th>' + c + '</th>').join('') + '</tr>' +
           rows.slice(2).map((r) => '<tr>' + cells(r).map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</table></div>');
         continue;
