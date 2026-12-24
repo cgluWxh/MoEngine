@@ -114,6 +114,7 @@ CLI
   moe update [--check] [--force]  update moe from the latest GitHub release
 
 To publish a public app that stays available independently of this node, see moe help publish.
+Details and examples for one command: moe help <command>.
 `
 
 func main() {
@@ -134,6 +135,15 @@ func run(args []string) error {
 	if len(args) == 2 && ((args[0] == "help" && args[1] == "publish") || (args[0] == "publish" && args[1] == "help")) {
 		fmt.Print(publishUsage)
 		return nil
+	}
+	if len(args) == 2 && args[0] == "help" {
+		return runHelp(args[1])
+	}
+	if len(args) > 1 && (args[1] == "--help" || args[1] == "-h") {
+		// Commands with free-form arguments must not take --help for one.
+		if _, ok := commandHelp[args[0]]; ok || args[0] == "zergit" {
+			return help(os.Stdout, args[0])
+		}
 	}
 	switch args[0] {
 	case "zergit":
@@ -182,6 +192,13 @@ func run(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown command %q; see moe help", args[0])
+}
+
+func runHelp(command string) error {
+	if _, ok := commandFlags[command]; ok {
+		return runRemote(command, []string{"--help"})
+	}
+	return help(os.Stdout, command)
 }
 
 // projectDir 返回项目目录：指定了就用指定的，否则从当前目录向上找 moe.yaml。

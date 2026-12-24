@@ -37,19 +37,19 @@ func TestInvitationIsExactAndRevocable(t *testing.T) {
 	for _, r := range s.refs {
 		ref = r
 	}
-	if !h.canScript(ref) || !h.workspaceAccess(ref) || h.invitationContext(testID, testID) == "" {
+	if !h.workspaceAccess(ref) || h.invitationContext(testID, testID) == "" {
 		t.Fatal("missing grant")
 	}
 	for _, mutate := range []func(*instanceRef){func(r *instanceRef) { r.session = other }, func(r *instanceRef) { r.page = other }, func(r *instanceRef) { r.instance = other }, func(r *instanceRef) { r.document = testID }, func(r *instanceRef) { r.resource = "other" }, func(r *instanceRef) { r.invitation = "" }} {
 		bad := ref
 		mutate(&bad)
-		if h.canScript(bad) || h.workspaceAccess(bad) {
+		if h.workspaceAccess(bad) {
 			t.Fatal("grant escaped target")
 		}
 	}
 	w := httptest.NewRecorder()
 	s.revokeInvitation(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"page":"`+testID+`","token":"`+other+`"}`)))
-	if w.Code != 204 || h.canScript(ref) || h.workspaceAccess(ref) || h.invitationContext(testID, testID) != "" {
+	if w.Code != 204 || h.workspaceAccess(ref) || h.invitationContext(testID, testID) != "" {
 		t.Fatal("revoked grant remained active")
 	}
 }

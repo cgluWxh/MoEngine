@@ -183,6 +183,9 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 	if err != nil {
 		return err
 	}
+	if _, app := h.projects[name]; !app && target != nil && target.path != "" {
+		name = target.path
+	}
 	handler, editor := h.opener(handler)
 	if handler == textEditor && binaryViewer(fileHandler(name)) || handler != "" && handler != textEditor && handler != fileHandler(name) {
 		return errors.New("所选打开方式不可用或不支持此文件")

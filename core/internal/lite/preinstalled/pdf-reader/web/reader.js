@@ -333,7 +333,7 @@ function share() {
     {
       writable: ['page', 'find'],
       description:
-        'PDF: patch either {"page":N} (1-based file order) or {"find":"short phrase"} to reveal text from the current page, wrapping once. Read the source PDF for contents.',
+        'Go to {"page":N} (file order, from 1) or {"find":"short phrase"} (onward from the current page, then wraps). Read the source PDF for contents.',
     },
   )
 }

@@ -99,6 +99,52 @@ func (s DataScope) normalized() (DataScope, error) {
 	return s, nil
 }
 
+func (s DataScope) label() string {
+	switch {
+	case s.Scope != "user":
+		return "shared app data"
+	case s.User == "@current":
+		return "the current user's data"
+	}
+	return "user " + s.User + "'s data"
+}
+
+// other is the workspace scope a page or command may have used instead: pages
+// default to the user's data and the CLI to shared data.
+func (c *Client) other(s DataScope) (scope DataScope, flag string, ok bool) {
+	switch {
+	case !c.local:
+	case s.Scope == "app":
+		return DataScope{"user", "@current"}, "add --current-user", true
+	case s.User == "@current":
+		return DataScope{Scope: "app"}, "omit --current-user", true
+	}
+	return s, "", false
+}
+
+// empty reports an empty listing. has looks for one entry in the other scope.
+func (c *Client) empty(s DataScope, none string, has func(DataScope) (bool, error)) error {
+	other, flag, ok := c.other(s)
+	if !ok {
+		_, err := fmt.Fprintln(c.Out, none)
+		return err
+	}
+	line := "Empty: " + s.label()
+	found, err := has(other)
+	if err != nil {
+		return err
+	}
+	if found {
+		line += " | " + capital(other.label()) + " has entries: " + flag
+	} else {
+		line += " and " + other.label()
+	}
+	_, err = fmt.Fprintln(c.Out, line)
+	return err
+}
+
+func capital(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
 func (s DataScope) query(extra url.Values) string {
 	q := url.Values{}
 	for k, v := range extra {
@@ -182,8 +228,18 @@ func (c *Client) KVListAfter(ctx context.Context, id string, scope DataScope, pr
 		cursor = out.NextCursor
 	}
 	if n == 0 {
-		fmt.Fprintln(c.Out, "没有数据")
-		return nil
+		return c.empty(scope, "没有数据", func(s DataScope) (bool, error) {
+			extra := url.Values{"limit": {"1"}}
+			if prefix != "" {
+				extra.Set("prefix", prefix)
+			}
+			if after > 0 {
+				extra.Set("updated_after", strconv.FormatInt(after, 10))
+			}
+			var out struct{ Items []kvItem }
+			err := c.call(ctx, http.MethodGet, kvPath(id, s.Scope, "")+s.query(extra), nil, &out)
+			return len(out.Items) > 0, err
+		})
 	}
 	return w.Flush()
 }
@@ -203,7 +259,18 @@ func (c *Client) KVGet(ctx context.Context, id string, scope DataScope, key stri
 	}
 	var item kvItem
 	if err := c.call(ctx, http.MethodGet, kvPath(id, scope.Scope, key)+scope.query(nil), nil, &item); err != nil {
-		return err
+		other, flag, ok := c.other(scope)
+		if !ok || !notFound(err) {
+			return err
+		}
+		err = c.call(ctx, http.MethodGet, kvPath(id, other.Scope, key)+other.query(nil), nil, nil)
+		if err == nil {
+			return fmt.Errorf("Not found: %q in %s | Exists in %s: %s", key, scope.label(), other.label(), flag)
+		}
+		if !notFound(err) {
+			return err
+		}
+		return fmt.Errorf("Not found: %q in %s or %s", key, scope.label(), other.label())
 	}
 	var buf bytes.Buffer
 	if json.Indent(&buf, item.Value, "", "  ") != nil {
@@ -212,6 +279,11 @@ func (c *Client) KVGet(ctx context.Context, id string, scope DataScope, key stri
 	}
 	fmt.Fprintln(c.Out, buf.String())
 	return nil
+}
+
+func notFound(err error) bool {
+	var failure *APIError
+	return errors.As(err, &failure) && failure.Message == "not_found"
 }
 
 // KVSet 写入一个 JSON 值。
@@ -293,8 +365,11 @@ func (c *Client) FilesList(ctx context.Context, id string, scope DataScope) erro
 		cursor = out.NextCursor
 	}
 	if n == 0 {
-		fmt.Fprintln(c.Out, "没有文件")
-		return nil
+		return c.empty(scope, "没有文件", func(s DataScope) (bool, error) {
+			var out struct{ Files []fileInfo }
+			err := c.call(ctx, http.MethodGet, filesPath(id, "")+s.query(url.Values{"scope": {s.Scope}, "limit": {"1"}}), nil, &out)
+			return len(out.Files) > 0, err
+		})
 	}
 	return w.Flush()
 }

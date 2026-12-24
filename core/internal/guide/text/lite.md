@@ -22,7 +22,7 @@ When delivering a new result, use `show --describe` to leave useful notes on the
 
 `--describe` only fills empty notes. If notes exist, the new text is neither appended nor saved. To revise a known resource, read `"$MOE_CLI" describe <path|app|resourceId>` first, then supply the complete replacement as text or `--stdin` (UTF-8, 16 KiB); `''` clears it. Distinguish what worked then from what is installed now.
 
-Use `show` to bring the user directly to something worth inspecting or trying. Paths are relative to the conversation's working directory. Omit `--state` to open without repositioning.
+Use `show` to bring the user directly to something worth inspecting or trying. Paths are relative to the current directory, as in any shell command; files must be inside the conversation's working directory. Omit `--state` to open without repositioning.
 
 ```bash
 "$MOE_CLI" show ./notes.md --state '{"find":"Integral windup"}'
@@ -35,7 +35,7 @@ Use `show` to bring the user directly to something worth inspecting or trying. P
 
 Pages and lines start at 1; count PDF pages in file order. Media positions are seconds; seeking doesn't start playback. A position tells you where to look, not what the content says. Check the file or transcript as needed.
 
-When resuming a book together, remind the user of the idea you were exploring and return to that passage. Give them time to read. For a quick comparison, two slide excerpts inline may be more useful than switching pages.
+When resuming a book together, remind the user of the idea you were exploring and return to that passage. Go to one place at a time and leave it there while they read, rather than turning several pages in one reply. Then invite them to continue, or wait for their next question. For a quick comparison, two slide excerpts inline may be more useful than switching pages.
 
 If the user wants to fix a paragraph themselves, find it in the Typst or LaTeX source and open it at that line. You edit the same files: check for recent changes before writing. Unsaved edits aren't on disk. Saving source doesn't necessarily rebuild its output.
 

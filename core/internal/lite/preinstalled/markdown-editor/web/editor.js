@@ -270,7 +270,7 @@ function share() {
     {
       writable: ['find'],
       description:
-        'Milkdown: section is the heading path near the viewport top. lastSave.section is the cursor at save, not an edit record. dirty means unsaved work. Patch only {"find":"heading or phrase"} to reveal the first matching block.',
+        'Go to {"find":"heading or phrase"} (first match). section: headings at the top of the view. dirty: unsaved edits. lastSave.section: cursor at save, not what changed.',
     },
   )
   // Async, so a rejected request is reported to the assistant, not to the user.

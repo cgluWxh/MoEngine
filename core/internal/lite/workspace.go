@@ -99,9 +99,9 @@ func (h *hosts) presentationWith(root, name, handler string) (presentation, erro
 	f, err := openLocal(root, name)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return t, errors.New("File not found in the working directory.")
+			return t, fmt.Errorf("File not found: %s", filepath.Join(root, filepath.FromSlash(name)))
 		}
-		return t, errors.New("File access denied or outside the working directory.")
+		return t, fmt.Errorf("Access denied. Only regular files inside the working directory %s can be opened, not links or hidden paths.", root)
 	}
 	defer f.Close()
 	t.Editor = t.Handler

@@ -70,7 +70,7 @@ func resultTempDir(t *testing.T) string {
 func TestAppReceiptOrder(t *testing.T) {
 	s := newStateRouter()
 	a := stateSnapshot{Page: testID, Instance: testID, Resource: "quiz", JSON: `{"current":"c15"}`, Writable: true, Fields: "current", Description: "Question ID"}
-	line, err := s.receipt(testID, a, "", "")
+	line, err := s.receipt(testID, a, "")
 	if err != nil || len(s.refs) != 1 {
 		t.Fatal(err, line)
 	}
@@ -86,12 +86,12 @@ func TestReceiptCapabilities(t *testing.T) {
 	resultTempDir(t)
 	s := newStateRouter()
 	a := stateSnapshot{Page: testID, Instance: testID, Resource: "app", JSON: `{"x":"` + strings.Repeat("x", 17000) + `"}`}
-	line, err := s.receipt(testID, a, "", "")
+	line, err := s.receipt(testID, a, "")
 	if err != nil || strings.ContainsAny(line, "\n\r") || !strings.Contains(line, "Local attachment:") || !strings.Contains(line, "state get ") || strings.Contains(line, "state set") || strings.Contains(line, " js ") {
 		t.Fatal(line, err)
 	}
 	a.JSON, a.Document = "", testID
-	line, err = s.receipt(testID, a, "", "")
+	line, err = s.receipt(testID, a, "")
 	if err != nil || !strings.Contains(line, `"$MOE_CLI" js `) || strings.Contains(line, "state ") || strings.Contains(line, " REF") {
 		t.Fatal(line, err)
 	}

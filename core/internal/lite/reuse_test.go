@@ -70,7 +70,7 @@ func TestReuseSpaces(t *testing.T) {
 		r := httptest.NewRequest("POST", "/api/lite/use", strings.NewReader(string(body)))
 		r.Header.Set("Authorization", "Bearer "+h.secret)
 		h.command(w, r)
-		if w.Code != 204 {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "Bound and shown") {
 			t.Fatal(w.Code, w.Body.String())
 		}
 		if h.use(ctx, session, file, "fresh", "") == nil {

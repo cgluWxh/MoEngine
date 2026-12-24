@@ -106,7 +106,7 @@ function openEditor(file) {
       {
         writable: ['line'],
         description:
-          'Text editor: visibleLines is [first,last]. Patch {"line":N} to reveal a 1-based line without moving cursorLine. dirty means unsaved edits. lastSave records the cursor at save and save count, not which lines changed.',
+          'Go to {"line":N} (from 1); the cursor stays. visibleLines: [first,last]. dirty: unsaved edits. lastSave: cursor at save, not what changed.',
       },
     )
     if (shared.line !== undefined)

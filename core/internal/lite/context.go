@@ -156,9 +156,9 @@ func (h *hosts) liveContext(ctx context.Context, session, page string, items []c
 		a.Title = entry.title
 		a.Resource = item.Resource
 		if entry.handler != "" {
-			a.Document = ""
+			a.Fields = "" // A viewer's description already names them.
 		}
-		line, err := s.receipt(session, a, entry.handler, "")
+		line, err := s.receipt(session, a, entry.handler)
 		if err != nil {
 			continue
 		}

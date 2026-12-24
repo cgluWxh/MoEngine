@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 )
 
 // Which data an app uses in a conversation. Only an actual binding of the work
@@ -77,7 +78,14 @@ func (h *hosts) useCommand(w http.ResponseWriter, r *http.Request) {
 		commandError(w, err.Error(), 409)
 		return
 	}
-	w.WriteHeader(204)
+	h.mu.Lock()
+	p, ok := h.projects[q.Source]
+	if !ok {
+		p, _ = h.bySource(q.Source)
+	}
+	h.mu.Unlock()
+	data := map[string]string{"fresh": "new and empty", "share": "shared with " + q.From, "copy": "copied from " + q.From}[q.Mode]
+	respond(w, map[string]string{"message": fmt.Sprintf(`Bound and shown: %s | Data: %s | Live state: "$MOE_CLI" context`, strings.Join(strings.Fields(p.Title), " "), data)})
 }
 
 func (h *hosts) use(ctx context.Context, session, source, mode, from string) error {

@@ -68,6 +68,16 @@ func (c *Client) ResolveLocal(ctx context.Context, name string) (string, error) 
 	err = c.call(ctx, "POST", "/api/lite/resolve", map[string]string{"source": path}, &out)
 	return out.Name, err
 }
+
+// message runs a workspace command and prints its one-line result.
+func (c *Client) message(ctx context.Context, path string, body any) error {
+	var out struct{ Message string }
+	if err := c.call(ctx, http.MethodPost, path, body, &out); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(c.Out, out.Message)
+	return err
+}
 func (c *Client) Migrate(ctx context.Context, src, dst string) error {
 	from, err := filepath.Abs(src)
 	if err != nil {
@@ -77,7 +87,7 @@ func (c *Client) Migrate(ctx context.Context, src, dst string) error {
 	if err != nil {
 		return err
 	}
-	return c.call(ctx, "POST", "/api/lite/migrate", map[string]string{"source": from, "destination": to}, nil)
+	return c.message(ctx, "/api/lite/migrate", map[string]string{"source": from, "destination": to})
 }
 
 // localSession tells the node which conversation is asking and, for one
@@ -95,6 +105,7 @@ func (s localSession) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 func (c *Client) SetLocalSession(session, from string) {
+	c.local = true
 	if session != "" || from != "" {
 		c.SetTransport(localSession{session, from})
 	}
@@ -107,7 +118,7 @@ func (c *Client) Use(ctx context.Context, source, session, mode, from string) er
 	if err != nil {
 		return err
 	}
-	return c.call(ctx, "POST", "/api/lite/use", map[string]string{"session": session, "source": path, "mode": mode, "from": from}, nil)
+	return c.message(ctx, "/api/lite/use", map[string]string{"session": session, "source": path, "mode": mode, "from": from})
 }
 func (c *Client) LocalContext(ctx context.Context, session string) error {
 	var out struct{ Text string }
@@ -122,17 +133,19 @@ func (c *Client) LocalContext(ctx context.Context, session string) error {
 	return nil
 }
 func (c *Client) Show(ctx context.Context, name, session string, refresh bool, handler, state, description string) error {
-	if ext := strings.ToLower(filepath.Ext(name)); ext != ".md" && ext != ".markdown" && ext != ".pdf" {
-		var err error
-		name, err = localSource(name)
-		if err != nil {
-			return err
-		}
+	name, err := localSource(name)
+	if err != nil {
+		return err
+	}
+	// A bare name can be a registered app or a file here. Lite knows which.
+	path, err := filepath.Abs(name)
+	if err != nil {
+		return err
 	}
 	if session == "" {
 		return fmt.Errorf("请在 Lite 会话中执行，或用 --session UUID 指定目标会话")
 	}
-	body := map[string]any{"name": name, "session": session, "refresh": refresh, "with": handler}
+	body := map[string]any{"name": name, "path": path, "session": session, "refresh": refresh, "with": handler}
 	if description != "" {
 		if !utf8.ValidString(description) || len(description) > 16384 {
 			return fmt.Errorf("--describe requires valid UTF-8, at most 16384 bytes")
@@ -205,5 +218,9 @@ func (c *Client) Invalidate(ctx context.Context, id string, scope DataScope, top
 	if err != nil {
 		return err
 	}
-	return c.call(ctx, http.MethodPost, appPath(id, "/moe/events/invalidate")+sc.query(nil), map[string]string{"scope": sc.Scope, "topic": topic}, nil)
+	if err = c.call(ctx, http.MethodPost, appPath(id, "/moe/events/invalidate")+sc.query(nil), map[string]string{"scope": sc.Scope, "topic": topic}, nil); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(c.Out, "Sent: %q to pages subscribed in %s\n", topic, sc.label())
+	return err
 }

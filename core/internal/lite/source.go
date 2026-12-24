@@ -142,6 +142,9 @@ func (h *hosts) showSource(path string) (string, error) {
 	if ok && old.File == "" {
 		return old.Name, nil
 	}
+	if st, e := os.Stat(path); e == nil && st.IsDir() {
+		return "", errors.New("This folder is not a registered app. Show a file in it, or register a folder that has moe.yaml with moe host.")
+	}
 	p, e := single(path)
 	if e != nil {
 		return "", e
@@ -181,7 +184,7 @@ func (h *hosts) sourceCommand(w http.ResponseWriter, r *http.Request) {
 		commandError(w, err.Error(), 409)
 		return
 	}
-	w.WriteHeader(204)
+	respond(w, map[string]string{"message": fmt.Sprintf(`Moved: %s -> %s | Identity and data kept | Open: "$MOE_CLI" show %s`, q.Source, q.Destination, shellPath(q.Destination))})
 }
 func (h *hosts) migrateSource(old project, dst string) error {
 	if _, ok := h.bySource(dst); ok {

@@ -11,17 +11,6 @@ import (
 	"time"
 )
 
-func (h *hosts) canScript(ref instanceRef) bool {
-	if ref.invitation != "" {
-		return h.validInvitation(ref)
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	allowed, err := h.sessionAccess(ref.session)
-	tab, ok := allowed[ref.resource]
-	return err == nil && ok && tab.Handler == ""
-}
-
 func scriptOutput(raw string) (string, error) {
 	ext := ".json"
 	if strings.HasPrefix(raw, `"`) {
@@ -70,7 +59,7 @@ func (h *hosts) javascript(w http.ResponseWriter, r *http.Request) {
 		commandError(w, "Instance expired, offline or not available to this conversation.", 409)
 		return
 	}
-	if !h.canScript(ref) {
+	if !h.workspaceAccess(ref) {
 		commandError(w, "Application is no longer in this workspace.", 409)
 		return
 	}

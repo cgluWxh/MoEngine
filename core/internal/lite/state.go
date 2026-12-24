@@ -121,7 +121,7 @@ type snapshotBlock struct {
 }
 
 // CLI and chat share validation and reference binding, not presentation.
-func (s *stateRouter) receipt(session string, a stateSnapshot, handler, hint string) (string, error) {
+func (s *stateRouter) receipt(session string, a stateSnapshot, handler string) (string, error) {
 	blocks, err := s.admitSnapshots(session, []stateSnapshot{a}, &claude.Prompt{}, nil)
 	if err != nil {
 		return "", err
@@ -132,9 +132,6 @@ func (s *stateRouter) receipt(session string, a stateSnapshot, handler, hint str
 		line += " | " + b.data
 	} else if b.data != "" {
 		line += " | state=" + b.data
-	}
-	if hint != "" {
-		line += " | " + hint
 	}
 	return line + b.meta + " | Action: " + b.ref.cliActions(b.key, handler), nil
 }
@@ -258,7 +255,7 @@ func (s *stateRouter) bind(blocks []snapshotBlock, p *claude.Prompt) {
 			}
 		}
 		if key == "" {
-			key = rand.Text()
+			key = s.newRef()
 		}
 		if p.CID != "" && r.writable {
 			// Queuing a future observation must not authorize the running turn to overwrite it.
@@ -272,6 +269,17 @@ func (s *stateRouter) bind(blocks []snapshotBlock, p *claude.Prompt) {
 		}
 		s.refs[key] = r
 		blocks[i].key = key
+	}
+}
+
+// Short enough to repeat in every command. A ref is only a name: each use checks
+// the conversation and page. Random, so an old one never names something new.
+func (s *stateRouter) newRef() string {
+	for {
+		key := rand.Text()[:6]
+		if _, taken := s.refs[key]; !taken {
+			return key
+		}
 	}
 }
 

@@ -114,6 +114,7 @@ type Client struct {
 	Config Config
 	Out    io.Writer
 	http   *http.Client
+	local  bool // Workspace data, where both scopes belong to the same person.
 	// PollInterval 是查询部署进度和跟踪日志的间隔。
 	PollInterval time.Duration
 }

@@ -436,13 +436,16 @@ export async function showResource(m: ShowRequest, open: () => Promise<Presentat
         break
       }
       if (f?.loaded && Date.now() - f.loaded > settle && (!panel.editor || !m.initial)) {
-        if (f.script && !m.initial && !panel.editor) snapshot = await readState(f)
+        if (f.script && !m.initial) snapshot = await readState(f)
         break
       }
       await new Promise((resolve) => setTimeout(resolve, 35))
     }
   } catch (e) {
     error = String(e)
+    // The file is open even if the place was not found. Say where it is instead.
+    const f = Array.from(frames.values()).find((f) => f.resource === m.resource && f.registered)
+    if (f && Date.now() < m.deadline) snapshot = await readState(f).catch(() => undefined)
   } finally {
     launches.delete(m.intent)
   }

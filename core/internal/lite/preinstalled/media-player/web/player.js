@@ -37,7 +37,7 @@ function open() {
       {
         writable: ['currentTime'],
         description:
-          'Media player: set currentTime in seconds to seek without starting playback. duration and paused are read-only. The snapshot contains no audio, video frames or transcript.',
+          'Seek with {"currentTime":seconds}; playback doesn\'t start. The snapshot has no audio, video frames or transcript.',
       },
     )
   }

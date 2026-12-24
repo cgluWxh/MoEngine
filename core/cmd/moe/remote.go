@@ -48,93 +48,78 @@ func runRemote(command string, args []string) error {
 		return cli.New(cfg, os.Stdout).JavaScript(ctx, args[0], code)
 	}
 	flags := flag.NewFlagSet("moe "+command, flag.ContinueOnError)
-	if command == "kv" || command == "files" {
-		usage := flags.Usage
-		flags.Usage = func() {
-			fmt.Fprintln(flags.Output(), "Workspace data: use --local, including over Remote. See moe guide storage.")
-			fmt.Fprintf(flags.Output(), "Browser SDK: /_moe/client.mjs is embedded. Inspect with moe sdk | grep -n -A 20 ' %s'\n", command)
-			usage()
-		}
-	}
 	var (
-		initial      = flags.String("state", "", "moe show: initial Shared State JSON object")
-		description  = flags.String("describe", "", "moe show: set initial resource notes only if empty (no append or overwrite)")
-		handler      = flags.String("with", "", "moe show: select file handler (a registered app whose manifest declares a matching `open`, e.g. text-editor or pdf-reader)")
-		refresh      = flags.Bool("refresh", false, "moe show: offer a web app reload (apply --state on acceptance); visible documents update automatically")
-		show         = flags.Bool("show", false, "moe host: present beside this conversation")
+		initial      = flags.String("state", "", "initial Shared State JSON object")
+		description  = flags.String("describe", "", "set initial resource notes only if empty (no append or overwrite)")
+		handler      = flags.String("with", "", "select file handler (a registered app whose manifest declares a matching `open`, e.g. text-editor or pdf-reader)")
+		refresh      = flags.Bool("refresh", false, "offer a web app reload (apply --state on acceptance); visible documents update automatically")
+		show         = flags.Bool("show", false, "present beside this conversation")
 		from         = flags.String("from", "", "a usageId referenced in this conversation: source for use, or read-only source for kv/files --local")
-		fresh        = flags.Bool("fresh", false, "use: bind empty KV and Files")
-		share        = flags.Bool("share", false, "use: share source KV and Files")
-		copyData     = flags.Bool("copy", false, "use: snapshot source KV and Files")
+		fresh        = flags.Bool("fresh", false, "bind empty KV and Files")
+		share        = flags.Bool("share", false, "share source KV and Files")
+		copyData     = flags.Bool("copy", false, "snapshot source KV and Files")
 		session      = flags.String("session", os.Getenv("MOE_CHAT_SESSION"), "target Lite conversation UUID")
 		local        = flags.Bool("local", false, "use moe zergit for kv, files or invalidate")
 		dir          = flags.String("dir", "", "project directory (default: nearest one with moe.yaml)")
 		appFlag      = flags.String("app", "", "app name (default: name in moe.yaml)")
 		upload       = flags.Bool("upload", false, "upload the files instead of deploying from git")
-		includeIgn   = flags.Bool("include-ignored", false, "moe clone: also download files that .gitignore excludes (upload/manual apps)")
+		includeIgn   = flags.Bool("include-ignored", false, "also download files that .gitignore excludes (upload/manual apps)")
 		yes          = flags.Bool("yes", false, "create the app without asking")
 		force        = flags.Bool("force", false, "discard local changes in the server's checkout")
 		lines        = flags.Int("n", 200, "number of log lines")
 		follow       = flags.Bool("f", false, "keep printing new log lines")
 		noOpen       = flags.Bool("no-browser", false, "do not open a browser")
 		confirmName  = flags.String("confirm", "", "app name, to confirm moe delete without a prompt")
-		none         = flags.Bool("none", false, "moe owner: make it a platform app without an owner")
-		scope        = flags.String("scope", "", "moe kv / files: app or user (default: app, or user with --user)")
-		currentUser  = flags.Bool("current-user", false, "Lite: use the current user's private data")
-		userFlag     = flags.String("user", "", "moe kv / files: whose user-scope data (name or ID)")
-		updatedAfter = flags.Int64("updated-after", 0, "moe kv ls: strictly newer than Unix milliseconds")
-		prefix       = flags.String("prefix", "", "moe kv ls: only keys with this prefix")
-		values       = flags.Bool("values", false, "moe kv ls: show the values")
-		outFlag      = flags.String("o", "", "moe files get / data pull: output file (- = stdout)")
-		nameFlag     = flags.String("as", "", "moe files put: file name (default: the file's name)")
-		dbFlag       = flags.String("db", "", "moe sql: database path in DATA_DIR (default: the only one)")
-		write        = flags.Bool("write", false, "moe sql: allow statements that change data")
-		limit        = flags.Int("limit", 0, "moe sql: most rows to return (default 1000)")
-		jsonOut      = flags.Bool("json", false, "moe sql: print the raw JSON result")
-		method       = flags.String("X", "", "moe curl: HTTP method")
-		bodyFlag     = flags.String("d", "", "moe curl: request body (@file reads a file, - reads stdin)")
-		include      = flags.Bool("i", false, "moe curl: print the status line and headers")
+		none         = flags.Bool("none", false, "make it a platform app without an owner")
+		scope        = flags.String("scope", "", "app or user (default: app, or user with --user)")
+		currentUser  = flags.Bool("current-user", false, "use the current user's private data")
+		userFlag     = flags.String("user", "", "whose user-scope data (name or ID)")
+		updatedAfter = flags.Int64("updated-after", 0, "strictly newer than Unix milliseconds")
+		prefix       = flags.String("prefix", "", "only keys with this prefix")
+		values       = flags.Bool("values", false, "show the values")
+		outFlag      = flags.String("o", "", "output file (- = stdout)")
+		nameFlag     = flags.String("as", "", "file name (default: the file's name)")
+		dbFlag       = flags.String("db", "", "database path in DATA_DIR (default: the only one)")
+		write        = flags.Bool("write", false, "allow statements that change data")
+		limit        = flags.Int("limit", 0, "most rows to return (default 1000)")
+		jsonOut      = flags.Bool("json", false, "print the raw JSON result")
+		method       = flags.String("X", "", "HTTP method")
+		bodyFlag     = flags.String("d", "", "request body (@file reads a file, - reads stdin)")
+		include      = flags.Bool("i", false, "print the status line and headers")
 		headers      list
 		add          list
 		remove       list
 	)
 	flags.Var(&add, "add", "add a member (repeatable)")
 	flags.Var(&remove, "remove", "remove a member (repeatable)")
-	flags.Var(&headers, "H", "moe curl: request header 'Name: value' (repeatable)")
+	flags.Var(&headers, "H", "request header 'Name: value' (repeatable)")
+	flags = only(flags, command)
 	rest, err := parse(flags, args)
+	if errors.Is(err, flag.ErrHelp) {
+		printCommandHelp(os.Stdout, command, flags)
+		return nil
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf("%w; see moe help %s", err, command)
 	}
 	var config cli.Config
-	if *handler != "" && command != "show" {
-		return errors.New("--with requires moe show")
-	}
-	if *description != "" && command != "show" {
-		return errors.New("--describe requires moe show")
-	}
-	if *initial != "" && command != "show" {
-		return errors.New("--state requires moe show")
-	}
-	if *show && command != "host" {
-		return errors.New("--show requires moe host")
-	}
 	if *currentUser {
-		if !*local || (command != "kv" && command != "files" && command != "invalidate") || *userFlag != "" || (*scope != "" && *scope != "user") {
-			return errors.New("--current-user requires local kv, files or invalidate and conflicts with --user or --scope app")
+		if !*local || *userFlag != "" || (*scope != "" && *scope != "user") {
+			return errors.New("--current-user requires --local and conflicts with --user or --scope app")
 		}
 		*scope = "user"
 	}
 	mode := ""
 	for name, enabled := range map[string]bool{"fresh": *fresh, "share": *share, "copy": *copyData} {
 		if enabled {
-			if mode != "" || command != "use" {
+			if mode != "" {
 				return errors.New("moe use requires exactly one of --fresh, --share, --copy")
 			}
 			mode = name
 		}
 	}
-	if *from != "" && command != "use" && !(*local && (command == "kv" || command == "files")) {
-		return errors.New("--from requires moe use, or kv/files with --local")
+	if *from != "" && command != "use" && !*local {
+		return errors.New("--from requires --local")
 	}
 	if *from != "" && *session == "" {
 		return errors.New("--from requires a Lite conversation or --session UUID")
@@ -146,13 +131,7 @@ func runRemote(command string, args []string) error {
 		return errors.New("usage: moe use <app|path> --fresh | --share --from <usageId> | --copy --from <usageId>")
 	}
 	if command == "state" || command == "use" || command == "host" || command == "unhost" || command == "show" || command == "migrate" || command == "context" || *local {
-		switch command {
-		case "state", "host", "show", "use", "unhost", "migrate", "context", "kv", "files", "invalidate":
-		default:
-			return errors.New("--local is only available for kv, files and invalidate")
-		}
 		config, err = cli.LocalConfig()
-
 	} else {
 		config, err = cli.LoadConfig()
 	}
@@ -196,6 +175,9 @@ func runRemote(command string, args []string) error {
 			return *appFlag, nil
 		}
 		project, err := projectDir(*dir)
+		if err != nil && *local {
+			return "", errors.New("Missing --app <name|path>, e.g. --app ./quiz.html")
+		}
 		if err != nil {
 			return "", fmt.Errorf("%w; pass the app name", err)
 		}

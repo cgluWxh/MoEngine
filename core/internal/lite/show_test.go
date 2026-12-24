@@ -93,20 +93,6 @@ func TestShowDescribe(t *testing.T) {
 	count(t, db, 2, `SELECT count(*) FROM presentation_intents`)
 }
 
-func TestDocumentShowHints(t *testing.T) {
-	for handler, field := range map[string]string{textEditor: `"line"`, pdfReader: `"page"`} {
-		if hint := documentHint(handler, false, false); !strings.Contains(hint, "--state") || !strings.Contains(hint, field) {
-			t.Fatal(hint)
-		}
-		if hint := documentHint(handler, false, true); strings.Contains(hint, "--state") || hint == "" {
-			t.Fatal(hint)
-		}
-	}
-	if hint := documentHint(markdownEditor, false, false); !strings.Contains(hint, "Milkdown") || !strings.Contains(hint, `"find"`) {
-		t.Fatal(hint)
-	}
-}
-
 func TestMarkdownShowSingleLine(t *testing.T) {
 	home := canonicalTempDir(t)
 	db, err := openDB(filepath.Join(home, "lite.db"))
@@ -150,7 +136,7 @@ func TestMarkdownShowSingleLine(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	line := result.Message
-	if strings.ContainsAny(line, "\r\n") || strings.Contains(line, " REF") || strings.Contains(line, `"$MOE_CLI" js`) {
+	if strings.ContainsAny(line, "\r\n") || !strings.Contains(line, `"$MOE_CLI" js`) {
 		t.Fatal(line)
 	}
 	for key := range h.states.refs {
@@ -210,5 +196,95 @@ func TestRefreshStagesWithoutPatching(t *testing.T) {
 	w := <-done
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "user must accept") || !strings.Contains(w.Body.String(), "staged") || !strings.Contains(w.Body.String(), "Initial notes saved") || len(h.states.refs) != 0 {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestShowUsesCallerDirectory(t *testing.T) {
+	home := canonicalTempDir(t)
+	db, err := openDB(filepath.Join(home, "lite.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	join(t, db, testID)
+	sub := filepath.Join(home, "review")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{home, sub} {
+		if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("#"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := project{Name: "pid", Title: "PID", Dir: home}
+	h := &hosts{store: metadata{db, home}, projects: map[string]project{"pid": app}, workspace: func(string) string { return home }}
+	show := func(name, path string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]string{"session": testID, "name": name, "path": path})
+		w := httptest.NewRecorder()
+		h.showCommand(w, httptest.NewRequest("POST", "/", strings.NewReader(string(body))))
+		return w
+	}
+	if w := show("notes.md", filepath.Join(sub, "notes.md")); w.Code != 204 || h.panel(testID).Name != "review/notes.md" {
+		t.Fatal(w.Code, w.Body, h.panel(testID).Name)
+	}
+	if w := show("missing.md", filepath.Join(sub, "missing.md")); w.Code != 400 || !strings.Contains(w.Body.String(), "File not found") {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := show("pid", filepath.Join(sub, "pid")); w.Code != 204 || h.panel(testID).Name != "pid" {
+		t.Fatal("a registered name must win over a path", w.Code, w.Body)
+	}
+}
+
+// A place that cannot be found leaves the file open: one line says so and still
+// carries the ref and where the file is now.
+func TestShowReportsOpenFileOnBadState(t *testing.T) {
+	home := canonicalTempDir(t)
+	db, err := openDB(filepath.Join(home, "lite.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	join(t, db, testID)
+	if err := os.WriteFile(filepath.Join(home, "a.pdf"), []byte("%PDF-"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := &hosts{store: metadata{db, home}, states: newStateRouter(), workspace: func(string) string { return home }}
+	stream, closePage := h.states.connect(testID)
+	defer closePage()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		body := `{"session":"` + testID + `","page":"` + testID + `","name":"a.pdf","state":{"find":"x"}}`
+		h.showCommand(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		done <- w
+	}()
+	var event struct{ ID string }
+	select {
+	case b := <-stream:
+		if err := json.Unmarshal(b, &event); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing show event")
+	}
+	snap := stateSnapshot{Instance: testID, Document: testID, Writable: true, Fields: "page, find", JSON: `{"page":3}`}
+	body, _ := json.Marshal(patchReply{Page: testID, Snapshot: &snap, Error: "Error: The app could not apply this state: 未找到匹配文字 | Check it before further changes."})
+	r := httptest.NewRequest("POST", "/", strings.NewReader(string(body)))
+	r.SetPathValue("id", event.ID)
+	h.states.reply(httptest.NewRecorder(), r)
+	w := <-done
+	var result struct{ Error string }
+	if w.Code != 409 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(h.states.refs) != 1 {
+		t.Fatal(w.Code, w.Body)
+	}
+	for key, ref := range h.states.refs {
+		// The browser matches the loaded page, so the ref must keep its identity.
+		if len(key) != 6 || ref.document != testID {
+			t.Fatal(key, ref)
+		}
+		want := `Opened: a.pdf, but the requested state was not applied: 未找到匹配文字 | ref=` + key + ` | state={"page":3} | Action: `
+		if !strings.HasPrefix(result.Error, want) || strings.Contains(result.Error, "\n") {
+			t.Fatal(result.Error)
+		}
 	}
 }
