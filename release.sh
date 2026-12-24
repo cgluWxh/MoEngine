@@ -2,7 +2,8 @@
 # 发布 moe 和 moe-core：检查、跑测试、打标签并推送；GitHub Actions 看到 v* 标签后编译并发布 release。
 #   ./release.sh patch|minor|major     按最新标签加一位（没有标签时从 v0.1.0 开始）
 #   ./release.sh v1.2.3                指定版本
-# 选项：--yes 不再确认；--skip-tests 跳过测试（不建议）。
+# 选项：--yes 不再确认；--skip-tests 跳过全部本地测试，包括 Windows（不建议）。
+# 在 WSL 中会同时运行 Windows 测试（test-windows.sh），任何一项失败都不会打标签。
 # 要先把改动提交好（这里不替你写提交信息），并且在 main 分支、和远端一致。
 set -e
 cd "$(dirname "$0")"
@@ -65,6 +66,11 @@ fi
 if [ -z "$skip" ]; then
 	echo "运行测试 ..."
 	(cd core && go vet ./... && go test ./...)
+	if [ -n "$WSL_DISTRO_NAME" ] && command -v cmd.exe >/dev/null; then
+		./test-windows.sh
+	else
+		echo "不在 WSL 中，Windows 测试只由 GitHub Actions 运行"
+	fi
 fi
 
 if [ -z "$yes" ]; then

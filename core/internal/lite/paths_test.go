@@ -66,3 +66,35 @@ func TestPathSuggestions(t *testing.T) {
 		}
 	}
 }
+
+// One folder can be spelled several ways: Windows short names, or links.
+func TestPresentThroughLinkedFolder(t *testing.T) {
+	base := canonicalTempDir(t)
+	real, linked, outside := filepath.Join(base, "real"), filepath.Join(base, "linked"), filepath.Join(base, "outside")
+	for _, dir := range []string{real, outside} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{linked: real, filepath.Join(real, "escape"): outside} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skip("links are not available here:", err)
+		}
+	}
+	h := &hosts{}
+	for _, root := range []string{real, linked} {
+		for _, dir := range []string{real, linked} {
+			if v, err := h.presentationWith(root, filepath.Join(dir, "a.txt"), textEditor); err != nil || v.Root != real || v.Name != "a.txt" {
+				t.Fatal(root, dir, v, err)
+			}
+		}
+	}
+	for _, name := range []string{filepath.Join(real, "escape", "a.txt"), filepath.Join(outside, "a.txt")} {
+		if _, err := h.presentationWith(real, name, textEditor); err == nil {
+			t.Fatal("opened outside the working directory:", name)
+		}
+	}
+}

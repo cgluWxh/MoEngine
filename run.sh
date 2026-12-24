@@ -3,7 +3,8 @@
 #   ./run.sh                构建前端和 moe-core、moe，然后在本机运行 moe-core（根目录是仓库根）
 #   ./run.sh zergit           构建并运行 moe zergit
 #   ./run.sh fmt            格式化 Go 和前端源码
-#   ./run.sh test           运行 Go 和前端的检查与测试
+#   ./run.sh test           运行 Go 和前端的检查与测试；在 WSL 中同时运行 Windows 测试
+#   ./run.sh test-windows   只运行 Windows 测试（在 WSL 中，不需要在 Windows 装 Go），见 test-windows.sh
 #   ./run.sh build          只构建（bin/moe-core、bin/moe）
 #   ./run.sh build arm64    同时交叉编译 linux/arm64（服务器用）；./run.sh arm64 是同样的意思（旧 build.sh 的写法）
 # 运行时多余的参数原样传给 moe-core，例如 ./run.sh --listen 127.0.0.1:4600。
@@ -43,6 +44,13 @@ case "${1:-run}" in
 	test)
 		(cd core && go vet ./... && go test ./...)
 		(cd web && yarn install --frozen-lockfile && yarn format:check && yarn lint && yarn typecheck && yarn test)
+		if [ -n "$WSL_DISTRO_NAME" ] && command -v cmd.exe >/dev/null; then
+			./test-windows.sh
+		fi
+		;;
+	test-windows)
+		shift
+		./test-windows.sh "$@"
 		;;
 	build)
 		build "$2"

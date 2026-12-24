@@ -83,6 +83,12 @@ func (h *hosts) presentationWith(root, name, handler string) (presentation, erro
 		return t, errors.New("请指定已登记的应用或支持的工作目录文件")
 	}
 	if filepath.IsAbs(name) {
+		// The root is resolved, so the folder must be too: Windows short names and
+		// linked folders spell one place differently. The file itself is still
+		// opened within the root.
+		if dir, err := filepath.EvalSymlinks(filepath.Dir(name)); err == nil {
+			name = filepath.Join(dir, filepath.Base(name))
+		}
 		rel, err := filepath.Rel(root, name)
 		if err != nil {
 			return t, err
