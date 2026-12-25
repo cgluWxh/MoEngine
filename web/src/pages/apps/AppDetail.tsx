@@ -12,6 +12,7 @@ import { cn } from '@/ui/cn'
 import { copyText, EmptyState, Skeleton } from '@/ui/misc'
 import { appLook, Chip, StatusBadge } from '@/ui/StatusBadge'
 import { toast } from '@/ui/toast'
+import { wheelSideways } from '@/ui/wheelSideways'
 import { DeployLogModal } from './DeployLogModal'
 import { isRunning, KIND_LABELS } from './helpers'
 
@@ -122,7 +123,7 @@ export function AppDetail() {
         {app ? <Actions app={app} /> : <Skeleton className="h-11 w-64" />}
       </header>
 
-      <nav className="relative mb-5 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line" aria-label="应用页面">
+      <nav ref={wheelSideways} className="relative mb-5 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line" aria-label="应用页面">
         {tabs.map((tab) => (
           <NavLink
             key={tab.to}

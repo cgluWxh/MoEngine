@@ -18,6 +18,7 @@ import { clearSelection, readSelection } from './shared'
 import { message } from './client'
 import { Select } from '@/ui/Select'
 import { toast } from '@/ui/toast'
+import { wheelSideways } from '@/ui/wheelSideways'
 import { chatMarkdown, copyChatSelection } from './selectionMarkdown'
 import './composer.css'
 
@@ -458,7 +459,7 @@ export function Cards({
   const jsonPreview = a?.pasted && a.kind === 'json' && !preview?.editing
   return (
     <>
-      <div className="attachment-strip">
+      <div className="attachment-strip" ref={wheelSideways}>
         {leading}
         {parts.map((part, i) => (
           <div className="attachment" key={i}>

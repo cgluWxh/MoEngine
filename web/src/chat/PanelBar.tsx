@@ -1,4 +1,4 @@
-import { useRef, type ReactNode, type WheelEvent } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { ContextMenu, DropdownMenu } from 'radix-ui'
 import {
   ArrowLeft,
@@ -26,6 +26,7 @@ import { displayPath, downloadURL, type Overview, type Presentation, type Sessio
 import { unsaved } from './documents'
 import { tabKey, type Panel, type Side, type Tab } from './layout'
 import type { AppNotices } from './useAppNotices'
+import { wheelSideways } from '@/ui/wheelSideways'
 
 export type TabActions = {
   select: (tab: Tab) => void
@@ -51,13 +52,6 @@ function ChatIcon({ session: s, current = false }: { session?: Session; current?
     return <CircleCheck size={15} aria-label="已完成待查看" className="text-brand-strong" />
   if (s?.draft) return <PencilLine size={15} aria-label="草稿" />
   return <MessageSquare size={15} />
-}
-
-// A mouse wheel moves the tabs sideways. Sideways gestures already do.
-function wheelTabs(e: WheelEvent<HTMLElement>) {
-  if (e.ctrlKey || e.shiftKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
-  // Firefox may count lines instead of pixels.
-  e.currentTarget.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 30 : 1)
 }
 
 // Both sides use this bar. What a tab holds decides its buttons, never which
@@ -160,7 +154,7 @@ export function PanelBar({
     selected?.kind === 'chat' && overview.items.find((s) => s.id === selected.session)?.scope
   return (
     <header className="panel-bar" data-side={side} data-off={off || undefined} inert={off}>
-      <div className="panel-tabs" onWheel={wheelTabs}>
+      <div className="panel-tabs" ref={wheelSideways}>
         {tabs.map(tab)}
       </div>
       {selected && (
