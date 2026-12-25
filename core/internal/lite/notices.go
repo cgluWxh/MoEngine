@@ -29,6 +29,9 @@ func projectTitle(cwd, first string) string {
 
 const noticeDelay = 5 * time.Second
 
+// Once a system notification is up, leave time to come back to a page.
+var seenDelay = 15 * time.Second
+
 type notice struct {
 	ID      string `json:"id"`
 	Session string `json:"session"`
@@ -37,6 +40,8 @@ type notice struct {
 	Node    string `json:"node"`
 	until   time.Time
 	claim   string
+	// A system notification proves nothing until someone looks at a page.
+	shown, seen bool
 }
 type notices struct {
 	states  *stateRouter
@@ -81,12 +86,18 @@ func (n *notices) publish(ctx context.Context, session, title, status string) {
 	n.signal()
 	n.mu.Unlock()
 	go func() {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Until(e.until)):
-		}
 		n.mu.Lock()
+		// Showing it moves the deadline.
+		for n.pending[e.ID] == e && time.Now().Before(e.until) {
+			wait := time.Until(e.until)
+			n.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			n.mu.Lock()
+		}
 		if n.pending[e.ID] != e {
 			n.mu.Unlock()
 			return
@@ -145,7 +156,31 @@ func (n *notices) action(w http.ResponseWriter, r *http.Request) {
 			delete(n.pending, e.ID)
 			n.signal()
 		} else {
-			e.claim = ""
+			e.claim, e.shown, e.seen = "", false, false
+		}
+		w.WriteHeader(204)
+	case "shown", "seen":
+		// Any page may report seen: a click can focus another one than the claimer.
+		// It may also arrive before the claimer reports shown.
+		if r.PathValue("action") == "seen" {
+			if e.claim == "" {
+				w.WriteHeader(409)
+				return
+			}
+			e.seen = true
+		} else {
+			if e.claim == "" || q.Claim != e.claim {
+				w.WriteHeader(409)
+				return
+			}
+			if !e.shown {
+				e.shown = true
+				e.until = e.until.Add(seenDelay - noticeDelay)
+			}
+		}
+		if e.shown && e.seen {
+			delete(n.pending, e.ID)
+			n.signal()
 		}
 		w.WriteHeader(204)
 	default:

@@ -69,6 +69,7 @@ body {
   --crepe-font-title: var(--moe-sans);
   --crepe-font-default: var(--moe-sans);
   --crepe-font-code: var(--moe-mono);
+  --default-cell-min-width: 5em; /* Read by ProseMirror's own cell rule. */
   max-width: 800px;
   margin: auto;
 }
@@ -185,7 +186,9 @@ body {
 .milkdown .ProseMirror :is(td, th) {
   border: 1px solid var(--line);
   padding: 6px 11px;
-  min-width: 5em;
+  /* Columns keep whole words; the cap stops long text from squeezing the others. */
+  overflow-wrap: break-word;
+  max-width: min(24em, 65vw);
 }
 .milkdown img {
   max-width: 100%;

@@ -894,6 +894,9 @@
   border: 1px solid var(--line);
   padding: 6px 11px;
   min-width: 5em;
+  /* Columns keep whole words; the cap stops long text from squeezing the others. */
+  overflow-wrap: break-word;
+  max-width: min(24em, 65vw);
 }
 .compose-area {
   padding: 8px 0 max(10px, env(safe-area-inset-bottom));

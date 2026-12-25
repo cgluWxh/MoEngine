@@ -68,11 +68,16 @@ function NodeFrame({
         const event = m.event as Parameters<typeof showHostedNotice>[0]
         if (event?.node !== link.node.id || !/^[A-Z2-7]{26}$/.test(event.id)) return
         if (visible && document.visibilityState === 'visible' && document.hasFocus()) {
-          post(link, 'receipt', { id: event.id, ok: true, banner: !m.watching })
+          post(link, 'receipt', { id: event.id, ok: true, seen: true, banner: !m.watching })
           break
         }
         void showHostedNotice(event, visible && m.watching === true, () => onNotice(event.id)).then(
-          (ok) => post(link, 'receipt', { id: event.id, ok }),
+          (outcome) =>
+            post(link, 'receipt', {
+              id: event.id,
+              ok: outcome !== 'failed',
+              seen: outcome === 'seen',
+            }),
         )
         break
       }

@@ -14,6 +14,8 @@ import (
 )
 
 func TestNoticeReceiptAndFallback(t *testing.T) {
+	defer func(d time.Duration) { seenDelay = d }(seenDelay)
+	seenDelay = noticeDelay + time.Second
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -46,11 +48,14 @@ func TestNoticeReceiptAndFallback(t *testing.T) {
 	n.routes(mux)
 	n.publish(t.Context(), testID, "Title", "任务已完成")
 	var id string
-	n.mu.Lock()
-	for k := range n.pending {
-		id = k
+	latest := func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		for k := range n.pending {
+			id = k
+		}
 	}
-	n.mu.Unlock()
+	latest()
 	act := func(action, claim string, want int) string {
 		t.Helper()
 		r := httptest.NewRequest("POST", "/api/chat/notices/"+id+"/"+action, strings.NewReader(fmt.Sprintf(`{"claim":%q}`, claim)))
@@ -72,13 +77,32 @@ func TestNoticeReceiptAndFallback(t *testing.T) {
 	act("ack", "other", 409)
 	act("ack", claim, 204)
 	act("claim", "", 410)
+	// Shown and seen settle it in either order; seen needs no claim.
+	for _, order := range [][]string{{"shown", "seen"}, {"seen", "shown"}} {
+		n.publish(t.Context(), testID, "Title", "任务已完成")
+		latest()
+		act("seen", "", 409)
+		claim = act("claim", "", 200)
+		act("shown", "other", 409)
+		for _, step := range order {
+			act(step, map[string]string{"shown": claim}[step], 204)
+		}
+		act("seen", "", 410)
+	}
 	n.publish(t.Context(), testID, "Title", completionStatus(fmt.Errorf("secret error")))
+	old := id
+	latest()
+	act("shown", act("claim", "", 200), 204) // Never seen: still falls back, but later.
+	shown := time.Now()
 	select {
 	case payload := <-sent:
-		if payload["status"] != "任务失败" || payload["title"] != "Title" || len(payload) != 4 || payload["id"] == id {
+		if time.Since(shown) < noticeDelay+500*time.Millisecond {
+			t.Fatal("fell back before the longer deadline")
+		}
+		if payload["status"] != "任务失败" || payload["title"] != "Title" || len(payload) != 4 || payload["id"] != id || id == old {
 			t.Fatal(payload)
 		}
-	case <-time.After(noticeDelay + 2*time.Second):
+	case <-time.After(seenDelay + 2*time.Second):
 		t.Fatal("missing fallback")
 	}
 }

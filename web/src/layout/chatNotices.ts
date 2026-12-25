@@ -31,12 +31,20 @@ function banner(event: Notice, open: () => void) {
     action: open,
   })
 }
-async function display(event: Notice, watching: boolean, url: string, open: () => void) {
+// seen: on the page itself, or confirmed by the browser. shown: handed to the
+// service worker, which cannot tell whether anything appeared.
+type Outcome = 'seen' | 'shown' | 'failed'
+async function display(
+  event: Notice,
+  watching: boolean,
+  url: string,
+  open: () => void,
+): Promise<Outcome> {
   if (foreground()) {
     if (!watching) banner(event, open)
-    return true
+    return 'seen'
   }
-  if (!('Notification' in window) || Notification.permission !== 'granted') return false
+  if (!('Notification' in window) || Notification.permission !== 'granted') return 'failed'
   const opts = {
     body: event.status,
     tag: 'chat-' + event.id,
@@ -48,12 +56,12 @@ async function display(event: Notice, watching: boolean, url: string, open: () =
     const sw = await navigator.serviceWorker?.getRegistration('/console/')
     if (sw?.active) {
       await sw.showNotification(title, opts)
-      return true
+      return 'shown'
     }
-    return await new Promise<boolean>((resolve) => {
+    return await new Promise<Outcome>((resolve) => {
       const note = new Notification(title, opts)
-      note.onshow = () => resolve(true)
-      note.onerror = () => resolve(false)
+      note.onshow = () => resolve('seen')
+      note.onerror = () => resolve('failed')
       note.onclick = () => {
         window.focus()
         open()
@@ -61,7 +69,7 @@ async function display(event: Notice, watching: boolean, url: string, open: () =
       }
     })
   } catch {
-    return false
+    return 'failed'
   }
 }
 export function showHostedNotice(event: Notice, watching: boolean, open: () => void) {
@@ -94,11 +102,25 @@ export function useChatNotices(
         headers: { 'Content-Type': 'application/json' },
       })
     }
-    function finish(id: string, ok: boolean) {
+    function finish(id: string, outcome: Outcome) {
       const claim = claims.get(id)
       if (!claim) return
       claims.delete(id)
-      void action(id, ok ? 'ack' : 'release', claim).catch(() => {})
+      const step = { seen: 'ack', shown: 'shown', failed: 'release' }[outcome]
+      void action(id, step, claim).catch(() => {})
+      if (outcome === 'shown') awaitSeen(id)
+    }
+    // Other channels are skipped only if a page becomes visible in time.
+    const unseen = new Set<string>()
+    function awaitSeen(id: string) {
+      unseen.add(id)
+      setTimeout(() => unseen.delete(id), 15500)
+      see()
+    }
+    function see() {
+      if (document.visibilityState !== 'visible') return
+      for (const id of unseen) void action(id, 'seen').catch(() => {})
+      unseen.clear()
     }
     function ask() {
       if (core) parent.postMessage({ type: 'moe.permission' }, core)
@@ -109,7 +131,9 @@ export function useChatNotices(
       if (m?.type === 'moe.receipt') {
         if (m.banner) banners.get(m.id)?.()
         banners.delete(m.id)
-        finish(m.id, m.ok === true)
+        // An older Core only marks what it handled in the foreground.
+        const seen = m.seen ?? 'banner' in m
+        finish(m.id, m.ok !== true ? 'failed' : seen ? 'seen' : 'shown')
       }
       if (m?.type === 'moe.noticeOpen' && /^[A-Z2-7]{26}$/.test(m.id))
         void fetch(`${base}/${m.id}`)
@@ -123,10 +147,13 @@ export function useChatNotices(
       if (document.hidden || (!core && !foreground())) await new Promise((r) => setTimeout(r, 500))
       if (!live) return
       const res = await action(event.id, 'claim')
-      if (!res.ok) return
+      if (!res.ok) {
+        if (live && res.status === 409) awaitSeen(event.id) // Another page has it.
+        return
+      }
       claims.set(event.id, (await res.json()).claim)
       if (!live) {
-        finish(event.id, false)
+        finish(event.id, 'failed')
         return
       }
       if (core) {
@@ -146,11 +173,13 @@ export function useChatNotices(
     events.onmessage = (e) => {
       void handle(JSON.parse(e.data)).catch(() => {})
     }
+    document.addEventListener('visibilitychange', see)
     window.addEventListener('message', receive)
     window.addEventListener('moe-request-permission', ask)
     return () => {
       live = false
       events.close()
+      document.removeEventListener('visibilitychange', see)
       window.removeEventListener('message', receive)
       window.removeEventListener('moe-request-permission', ask)
     }
