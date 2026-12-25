@@ -43,7 +43,11 @@ export async function api<T = unknown>(
     throw new ApiError(401, 'login_required', '请先登录')
   }
   if (res.status === 204) return null as T
-  const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+  const data = (await res.json().catch(() => {
+    // 连接中断或返回了非 JSON 页面时，不能把 {} 当成读到的数据；抛出后由查询重试并保留旧数据。
+    if (res.ok && method === 'GET') throw new Error('没有收到完整的数据，请稍后重试')
+    return {}
+  })) as { error?: string; message?: string }
   if (!res.ok) {
     const code = data.error ?? `http_${res.status}`
     throw new ApiError(
