@@ -101,7 +101,7 @@ export interface NotificationItem {
   deliveries: NotificationDelivery[]
 }
 
-export type ChannelName = 'webpush' | 'wecom' | 'wechat' | 'ilink' | 'telegram'
+export type ChannelName = 'webpush' | 'wecom' | 'wechat' | 'ilink' | 'telegram' | 'url'
 
 export interface Endpoint {
   id: string

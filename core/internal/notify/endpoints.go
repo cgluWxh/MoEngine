@@ -19,10 +19,15 @@ func capabilities(raw string) []string {
 	return list
 }
 
-// endpointView 是返回给控制台的 endpoint，bot 的 token 不外露。
+// endpointView 是返回给控制台的 endpoint，bot 的 token 和自定义 URL 里的 key 不外露。
 func endpointView(r row) map[string]any {
 	var endpoint any = json.RawMessage(r.str("endpoint_json"))
 	secret := map[string]string{"ilink": "token", "telegram": "bot_token"}[r.str("channel")]
+	if r.str("channel") == "url" {
+		var e urlEndpoint
+		json.Unmarshal([]byte(r.str("endpoint_json")), &e)
+		endpoint = urlEndpoint{maskURL(e.URL)}
+	}
 	if secret != "" {
 		var fields map[string]any
 		if json.Unmarshal([]byte(r.str("endpoint_json")), &fields) == nil {
@@ -90,6 +95,11 @@ func (s *Service) registerEndpoint(ctx context.Context, userID int64, appID, cha
 	}
 	if !validDeviceName(deviceName) {
 		return nil, invalid("device_name must be between 1 and 120 characters")
+	}
+	if channelName == "url" {
+		if err := validURLEndpoint(endpoint); err != nil {
+			return nil, err
+		}
 	}
 	serialized := string(endpoint)
 	caps := string(marshal(driver.capabilities()))

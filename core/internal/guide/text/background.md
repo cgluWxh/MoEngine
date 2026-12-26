@@ -71,7 +71,7 @@ def cleanup():
 internal("POST", "/v1/notify", json={"user_id": 1, "title": "到时间了", "body": "该喝水了", "url": "/"})
 ```
 
-`user_id` 是接收人，`body` 必填（≤ 10000 字），标题前会自动加应用的 `title`。通知按用户在控制台里的设置，投递到他配置的渠道（Web Push、企业微信、微信 iLink、Telegram 等）。用户没配渠道就只在控制台的通知中心里有。本地 `moe dev` 里通知只打印在终端，加 `--notify` 才会真的发给你自己。
+`user_id` 是接收人，`body` 必填（≤ 10000 字），标题前会自动加应用的 `title`。通知按用户在控制台里的设置，投递到他配置的渠道（Web Push、企业微信、微信 iLink、Telegram、自定义 URL 等）。用户没配渠道就只在控制台的通知中心里有。本地 `moe dev` 里通知只打印在终端，加 `--notify` 才会真的发给你自己。
 
 ## 消息接入（inbound）
 

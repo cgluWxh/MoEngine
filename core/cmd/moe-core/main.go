@@ -437,5 +437,7 @@ func newNotifier(c *config, manager *apps.Manager, authService *auth.Service) (*
 		Apps:     notify.CoreApps{Manager: manager, Auth: authService},
 		Logger:   slog.New(slog.NewTextHandler(log.Writer("notify"), nil)),
 		Polling:  c.polling,
+
+		PublicOrigin: c.publicOrigin,
 	})
 }

@@ -1,5 +1,5 @@
 // Package notify 是通知、渠道和 inbound：App 和快速通知 URL 发来的通知进投递队列，
-// 按用户的 endpoint 和偏好发到 Web Push、企业微信、iLink、Telegram；
+// 按用户的 endpoint 和偏好发到 Web Push、企业微信、iLink、Telegram、自定义 URL；
 // 渠道收到的消息按路由交给 App 在 moe.yaml 里声明的 inbound path。
 package notify
 
@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -93,22 +94,26 @@ type Options struct {
 	Config   Config
 	Apps     Apps
 	Logger   *slog.Logger
+	// PublicOrigin 是平台地址，用来把通知里的相对链接补全；可为 nil。
+	PublicOrigin *url.URL
 	// Polling 为 false 时不接收 iLink / Telegram 消息（本地调试时避免抢走线上机器人的消息）。
 	Polling bool
 }
 
 type Service struct {
-	db       *sql.DB
-	config   Config
-	apps     Apps
-	log      *slog.Logger
-	polling  bool
-	client   *http.Client
-	channels []channel
-	ilink    *ilinkRuntime
-	telegram *telegramRuntime
-	user     *http.ServeMux
-	public   *http.ServeMux
+	db      *sql.DB
+	config  Config
+	apps    Apps
+	log     *slog.Logger
+	polling bool
+	client  *http.Client
+	// publicOrigin 可为 nil。
+	publicOrigin *url.URL
+	channels     []channel
+	ilink        *ilinkRuntime
+	telegram     *telegramRuntime
+	user         *http.ServeMux
+	public       *http.ServeMux
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -126,7 +131,7 @@ func New(opts Options) (*Service, error) {
 		logger = slog.Default()
 	}
 	opts.Config.setDefaults()
-	s := &Service{db: db, config: opts.Config, apps: opts.Apps, log: logger, polling: opts.Polling, client: &http.Client{}}
+	s := &Service{db: db, config: opts.Config, apps: opts.Apps, log: logger, polling: opts.Polling, client: &http.Client{}, publicOrigin: opts.PublicOrigin}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.ilink = newILink(s)
 	s.telegram = newTelegram(s)
@@ -135,6 +140,7 @@ func New(opts Options) (*Service, error) {
 		&weCom{service: s, apiBase: "https://qyapi.weixin.qq.com"},
 		s.ilink,
 		s.telegram,
+		&urlChannel{service: s},
 		inboundOnly("wechat"),
 	}
 	s.routes()

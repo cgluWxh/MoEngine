@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import qrcode from 'qrcode-generator'
-import { ArrowLeft, BellRing, MessageCircle, Send, Smartphone, Building2 } from 'lucide-react'
+import { ArrowLeft, BellRing, MessageCircle, Send, Smartphone, Building2, Link } from 'lucide-react'
 import { api } from '@/api/client'
 import { notifyApi, useNotifyConfig, useRefreshChannels } from '@/api/hooks'
 import type { ChannelName } from '@/api/types'
@@ -8,6 +8,7 @@ import { Button } from '@/ui/Button'
 import { Modal } from '@/ui/Modal'
 import { Field, inputClass } from '@/ui/misc'
 import { toast } from '@/ui/toast'
+import { cn } from '@/ui/cn'
 
 const CHANNELS: { id: ChannelName; label: string; hint: string; icon: React.ReactNode }[] = [
   {
@@ -27,6 +28,12 @@ const CHANNELS: { id: ChannelName; label: string; hint: string; icon: React.Reac
     label: 'Telegram',
     hint: '自己的 bot，收发消息',
     icon: <Send className="size-5" />,
+  },
+  {
+    id: 'url',
+    label: '自定义 URL',
+    hint: '调用你的链接，收通知',
+    icon: <Link className="size-5" />,
   },
   { id: 'wecom', label: '企业微信', hint: '收通知', icon: <Building2 className="size-5" /> },
   {
@@ -77,6 +84,7 @@ export function ChannelWizard({
           {current.id === 'ilink' && <IlinkForm done={() => close(false)} />}
           {current.id === 'telegram' && <TelegramForm done={() => close(false)} />}
           {current.id === 'webpush' && <WebPushForm done={() => close(false)} />}
+          {current.id === 'url' && <UrlForm done={() => close(false)} />}
           {current.id === 'wecom' && <WeComForm done={() => close(false)} />}
           {current.id === 'wechat' && <WeChatForm done={() => close(false)} />}
         </div>
@@ -144,6 +152,47 @@ function Submit({
     >
       {children}
     </Button>
+  )
+}
+
+function UrlForm({ done }: { done: () => void }) {
+  const [name, setName] = useState('自定义 URL')
+  const [url, setUrl] = useState('')
+  const { busy, submit } = useSubmit(done)
+  const ready = !!name.trim() && !!url.trim()
+  const go = () =>
+    submit(() =>
+      notifyApi.addEndpoint('url', name.trim(), { url: url.trim() }).then(() => undefined),
+    )
+  return (
+    <form className="space-y-3" onSubmit={(e) => (e.preventDefault(), ready && go())}>
+      <Field label="渠道名称">
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={120}
+          className={inputClass}
+        />
+      </Field>
+      <Field
+        label="URL（GET）"
+        hint="发送时用 GET 请求。可用 {title} {body} {app} {app_id} {url}，会自动编码。添加后只显示域名。"
+      >
+        <textarea
+          value={url}
+          placeholder="https://example.com/push?title={title}&body={body}"
+          onChange={(e) => setUrl(e.target.value)}
+          maxLength={2000}
+          rows={3}
+          autoCapitalize="off"
+          spellCheck={false}
+          className={cn(inputClass, 'h-auto resize-y py-2.5 break-all md:h-auto')}
+        />
+      </Field>
+      <Submit busy={busy} disabled={!ready} onClick={go}>
+        添加
+      </Submit>
+    </form>
   )
 }
 

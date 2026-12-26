@@ -6,7 +6,7 @@ MoEngine v2 的核心进程，设计见 `../plans/2026-12-14-moe-v2.md`。已完
 - 管理 App 进程：随 core 启动和停止，崩溃自动重启，日志写入 `data/logs/<id>.log`。端口存在 `data/core.sqlite`，默认从 20000–20999 分配，可在控制台修改。
 - 存储：App 域名上的 `/_moe/v1` KV 和 Files，浏览器客户端 `/_moe/client.js`。
 - 定时任务和内部接口：App 后端通过 `MOE_INTERNAL_URL` 创建定时任务、读写任意用户的 KV/Files、查用户、发通知。
-- 通知（`internal/notify`）：通知设置、快速通知 URL、微信公众号回调、Web Push / 企业微信 / iLink / Telegram；App 在 `moe.yaml` 里声明 `notify: true` 后才能用 `POST /v1/notify` 发通知（没声明返回 403，也不在用户的通知来源列表里），用 `inbound` 接收消息。
+- 通知（`internal/notify`）：通知设置、快速通知 URL、微信公众号回调、Web Push / 企业微信 / iLink / Telegram / 自定义 URL（GET，`{title}` `{body}` `{app}` `{app_id}` `{url}` 占位）；App 在 `moe.yaml` 里声明 `notify: true` 后才能用 `POST /v1/notify` 发通知（没声明返回 403，也不在用户的通知来源列表里），用 `inbound` 接收消息。
 - 控制台：通知中心、设置中心（时区、快速通知、渠道、通知分配、已授权设备）、系统管理（用户、通知服务、App 状态 / 访问 / 成员 / 端口 / 定时任务 / 日志、代码来源、git 刷新并重启、部署记录）。
 - 账号：浏览器会话 cookie（每个域名各一个，App 会话靠静默跳转建立）和 SSO 换 token（跨域、原生 App、用户脚本）两种方式；访问模式 public / login / private 加成员。
 

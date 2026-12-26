@@ -31,6 +31,7 @@ export const CHANNEL_LABELS: Record<ChannelName, string> = {
   wechat: '微信公众号',
   ilink: '微信 iLink',
   telegram: 'Telegram',
+  url: '自定义 URL',
 }
 const channelLabel = (c: string) => CHANNEL_LABELS[c as ChannelName] ?? c
 
