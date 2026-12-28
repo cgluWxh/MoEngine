@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Square, X } from 'lucide-react'
 import type { ComposerHost } from './FloatingComposer'
 import { type Block, type ChatClient, type Overview, message, pathTail } from './client'
-import { agentLimits, agentOf, inference, newAgent } from './agents'
+import { agentOf, inference, newAgent } from './agents'
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
@@ -360,9 +360,6 @@ export function Conversation({
           submit={send}
           reveal={reveal}
         >
-          {!fixed && history && agentLimits[agent.id] && (
-            <small className="compose-note">{agentLimits[agent.id]}</small>
-          )}
           {draft?.discussionOf && (
             <small className="compose-note" title={cwd}>
               发送后加入同一工作 · {pathTail(cwd)}

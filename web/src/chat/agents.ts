@@ -28,10 +28,6 @@ const claude: AgentOption = {
   })),
 }
 export const agentName = (id?: string) => names[id || 'claude'] ?? id!
-export const agentLimits: Record<string, string> = {
-  codex: '在 Codex 沙箱内运行，可写工作目录、可联网，不逐项询问',
-  pi: '没有沙箱，会以你的权限直接执行，不逐项询问',
-}
 
 // One without models is not installed, or has not answered yet.
 export function agentOf(overview: Known, id = 'claude'): AgentOption {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Monitor, Settings, X } from 'lucide-react'
 import type { Overview } from '@/chat/client'
-import { agentLimits, agentName, newAgent } from '@/chat/agents'
+import { agentName, newAgent } from '@/chat/agents'
 import { Select } from '@/ui/Select'
 import { Quota } from './QuotaRing'
 
@@ -103,7 +103,6 @@ export function MachinePanel({
                     onChange={(agent) => void update({ ...value, agent })}
                   />
                 </label>
-                {agentLimits[first] && <small>{agentLimits[first]}。</small>}
               </>
             )}
             <label>
