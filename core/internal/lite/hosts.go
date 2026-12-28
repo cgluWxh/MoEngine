@@ -131,6 +131,7 @@ type hosts struct {
 	projects     map[string]project
 	grants       map[string]*grant
 	workspace    func(string) string
+	turn         func(string) (page, turn string)
 	revision     uint64
 }
 
@@ -596,6 +597,11 @@ func (h *hosts) command(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "POST" && r.URL.Path == "/api/lite/describe" {
 		h.describe(w, r, true)
+		return
+	}
+	if id, ok := strings.CutPrefix(r.URL.Path, "/api/lite/turn/"); ok && r.Method == "POST" && h.turn != nil {
+		page, turn := h.turn(id)
+		respond(w, map[string]string{"page": page, "turn": turn})
 		return
 	}
 	if r.Method == "POST" && r.URL.Path == "/api/lite/context" {

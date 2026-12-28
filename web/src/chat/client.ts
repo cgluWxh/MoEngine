@@ -57,6 +57,17 @@ export interface Prompt {
   model: string
   effort: string
 }
+// A question that holds the run until someone answers it.
+export interface Ask {
+  id: string
+  kind: 'select' | 'confirm' | 'input' | 'editor'
+  title: string
+  message?: string
+  options?: string[]
+  placeholder?: string
+  text?: string
+}
+export type Answer = { id: string; value?: string; confirmed?: boolean; cancelled?: boolean }
 export type Inference = { model: string; effort: string }
 export interface History {
   pendingFork?: boolean
@@ -110,6 +121,7 @@ export interface Snapshot {
     session: Session
     live: {
       items: Block[] | null
+      asks?: Ask[]
       used: number
       model: string
       status: string
@@ -176,6 +188,8 @@ export class ChatClient {
     this.request<void>(`/send/${id}`, 'POST', { ...p, cwd, page: page() })
   control = (id: string, action: string, cid?: string) =>
     this.request<void>(`/control/${id}`, 'POST', { action, cid })
+  answer = (id: string, answer: Answer) =>
+    this.request<void>(`/control/${id}`, 'POST', { action: 'answer', answer })
   events = (id: string) => new EventSource(`${this.base}/events/${id}`)
   draft = (id: string) => this.request<Draft>(`/draft/${id}`)
   save = (id: string, d: Draft) =>

@@ -3,6 +3,7 @@ package lite
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,6 +57,15 @@ func newAgents(m metadata) *agents {
 		}
 	}
 	return a
+}
+
+// close ends whatever the backends keep between runs.
+func (a *agents) close() {
+	for _, b := range a.backends {
+		if b, ok := b.(io.Closer); ok {
+			_ = b.Close()
+		}
+	}
 }
 
 func (a *agents) backend(id string) agent.Backend {

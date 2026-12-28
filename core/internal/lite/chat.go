@@ -45,6 +45,8 @@ type run struct {
 	input    agent.Job
 	cancel   context.CancelFunc
 	seq      uint64
+	page     string // Where the current or last turn was sent from, and its ID.
+	turn     string
 }
 
 func (c *chat) sessionDir(id string) string {
@@ -87,6 +89,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	c.notices.routes(mux)
 	gateway.states = c.states
 	c.notices.bridge = gateway.bridge
+	gateway.turn = c.currentTurn
 	gateway.workspace = func(id string) string {
 		if cwd := c.sessionDir(id); cwd != "" {
 			return cwd
@@ -111,7 +114,10 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	mux.HandleFunc("POST /api/chat/fork/{id}", c.fork)
 	mux.HandleFunc("PATCH /api/chat/title/{id}", c.rename)
 	mux.HandleFunc("POST /api/chat/control/{id}", c.control)
-	return c.wg.Wait
+	return func() {
+		c.wg.Wait()
+		c.index.close()
+	}
 }
 
 type summary struct {
@@ -733,6 +739,7 @@ func (c *chat) start(r *run, p agent.Prompt) {
 	r.input = in
 	r.Session = s
 	r.ID = p.CID
+	r.page, r.turn = p.Page, p.CID
 	r.Live = p.Initial(backend.Name())
 	r.Error = ""
 	r.Stopping = false
@@ -747,6 +754,9 @@ func (c *chat) start(r *run, p agent.Prompt) {
 		if err == nil {
 			err = in.Run(ctx, agent.Events{Progress: func(progress agent.Progress) {
 				c.mu.Lock()
+				asked := slices.ContainsFunc(progress.Asks, func(q agent.Ask) bool {
+					return !slices.ContainsFunc(r.Live.Asks, func(old agent.Ask) bool { return old.ID == q.ID })
+				})
 				r.Live = progress
 				r.Queue = slices.DeleteFunc(r.Queue, func(p agent.Prompt) bool {
 					read := slices.ContainsFunc(progress.Items, func(b agent.Block) bool { return b.CID == p.CID })
@@ -757,6 +767,9 @@ func (c *chat) start(r *run, p agent.Prompt) {
 				})
 				r.seq++
 				c.mu.Unlock()
+				if asked && c.notices != nil {
+					c.notices.publish(c.ctx, s.ID, c.noticeTitle(s), "等你回答")
+				}
 			}, Quota: func(q agent.Windows) {
 				key := "quota"
 				if backend.ID() != defaultAgent {
@@ -785,6 +798,7 @@ func (c *chat) start(r *run, p agent.Prompt) {
 		r.ID = ""
 		r.cancel = nil
 		r.input = nil
+		r.Live.Asks = nil
 		r.seq++
 		c.listVersion++
 		if r.Stopping {
@@ -815,23 +829,35 @@ func (c *chat) start(r *run, p agent.Prompt) {
 			r.Queue = slices.Delete(r.Queue, 0, 1)
 			c.start(r, next)
 		} else if !stopped && c.notices != nil {
-			title := f.NamedTitle
-			if title == "" {
-				_ = c.db.QueryRow(`SELECT title FROM workspace_sessions WHERE session=?`, s.ID).Scan(&title)
-			}
-			if title == "" {
-				c.get("notice-title:"+s.ID, &title)
-			}
-			if title == "" {
-				first := f.FirstPrompt
-				if first == "" {
-					first = s.Title
-				}
-				title = projectTitle(s.Cwd, first)
-			}
-			c.notices.publish(c.ctx, s.ID, title, completionStatus(err))
+			c.notices.publish(c.ctx, s.ID, c.noticeTitle(s), completionStatus(err))
 		}
 	})
+}
+
+func (c *chat) noticeTitle(s agent.Session) string {
+	f := c.index.Find(s.ID)
+	title := f.NamedTitle
+	if title == "" {
+		_ = c.db.QueryRow(`SELECT title FROM workspace_sessions WHERE session=?`, s.ID).Scan(&title)
+	}
+	if title == "" {
+		c.get("notice-title:"+s.ID, &title)
+	}
+	if title == "" {
+		title = projectTitle(s.Cwd, cmp.Or(f.FirstPrompt, s.Title))
+	}
+	return title
+}
+
+// currentTurn tells $MOE_CLI what an agent that outlives its turns cannot
+// carry in its environment.
+func (c *chat) currentTurn(id string) (page, turn string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r := c.sessions[id]; r != nil {
+		page, turn = r.page, r.turn
+	}
+	return page, turn
 }
 
 func (c *chat) control(w http.ResponseWriter, req *http.Request) {
@@ -840,7 +866,10 @@ func (c *chat) control(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "invalid id", 400)
 		return
 	}
-	var q struct{ Action, CID string }
+	var q struct {
+		Action, CID string
+		Answer      agent.Answer
+	}
 	if !decode(w, req, &q) {
 		return
 	}
@@ -873,6 +902,14 @@ func (c *chat) control(w http.ResponseWriter, req *http.Request) {
 			r.Stopping = true
 			r.cancel()
 		}
+	case "answer":
+		i := slices.IndexFunc(r.Live.Asks, func(a agent.Ask) bool { return a.ID == q.Answer.ID })
+		in, ok := r.input.(agent.Answerer)
+		if i < 0 || !ok || !in.Answer(q.Answer) {
+			http.Error(w, "这个问题已回答或已失效", 409)
+			return
+		}
+		r.Live.Asks = slices.Delete(slices.Clone(r.Live.Asks), i, i+1)
 	case "remove":
 		r.Queue = slices.DeleteFunc(r.Queue, func(p agent.Prompt) bool { return p.CID == q.CID })
 	case "resume":
