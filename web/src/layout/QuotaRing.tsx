@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Overview, QuotaWindow } from '@/chat/client'
 import './quota.css'
 
-export function Quota({ quota: q }: { quota: Overview['quota'] }) {
+export function Quota({ quota: q, agent = '' }: { quota: Overview['quota']; agent?: string }) {
   function line(title: string, v: QuotaWindow | null) {
     const percent = v?.utilization == null ? null : Math.round(v.utilization * 100)
     const reset = v?.resetsAt
@@ -21,7 +21,7 @@ export function Quota({ quota: q }: { quota: Overview['quota'] }) {
   }
   return (
     <div className="z-quota">
-      <strong>订阅用量</strong>
+      <strong>{agent && agent + ' '}订阅用量</strong>
       {line('5 小时', q.five_hour)}
       {line('7 天', q.seven_day)}
       <small>{q.at ? `更新于 ${new Date(q.at).toLocaleString()}` : '等待 Claude 上报'}</small>

@@ -5,11 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 // A shutdown between CLI persistence and cleanup must not replay --fork-session.
@@ -21,8 +20,8 @@ func (c *chat) reconcileForks() {
 	var completed []string
 	for rows.Next() {
 		var id string
-		var p claude.ForkPoint
-		if rows.Scan(&id, &p.Boundary) == nil && p.Materialized(c.index.Find(id).Path) {
+		var p agent.ForkPoint
+		if rows.Scan(&id, &p.Boundary) == nil && c.materialized(id, p) {
 			completed = append(completed, id)
 		}
 	}
@@ -32,8 +31,13 @@ func (c *chat) reconcileForks() {
 	}
 }
 
-func (c *chat) pendingFork(id string) (*claude.ForkPoint, error) {
-	var p claude.ForkPoint
+func (c *chat) materialized(id string, p agent.ForkPoint) bool {
+	s := c.index.Find(id)
+	return s.Path != "" && c.index.of(s).Materialized(s, p)
+}
+
+func (c *chat) pendingFork(id string) (*agent.ForkPoint, error) {
+	var p agent.ForkPoint
 	err := c.db.QueryRow(`SELECT parent,boundary,history_end FROM pending_forks WHERE session=?`, id).Scan(&p.Parent, &p.Boundary, &p.End)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -44,9 +48,9 @@ func (c *chat) pendingFork(id string) (*claude.ForkPoint, error) {
 	return &p, nil
 }
 
-func (c *chat) forkSource(p *claude.ForkPoint) (claude.Session, error) {
+func (c *chat) forkSource(p *agent.ForkPoint) (agent.Session, error) {
 	s := c.index.Find(p.Parent)
-	point, err := claude.LastTurn(s, p.End)
+	point, err := c.index.of(s).LastTurn(s, p.End)
 	if err != nil || point != *p {
 		return s, errors.New("原始分叉点已不可用，不能改为继承最新历史")
 	}
@@ -76,10 +80,7 @@ func (c *chat) fork(w http.ResponseWriter, r *http.Request) {
 	point, err := c.pendingFork(id)
 	s := c.index.Find(id)
 	if err == nil && point == nil && end < 0 && s.Path != "" {
-		var st os.FileInfo
-		if st, err = os.Stat(s.Path); err == nil {
-			end = st.Size()
-		}
+		end = c.index.of(s).Size(s)
 	}
 	c.mu.Unlock()
 	if err == nil && point != nil {
@@ -88,8 +89,8 @@ func (c *chat) fork(w http.ResponseWriter, r *http.Request) {
 		if s.Path == "" {
 			err = errors.New("还没有已完成的对话轮次，暂时不能分叉")
 		} else {
-			var p claude.ForkPoint
-			p, err = claude.LastTurn(s, end)
+			var p agent.ForkPoint
+			p, err = c.index.of(s).LastTurn(s, end)
 			point = &p
 		}
 	}
@@ -114,7 +115,7 @@ func (c *chat) fork(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (c *chat) createFork(id, child string, rev int, cwd string, p claude.ForkPoint) error {
+func (c *chat) createFork(id, child string, rev int, cwd string, p agent.ForkPoint) error {
 	tx, err := c.db.Begin()
 	if err != nil {
 		return err

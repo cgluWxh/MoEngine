@@ -15,6 +15,7 @@ import (
 
 	"moengine/core/internal/cli"
 	"moengine/core/internal/manifest"
+	"moengine/core/internal/shell"
 )
 
 // list 是可以重复出现的参数。
@@ -31,15 +32,9 @@ func runRemote(command string, args []string) error {
 		if len(args) < 1 || len(args) > 2 {
 			return errors.New("usage: moe js <instance> [javascript]")
 		}
-		var code string
-		if len(args) == 1 || args[1] == "-" {
-			data, err := io.ReadAll(io.LimitReader(os.Stdin, (256<<10)+1))
-			if err != nil {
-				return err
-			}
-			code = string(data)
-		} else {
-			code = args[1]
+		code, err := shell.Value(append(args, "-")[1], 256<<10)
+		if err != nil {
+			return err
 		}
 		cfg, err := cli.LocalConfig()
 		if err != nil {
@@ -49,7 +44,7 @@ func runRemote(command string, args []string) error {
 	}
 	flags := flag.NewFlagSet("moe "+command, flag.ContinueOnError)
 	var (
-		initial      = flags.String("state", "", "initial Shared State JSON object")
+		initial      = flags.String("state", "", "initial Shared State JSON object (- reads stdin)")
 		description  = flags.String("describe", "", "set initial resource notes only if empty (no append or overwrite)")
 		handler      = flags.String("with", "", "select file handler (a registered app whose manifest declares a matching `open`, e.g. text-editor or pdf-reader)")
 		refresh      = flags.Bool("refresh", false, "offer a web app reload (apply --state on acceptance); visible documents update automatically")
@@ -144,9 +139,13 @@ func runRemote(command string, args []string) error {
 			return client.GetState(ctx, *session, rest[1])
 		}
 		if len(rest) != 3 || rest[0] != "set" || *session != os.Getenv("MOE_CHAT_SESSION") {
-			return errors.New("usage: moe state get <ref> | moe state set <ref> '<json>'")
+			return errors.New("usage: moe state get <ref> | moe state set <ref> '<json>|-'")
 		}
-		return client.SetState(ctx, *session, rest[1], rest[2])
+		patch, err := shell.Value(rest[2], 2<<20)
+		if err != nil {
+			return err
+		}
+		return client.SetState(ctx, *session, rest[1], patch)
 	}
 	if command == "use" {
 		return client.Use(ctx, rest[0], *session, mode, *from)
@@ -220,7 +219,11 @@ func runRemote(command string, args []string) error {
 		if len(rest) != 1 {
 			return errors.New("usage: moe show <app|file> [--describe 'notes'] [--with handler] [--refresh] [--state '<json>'] [--session UUID]")
 		}
-		return client.Show(ctx, rest[0], *session, *refresh, *handler, *initial, *description)
+		state, err := shell.Value(*initial, 2<<20)
+		if err != nil {
+			return err
+		}
+		return client.Show(ctx, rest[0], *session, *refresh, *handler, state, *description)
 	case "host", "unhost":
 		if len(rest) > 1 || command == "unhost" && len(rest) != 1 {
 			return errors.New("usage: moe host [dir] | moe unhost <app>")
@@ -507,13 +510,9 @@ func runData(ctx context.Context, client *cli.Client, command string, rest []str
 		if err := need(2, "moe kv set <key> <json> [--scope app|user] [--user U]   (json - reads stdin)"); err != nil {
 			return err
 		}
-		value := rest[1]
-		if value == "-" {
-			data, err := io.ReadAll(io.LimitReader(os.Stdin, 2<<20))
-			if err != nil {
-				return err
-			}
-			value = string(data)
+		value, err := shell.Value(rest[1], 2<<20)
+		if err != nil {
+			return err
 		}
 		return client.KVSet(ctx, app, f.scope, rest[0], value)
 	case "kv rm":

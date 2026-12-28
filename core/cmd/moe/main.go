@@ -14,6 +14,7 @@ import (
 	"moengine/core/internal/lite"
 	"moengine/core/internal/manifest"
 	"moengine/core/internal/moeapi"
+	"moengine/core/internal/shell"
 )
 
 const publishUsage = `moe — Publish and manage hosted apps
@@ -93,7 +94,7 @@ Workspace
   moe use <app|path> --share|--copy --from <usageId>   bind a referenced use's data
   moe migrate <source> <destination> move a Lite registration, not source files
   moe state get <ref>             read one live snapshot
-  moe state set <ref> '<json>'    adjust supported state
+  moe state set <ref> '<json>'    adjust supported state (- reads JSON from stdin, also for show --state)
   moe js <ref> [javascript]       run in a live workspace app (default: stdin)
   moe describe <path|app|resourceId> [text|--stdin]   read or write a resource description (UTF-8, 16 KiB; '' clears)
   moe context [--session UUID]    inspect workspace resources and live state on the sending page
@@ -118,11 +119,15 @@ Details and examples for one command: moe help <command>.
 `
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := shell.Check()
+	if err == nil {
+		err = run(os.Args[1:])
+	}
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return
 		}
-		fmt.Fprintln(os.Stderr, "moe:", err)
+		fmt.Fprintln(os.Stderr, "moe:", shell.Text(err.Error()))
 		os.Exit(1)
 	}
 }

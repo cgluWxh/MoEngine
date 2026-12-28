@@ -197,6 +197,8 @@ export function Shell() {
             name={remote.label(current.node)}
             connection={current.node.id === remote.near ? '已连接 · 直连' : '已连接 · 远程'}
             quota={scene.quota}
+            quotas={scene.quotas}
+            agents={scene.agents}
             defaults={scene.defaults}
             close={() => choose(false)}
             settings={() => act({ type: 'preferences' })}

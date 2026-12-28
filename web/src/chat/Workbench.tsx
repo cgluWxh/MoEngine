@@ -55,6 +55,7 @@ import type { OuterPin } from '@/layout/launcher'
 import { pinResource, Library, RelatedChats } from './Library'
 import { discussResource } from './NewTask'
 import { Entry, unread } from './PanelBar'
+import { agentOf, inference, newAgent } from './agents'
 import { recommend, relatedSessions, workOf } from './relations'
 import {
   handoffPlayback,
@@ -366,6 +367,8 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
           attention,
           menu,
           quota: overview.quota,
+          quotas: overview.quotas,
+          agents: overview.agents,
           defaults: overview.defaults,
           apps,
           empty: blank,
@@ -482,6 +485,7 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
     const use = t.standalone
       ? items.find((x) => x.scope === scope && x.defaultData && x.projectId === t.projectId)
       : t
+    const agent = s ? s.agent || 'claude' : newAgent(overview)
     return {
       ...host,
       session: s?.id ?? '',
@@ -492,7 +496,8 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
       busy: !!s?.running,
       paused: false,
       offline: false,
-      ...overview.defaults,
+      agent,
+      ...inference(agentOf(overview, agent), [], s?.model),
       ...(s && live.includes(s.id) ? statuses[s.id] : undefined),
     }
   }

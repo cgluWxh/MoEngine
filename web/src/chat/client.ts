@@ -5,6 +5,7 @@ export interface Session {
   cwd: string
   model: string
   at: number
+  agent?: string
   running?: boolean
   failed?: boolean
   draft?: boolean
@@ -36,6 +37,7 @@ export interface Draft {
   maintenance?: ToolTarget
   discussionOf?: string
   about?: string
+  agent?: string // For a conversation not started yet.
   rev: number
   cwd: string
   text: string
@@ -51,6 +53,7 @@ export interface Prompt {
   states?: import('./shared').Snapshot[]
   cid: string
   text: string
+  agent?: string
   model: string
   effort: string
 }
@@ -123,14 +126,21 @@ export interface QuotaWindow {
   utilization: number | null
   resetsAt: number | null
 }
+export type Quota = {
+  at: number
+  five_hour: QuotaWindow | null
+  seven_day: QuotaWindow | null
+}
 export interface Overview {
   viewer: string
-  defaults: Inference & { autoCompact: number; enterSends?: boolean }
+  defaults: Inference & { autoCompact: number; enterSends?: boolean; agent?: string }
   directory: string
   dirs: { recent: string[] | null; hidden: string[] | null }
   home: string
   items: Session[]
-  quota: { at: number; five_hour: QuotaWindow | null; seven_day: QuotaWindow | null }
+  quota: Quota
+  quotas?: Record<string, Quota> // By agent. quota is Claude's.
+  agents?: import('./agents').AgentOption[]
 }
 export interface Directory {
   path: string

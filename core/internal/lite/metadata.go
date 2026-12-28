@@ -81,6 +81,7 @@ type draft struct {
 	Text         string             `json:"text"`
 	Quote        string             `json:"quote"`
 	Cwd          string             `json:"cwd"`
+	Agent        string             `json:"agent,omitempty"`
 }
 
 type directoryHistory struct {

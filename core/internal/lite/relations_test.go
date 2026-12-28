@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 func testApp(t *testing.T) (*hosts, project, string) {
@@ -96,7 +96,7 @@ func TestRepairRequiresConfirmation(t *testing.T) {
 		t.Fatal(rec, err)
 	}
 	count(t, db, 0, `SELECT count(*) FROM workspace_sessions`)
-	if err = h.acceptAsk(q, tab, claude.Session{ID: testID, Cwd: rec.Cwd}, &claude.Prompt{}); err != nil {
+	if err = h.acceptAsk(q, tab, agent.Session{ID: testID, Cwd: rec.Cwd}, &agent.Prompt{}); err != nil {
 		t.Fatal(err)
 	}
 	count(t, db, 1, `SELECT count(*) FROM workspace_sessions WHERE session=? AND kind='development'`, testID)
@@ -122,7 +122,7 @@ func TestStandaloneAppConfirmation(t *testing.T) {
 		t.Fatal(rec, err)
 	}
 	count(t, h.store.db, 0, `SELECT count(*) FROM workspaces`)
-	if err = h.acceptAsk(q, tab, claude.Session{ID: testID, Cwd: home}, &claude.Prompt{}); err != nil {
+	if err = h.acceptAsk(q, tab, agent.Session{ID: testID, Cwd: home}, &agent.Prompt{}); err != nil {
 		t.Fatal(err)
 	}
 	q.Current = testID
@@ -177,7 +177,7 @@ func TestFirstSendCreatesMembership(t *testing.T) {
 	if err := c.discussion(thirdID, d.DiscussionOf, d.About, d.Cwd, &join); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.accept(thirdID, cidOne, "讨论", claude.Session{ID: thirdID, Cwd: d.Cwd}, join, nil); err != nil {
+	if err := c.accept(thirdID, cidOne, "讨论", agent.Session{ID: thirdID, Cwd: d.Cwd}, join, nil); err != nil {
 		t.Fatal(err)
 	}
 	count(t, db, 2, `SELECT count(*) FROM workspace_sessions WHERE workspace=?`, testID)
@@ -215,7 +215,7 @@ func TestIndependentFileDiscussion(t *testing.T) {
 	if err := c.discussion(testID, "", a, home, &j); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.accept(testID, cidOne, "问", claude.Session{ID: testID, Cwd: home}, j, nil); err != nil {
+	if err := c.accept(testID, cidOne, "问", agent.Session{ID: testID, Cwd: home}, j, nil); err != nil {
 		t.Fatal(err)
 	}
 	access, err := h.sessionAccess(testID)
@@ -229,7 +229,7 @@ func TestIndependentFileDiscussion(t *testing.T) {
 	if err != nil || rec.Session != "" || rec.Cwd != home || !strings.Contains(rec.Handoff, "b.md") {
 		t.Fatal(rec, err)
 	}
-	if err = h.acceptAsk(q, tab, claude.Session{ID: secondID, Cwd: home}, &claude.Prompt{}); err != nil {
+	if err = h.acceptAsk(q, tab, agent.Session{ID: secondID, Cwd: home}, &agent.Prompt{}); err != nil {
 		t.Fatal(err)
 	}
 	count(t, db, 1, `SELECT count(*) FROM workspace_resources WHERE id=? AND scope=?`, b, secondID)
@@ -252,7 +252,7 @@ func TestMaintenanceDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := joinRequest{Tool: &p}
-	s := claude.Session{ID: testID, Cwd: home}
+	s := agent.Session{ID: testID, Cwd: home}
 	for range 2 { // The second is a retry whose first response was lost.
 		if err := c.accept(testID, cidOne, "改", s, j, nil); err != nil {
 			t.Fatal(err)

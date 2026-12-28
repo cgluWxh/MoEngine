@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 // Snapshot values exist only during admission. A reference retains a route and
@@ -122,7 +122,7 @@ type snapshotBlock struct {
 
 // CLI and chat share validation and reference binding, not presentation.
 func (s *stateRouter) receipt(session string, a stateSnapshot, handler string) (string, error) {
-	blocks, err := s.admitSnapshots(session, []stateSnapshot{a}, &claude.Prompt{}, nil)
+	blocks, err := s.admitSnapshots(session, []stateSnapshot{a}, &agent.Prompt{}, nil)
 	if err != nil {
 		return "", err
 	}
@@ -136,7 +136,7 @@ func (s *stateRouter) receipt(session string, a stateSnapshot, handler string) (
 	return line + b.meta + " | Action: " + b.ref.cliActions(b.key, handler), nil
 }
 
-func (s *stateRouter) admit(session string, states []stateSnapshot, p *claude.Prompt, commit func(*claude.Prompt) error) error {
+func (s *stateRouter) admit(session string, states []stateSnapshot, p *agent.Prompt, commit func(*agent.Prompt) error) error {
 	snapshots, err := s.admitSnapshots(session, states, p, commit)
 	if err != nil || len(snapshots) == 0 {
 		return err
@@ -159,7 +159,7 @@ func (s *stateRouter) admit(session string, states []stateSnapshot, p *claude.Pr
 	return nil
 }
 
-func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *claude.Prompt, commit func(*claude.Prompt) error) ([]snapshotBlock, error) {
+func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *agent.Prompt, commit func(*agent.Prompt) error) ([]snapshotBlock, error) {
 	if len(states) == 0 {
 		if commit != nil {
 			return nil, commit(p)
@@ -182,7 +182,7 @@ func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *
 		if !validID.MatchString(a.Page) || !validID.MatchString(a.Instance) || a.Version < 0 || len(a.JSON) > 4<<20 || (!readable && !script) || (readable && (!strings.HasPrefix(strings.TrimSpace(a.JSON), "{") || !json.Valid([]byte(a.JSON)))) {
 			return nil, errors.New("应用状态无效或超过 4 MiB")
 		}
-		name := claude.Short(strings.Join(strings.Fields(a.Title), " "), 110)
+		name := agent.Short(strings.Join(strings.Fields(a.Title), " "), 110)
 		if !script {
 			a.Document = ""
 		}
@@ -196,7 +196,7 @@ func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *
 		ref := instanceRef{invitation: a.invitation, tool: a.tool, page: a.Page, instance: a.Instance, session: session, resource: a.Resource, document: a.Document, title: name, version: control, writable: readable && a.Writable, readable: readable, until: time.Now().Add(stateTTL)}
 		title := ""
 		if a.Writable && a.Fields != "" && !a.Brief {
-			title += " | Writable: " + claude.Short(strings.Join(strings.Fields(a.Fields), " "), 160)
+			title += " | Writable: " + agent.Short(strings.Join(strings.Fields(a.Fields), " "), 160)
 		}
 		if a.Reloaded {
 			title += " | Reloaded"
@@ -209,7 +209,7 @@ func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *
 		if a.Brief && readable {
 			title += " | No new changes, state omitted"
 		} else if a.Description != "" {
-			title += " | Data: " + claude.Short(strings.Join(strings.Fields(a.Description), " "), 300)
+			title += " | Data: " + agent.Short(strings.Join(strings.Fields(a.Description), " "), 300)
 		}
 		block := snapshotBlock{ref: ref, meta: title, file: len(a.JSON) > 16<<10 && !a.Brief}
 		if block.file {
@@ -235,7 +235,7 @@ func (s *stateRouter) admitSnapshots(session string, states []stateSnapshot, p *
 }
 
 // Bind only after successful admission. Concurrent reads of one document share a handle.
-func (s *stateRouter) bind(blocks []snapshotBlock, p *claude.Prompt) {
+func (s *stateRouter) bind(blocks []snapshotBlock, p *agent.Prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, r := range s.refs {
@@ -417,7 +417,7 @@ func (h *hosts) setState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if res.Error != "" {
-			commandError(w, "Update not confirmed. Browser report (data): "+claude.Short(strings.Join(strings.Fields(res.Error), " "), 300), 409)
+			commandError(w, "Update not confirmed. Browser report (data): "+agent.Short(strings.Join(strings.Fields(res.Error), " "), 300), 409)
 			return
 		}
 		if res.Version != ref.version+1 {

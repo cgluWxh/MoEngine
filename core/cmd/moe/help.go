@@ -37,7 +37,7 @@ directory or a registered name.
 
   --state '<json>'    where to look, or launch values for an app:
                       PDF {"page":5} or {"find":"short phrase"}; Markdown {"find":"..."};
-                      text {"line":132}; audio and video {"currentTime":83.4}
+                      text {"line":132}; audio and video {"currentTime":83.4}; - reads stdin
   --describe 'note'   leave a note on the result; only fills empty notes
   --with text-editor  read HTML or Markdown as source
   --refresh           after changing an app's code: ask the user to reload it
@@ -53,13 +53,13 @@ Prints a ref for state and js. More: moe guide lite
 Read-only: it doesn't change what the user sees.
 `,
 	"state": `moe state get <ref>            read the current state
-moe state set <ref> '<json>'   replace the named top-level fields
+moe state set <ref> '<json>'   replace the named top-level fields (- reads stdin)
 
 show and context print refs, and which fields are writable.
   moe state set <ref> '{"page":5}'
 `,
 	"js": `moe js <ref> '<javascript>'     run in the user's live app and print the result
-moe js <ref> < script.js
+moe js <ref> -                  the same, reading the script from stdin
 
 An expression returns its value; use return in longer scripts. Effects are real
 and may persist. Works in file viewers too; prefer state set where it is enough.

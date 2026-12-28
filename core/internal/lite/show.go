@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 const refreshNotice = "Refresh requested. The user must accept it first. The current instance remains active until reload; then use the new ref. No need to wait or poll."
@@ -81,7 +81,7 @@ func stateFailure(report string) string {
 	report = strings.TrimPrefix(report, "Error: ")
 	report = strings.TrimPrefix(report, "The app could not apply this state: ")
 	report = strings.TrimSuffix(report, " | Check it before further changes.")
-	return claude.Short(report, 200)
+	return agent.Short(report, 200)
 }
 
 func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
@@ -186,7 +186,7 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 		timeout()
 	case result := <-replies:
 		if result.Error != "" && (q.Refresh || result.Snapshot == nil) {
-			reply("Request recorded; state unconfirmed. Browser report: "+claude.Short(strings.Join(strings.Fields(result.Error), " "), 200), 409)
+			reply("Request recorded; state unconfirmed. Browser report: "+agent.Short(strings.Join(strings.Fields(result.Error), " "), 200), 409)
 			return
 		}
 		if q.Refresh {

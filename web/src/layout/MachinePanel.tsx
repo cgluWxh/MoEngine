@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Monitor, Settings, X } from 'lucide-react'
 import type { Overview } from '@/chat/client'
+import { agentLimits, agentName, newAgent } from '@/chat/agents'
 import { Select } from '@/ui/Select'
 import { Quota } from './QuotaRing'
 
@@ -8,6 +9,8 @@ export function MachinePanel({
   name,
   connection,
   quota,
+  quotas = {},
+  agents = [],
   defaults,
   save,
   close,
@@ -17,6 +20,8 @@ export function MachinePanel({
   name: string
   connection: string
   quota: Overview['quota']
+  quotas?: Overview['quotas']
+  agents?: Overview['agents']
   defaults?: Overview['defaults']
   save: (value: Overview['defaults']) => Promise<void>
   close: () => void
@@ -32,6 +37,9 @@ export function MachinePanel({
     el.showModal()
     return () => el.close()
   }, [])
+  const others = Object.entries(quotas).filter(([id, q]) => id !== 'claude' && q?.at)
+  const first = value && newAgent({ defaults: value, agents })
+  const claude = agents.length > 1 ? 'Claude ' : ''
   async function update(next: Overview['defaults']) {
     setPending(true)
     setFailed(false)
@@ -75,12 +83,31 @@ export function MachinePanel({
             <X size={18} />
           </button>
         </header>
-        <Quota quota={quota} />
+        <Quota quota={quota} agent={others.length ? 'Claude' : ''} />
+        {others.map(([id, q]) => (
+          <Quota key={id} quota={q} agent={agentName(id)} />
+        ))}
         {value && (
           <fieldset disabled={pending}>
             <legend>本机对话设置</legend>
+            {agents.length > 1 && first && (
+              <>
+                <label>
+                  新对话的助手
+                  <Select
+                    label="新对话的助手"
+                    value={first}
+                    placeholder={agentName(first)}
+                    disabled={pending}
+                    options={agents.map((a) => ({ value: a.id, label: agentName(a.id) }))}
+                    onChange={(agent) => void update({ ...value, agent })}
+                  />
+                </label>
+                {agentLimits[first] && <small>{agentLimits[first]}。</small>}
+              </>
+            )}
             <label>
-              模型
+              {claude}模型
               <Select
                 label="模型"
                 value={value.model}
@@ -93,7 +120,7 @@ export function MachinePanel({
               />
             </label>
             <label>
-              推理强度
+              {claude}推理强度
               <Select
                 label="推理强度"
                 value={value.effort}
@@ -106,7 +133,7 @@ export function MachinePanel({
               />
             </label>
             <label>
-              自动压缩窗口
+              {claude}自动压缩窗口
               <Select
                 label="自动压缩窗口"
                 value={String(value.autoCompact ?? 400000)}

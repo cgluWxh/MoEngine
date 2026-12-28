@@ -52,9 +52,11 @@ function Changes({ old = '', input = '', path }: Detail) {
   )
 }
 
+const languages: Record<string, string> = { Bash: 'bash', PowerShell: 'powershell', Diff: 'diff' }
+
 function Input({ data, copy }: { data: Detail; copy: Copy }) {
   let text = data.input || ''
-  let language = data.name === 'Bash' ? 'bash' : ''
+  let language = languages[data.name] ?? ''
   const path = ['Write', 'Edit'].includes(data.name) ? data.path : undefined
   if (!path && !language && /^\s*[{[]/.test(text)) {
     try {

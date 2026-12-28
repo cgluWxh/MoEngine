@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 func TestStableInstanceControl(t *testing.T) {
 	s := newStateRouter()
 	snap := stateSnapshot{Page: testID, Instance: testID, Resource: "game", JSON: `{"generation":90}`, Version: 90, Writable: true}
-	observe := func(session string, n int64, queued bool) (string, claude.Prompt) {
+	observe := func(session string, n int64, queued bool) (string, agent.Prompt) {
 		t.Helper()
 		snap.ControlVersion = &n
-		p := claude.Prompt{}
+		p := agent.Prompt{}
 		if queued {
 			p.CID = testID
 		}
@@ -101,7 +101,7 @@ func TestSharedRoute(t *testing.T) {
 	s := newStateRouter()
 	dir := resultTempDir(t)
 	snap := stateSnapshot{Page: testID, Instance: testID, Version: 3, JSON: `{"x":1}`, Title: "PID"}
-	p := claude.Prompt{Text: "question"}
+	p := agent.Prompt{Text: "question"}
 	if err := s.admit(testID, []stateSnapshot{snap}, &p, nil); err != nil || len(s.refs) != 1 || !strings.Contains(p.Text, snap.JSON) {
 		t.Fatal(p, err)
 	}
@@ -174,7 +174,7 @@ func TestSharedRoute(t *testing.T) {
 
 func TestBriefSnapshot(t *testing.T) {
 	s := newStateRouter()
-	p := claude.Prompt{Text: "这里呢？"}
+	p := agent.Prompt{Text: "这里呢？"}
 	big := `{"x":"` + strings.Repeat("x", 17000) + `"}`
 	a := stateSnapshot{Page: testID, Instance: testID, Resource: "doc", Title: "B.pdf", JSON: big, Writable: true, Fields: "page", Description: "PDF", Active: true, Brief: true}
 	if err := s.admit(testID, []stateSnapshot{a}, &p, nil); err != nil {
@@ -184,7 +184,7 @@ func TestBriefSnapshot(t *testing.T) {
 	if body != "这里呢？" || strings.Contains(head, "\n") || !strings.HasSuffix(head, "(state get, state set) | Active resource at send time | No new changes, state omitted") {
 		t.Fatal(p.Text)
 	}
-	if claude.Title(p.Text) != "这里呢？" {
-		t.Fatal(claude.Title(p.Text))
+	if agent.Title(p.Text) != "这里呢？" {
+		t.Fatal(agent.Title(p.Text))
 	}
 }

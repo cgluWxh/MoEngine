@@ -1,14 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Square, X } from 'lucide-react'
 import type { ComposerHost } from './FloatingComposer'
-import {
-  type Block,
-  type ChatClient,
-  type Overview,
-  message,
-  pathTail,
-  preferredModel,
-} from './client'
+import { type Block, type ChatClient, type Overview, message, pathTail } from './client'
+import { agentLimits, agentOf, inference, newAgent } from './agents'
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
@@ -30,7 +24,10 @@ interface Props {
   refresh: () => void
   report: (
     id: string,
-    state: Pick<ComposerHost, 'cwd' | 'title' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'>,
+    state: Pick<
+      ComposerHost,
+      'cwd' | 'title' | 'agent' | 'model' | 'effort' | 'busy' | 'paused' | 'offline'
+    >,
     revision?: number,
   ) => void
   images: File[]
@@ -86,15 +83,20 @@ export function Conversation({
   const busy = !!run?.id,
     paused = !busy && queue.length > 0
   // A message joins the running turn, which keeps the settings it began with.
-  const model =
-    (!busy && choice) ||
-    history?.last?.model ||
-    preferredModel(history?.session.model || session?.model || '') ||
-    overview.defaults.model
-  const effort = (!busy && effortChoice) || history?.last?.effort || overview.defaults.effort
+  const agent = agentOf(
+    overview,
+    fixed
+      ? run?.session.agent || history?.session.agent || session?.agent
+      : newAgent(overview, draft?.agent),
+  )
+  const { model, effort } = inference(
+    agent,
+    [!busy ? { model: choice, effort: effortChoice } : null, fixed ? history?.last : null],
+    history?.session.model || session?.model,
+  )
   const used = run?.live.used || page?.used || 0,
     modelWindow = snapshot?.window || history?.window || 0,
-    compactWindow = overview.defaults.autoCompact,
+    compactWindow = agent.id === 'claude' ? overview.defaults.autoCompact : 0,
     win = compactWindow ? Math.min(compactWindow, modelWindow || compactWindow) : modelWindow
   const ready = !!draft && !!history && !offline && !sending && !conflict && !resolving
   async function send(value: string) {
@@ -157,6 +159,7 @@ export function Conversation({
         references,
         id,
         text,
+        agent.id,
         model,
         effort,
         cwd,
@@ -167,6 +170,7 @@ export function Conversation({
         id,
         {
           text,
+          agent: agent.id,
           model,
           effort,
           cid: attempt.current.cid,
@@ -213,7 +217,7 @@ export function Conversation({
   const active = run?.id && !run.stopping ? run.live : null
   let live = run?.live.items ?? []
   if (active?.activeTool) live = live.slice(0, -1) // Shown as the status instead.
-  // Sent already, though Claude reads them only after the current step.
+  // Sent already, though the agent reads them only after the current step.
   if (busy && queue.length)
     live = live.concat(queue.map((p): Block => ({ kind: 'user', text: p.text })))
   const output = active?.output ?? 0
@@ -223,8 +227,24 @@ export function Conversation({
   const title = session?.title || history?.session.title || '新对话'
   useLayoutEffect(
     () =>
-      report(id, { cwd, title, model, effort, busy, paused, offline }, snapshot?.workspaceRevision),
-    [report, id, cwd, title, model, effort, busy, paused, offline, snapshot?.workspaceRevision],
+      report(
+        id,
+        { cwd, title, agent: agent.id, model, effort, busy, paused, offline },
+        snapshot?.workspaceRevision,
+      ),
+    [
+      report,
+      id,
+      cwd,
+      title,
+      agent.id,
+      model,
+      effort,
+      busy,
+      paused,
+      offline,
+      snapshot?.workspaceRevision,
+    ],
   )
   return (
     <section
@@ -249,7 +269,7 @@ export function Conversation({
         {paused && (
           <div className="z-queue">
             <header>
-              Claude 还没看到 · {queue.length}
+              {agent.name} 还没看到 · {queue.length}
               <button onClick={() => control('resume')}>继续发送</button>
             </header>
             {queue.map((p) => (
@@ -312,6 +332,17 @@ export function Conversation({
           change={(next) => change({ quote: pack(next), cwd })}
           images={images}
           setImages={setImages}
+          agent={agent}
+          agents={overview.agents}
+          setAgent={
+            fixed || !history
+              ? undefined
+              : (agent) => {
+                  setChoice('')
+                  setEffort('')
+                  change({ agent, cwd }, true)
+                }
+          }
           model={model}
           effort={effort}
           setModel={setChoice}
@@ -319,6 +350,9 @@ export function Conversation({
           submit={send}
           reveal={reveal}
         >
+          {!fixed && history && agentLimits[agent.id] && (
+            <small className="compose-note">{agentLimits[agent.id]}</small>
+          )}
           {draft?.discussionOf && (
             <small className="compose-note" title={cwd}>
               发送后加入同一工作 · {pathTail(cwd)}
@@ -337,7 +371,7 @@ export function Conversation({
           )}
           {used > 0 && (
             <small
-              title={`当前上下文：${used.toLocaleString()}\n自动压缩窗口：${compactWindow ? compactWindow.toLocaleString() : '跟随 Claude Code'}\n模型上限：${modelWindow ? modelWindow.toLocaleString() : '未知'}`}
+              title={`当前上下文：${used.toLocaleString()}${agent.id !== 'claude' ? '' : `\n自动压缩窗口：${compactWindow ? compactWindow.toLocaleString() : '跟随 Claude Code'}`}\n模型上限：${modelWindow ? modelWindow.toLocaleString() : '未知'}`}
             >
               {(used / 1000).toFixed(used < 10000 ? 1 : 0)}k{win ? `/${win / 1000}k` : ''}
             </small>

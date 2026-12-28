@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 type queryer interface{ QueryRow(string, ...any) *sql.Row }
@@ -119,7 +119,7 @@ func (h *hosts) admitSession(tx *sql.Tx, session string, j joinRequest) (scope s
 }
 
 func workTitle(text string) string {
-	if title := claude.Title(text); title != "" {
+	if title := agent.Title(text); title != "" {
 		return title
 	}
 	return "新工作"

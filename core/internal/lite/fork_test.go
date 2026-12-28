@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 func TestPendingFork(t *testing.T) {
@@ -36,7 +36,7 @@ func TestPendingFork(t *testing.T) {
 	}
 	defer db.Close()
 	h := &hosts{store: metadata{db, home}}
-	c := &chat{hosts: h, metadata: h.store, index: claude.NewIndex(home), sessions: map[string]*run{testID: {ID: "running", Cut: int64(len(prefix))}}}
+	c := &chat{hosts: h, metadata: h.store, index: newAgents(h.store), sessions: map[string]*run{testID: {ID: "running", Cut: int64(len(prefix))}}}
 	const child = "00000000-0000-4000-a000-000000000002"
 	mux := testRoutes(t, home)
 	request := func(method, path, body string, code int) string {
@@ -92,7 +92,7 @@ func TestPendingFork(t *testing.T) {
 		t.Fatal(dir)
 	}
 	for range 2 {
-		if err := c.accept(child, cidOne, "继续", claude.Session{ID: child, Cwd: home}, joinRequest{}, nil); err != nil {
+		if err := c.accept(child, cidOne, "继续", agent.Session{ID: child, Cwd: home}, joinRequest{}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

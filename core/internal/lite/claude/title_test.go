@@ -3,6 +3,8 @@ package claude
 import (
 	"strings"
 	"testing"
+
+	"moengine/core/internal/lite/agent"
 )
 
 func TestTitle(t *testing.T) {
@@ -20,7 +22,7 @@ func TestTitle(t *testing.T) {
 		long:                               strings.Repeat("长", 48) + "…",
 		"":                                 "",
 	} {
-		if got := Title(input); got != want {
+		if got := agent.Title(input); got != want {
 			t.Errorf("Title(%q) = %q, want %q", input, got, want)
 		}
 	}

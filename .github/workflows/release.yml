@@ -34,7 +34,7 @@ jobs:
         with:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
-      - run: go test ./cmd/moe ./internal/cli ./internal/lite/...
+      - run: go test ./cmd/moe ./internal/cli ./internal/shell ./internal/lite/...
 
   release:
     needs: windows-lite

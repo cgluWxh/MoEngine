@@ -13,40 +13,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"moengine/core/internal/lite/agent"
 )
 
-type Block struct {
-	Offset int64    `json:"offset"`
-	ToolID string   `json:"toolId,omitempty"`
-	Failed bool     `json:"failed,omitempty"`
-	Kind   string   `json:"kind"`
-	Text   string   `json:"text"`
-	At     string   `json:"at,omitempty"`
-	Since  string   `json:"since,omitempty"`  // Starts a turn nobody typed, at this time.
-	Joined bool     `json:"joined,omitempty"` // Sent into the turn already running.
-	CID    string   `json:"cid,omitempty"`
-	Images []string `json:"images,omitempty"`
-}
-type Session struct {
-	ID          string `json:"id"`
-	Path        string `json:"-"`
-	Title       string `json:"title"`
-	NamedTitle  string `json:"-"` // Explicit or AI-generated title, distinct from the prompt preview.
-	FirstPrompt string `json:"-"`
-	CustomTitle string `json:"-"`
-	HasHistory  bool   `json:"-"`
-	Forked      bool   `json:"-"`
-	Cwd         string `json:"cwd"`
-	Model       string `json:"model"`
-	At          int64  `json:"at"`
-}
-type Page struct {
-	Items  []Block `json:"items"`
-	Before int64   `json:"before"`
-	End    int64   `json:"end"`
-	Used   int     `json:"used"`
-	Model  string  `json:"model"`
-}
+type (
+	Block     = agent.Block
+	Session   = agent.Session
+	Page      = agent.Page
+	Prompt    = agent.Prompt
+	Progress  = agent.Progress
+	Windows   = agent.Windows
+	ForkPoint = agent.ForkPoint
+)
+
 type usage struct {
 	Input   int `json:"input_tokens"`
 	Read    int `json:"cache_read_input_tokens"`
@@ -65,51 +45,6 @@ type part struct {
 		Media string `json:"media_type"`
 		Data  string
 	}
-}
-
-func Short(s string, n int) string {
-	s = strings.TrimSpace(s)
-	for i := range s {
-		if s[i] == '\n' || i >= n {
-			return s[:i] + "…"
-		}
-	}
-	return s
-}
-
-const titleRunes = 48
-
-// Title previews a conversation by what the person wrote. Cards precede the
-// message body. If nothing follows them, the first card's own name is used.
-func Title(text string) string {
-	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
-	if cards, body, ok := strings.Cut(text+"\n", "\n\n---\n"); ok && onlyCards(cards) {
-		text = body
-		if strings.TrimSpace(body) == "" {
-			text, _, _ = strings.Cut(cards, "\n")
-			text = strings.TrimPrefix(text, "> ")
-			if strings.HasPrefix(text, "[") {
-				text = strings.TrimSuffix(text[1:], "]")
-				text, _, _ = strings.Cut(text, " | ")
-			}
-		}
-	}
-	title := []rune(strings.Join(strings.Fields(text), " "))
-	if len(title) > titleRunes {
-		return strings.TrimSpace(string(title[:titleRunes])) + "…"
-	}
-	return string(title)
-}
-
-// A separator the person typed in ordinary prose does not end a card group.
-func onlyCards(text string) bool {
-	for block := range strings.SplitSeq(text, "\n\n") {
-		first, _, _ := strings.Cut(block, "\n")
-		if !strings.HasPrefix(first, "> ") && !(strings.HasPrefix(first, "[") && strings.HasSuffix(first, "]")) {
-			return false
-		}
-	}
-	return true
 }
 
 type record struct {
@@ -183,7 +118,7 @@ func (r record) blocks(images bool) []Block {
 		case "tool_result":
 			return nil
 		case "image":
-			if images && ImageType(p.Source.Media) && p.Source.Data != "" {
+			if images && agent.ImageType(p.Source.Media) && p.Source.Data != "" {
 				b.Images = append(b.Images, "data:"+p.Source.Media+";base64,"+p.Source.Data)
 			} else {
 				text = append(text, "[图片]")
@@ -217,33 +152,6 @@ func (r record) blocks(images bool) []Block {
 func (r record) wakes() bool {
 	return r.Type == "user" && r.Entrypoint == "cli" && !r.IsSidechain && r.Origin != nil && r.Origin.Kind != "human"
 }
-func ImageType(s string) bool {
-	return s == "image/png" || s == "image/jpeg" || s == "image/gif" || s == "image/webp"
-}
-
-// Read a bounded window ending at a complete line boundary. An oversized line
-// gets its own page; for tool dumps larger than the cap skip to the prior line.
-func window(f *os.File, end, size int64) ([]byte, int64, error) {
-	const capBytes = 32 << 20
-	for {
-		start := max(0, end-size)
-		b := make([]byte, end-start)
-		if _, err := f.ReadAt(b, start); err != nil {
-			return nil, 0, err
-		}
-		if start == 0 {
-			return b, 0, nil
-		}
-		if i := bytes.IndexByte(b, '\n'); i >= 0 && i < len(b)-1 {
-			return b[i+1:], start + int64(i+1), nil
-		}
-		if size < capBytes {
-			size = min(size*2, capBytes)
-			continue
-		}
-		return nil, start, nil
-	}
-}
 func Read(path string, end int64) (Page, error) {
 	page := Page{Items: []Block{}}
 	f, err := os.Open(path)
@@ -261,7 +169,7 @@ func Read(path string, end int64) (Page, error) {
 	if end > st.Size() {
 		return page, errors.New("历史文件已变化，请刷新")
 	}
-	data, start, err := window(f, end, 6<<20)
+	data, start, err := agent.ReadWindow(f, end, 6<<20)
 	if err != nil {
 		return page, err
 	}
@@ -393,7 +301,7 @@ func (i *Index) describe(path string) Session {
 			}
 			if s.Title == "" && r.Type == "user" {
 				if b := r.blocks(false); len(b) > 0 {
-					s.Title = Title(b[0].Text)
+					s.Title = agent.Title(b[0].Text)
 					s.FirstPrompt = s.Title
 				}
 			}

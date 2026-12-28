@@ -10,6 +10,14 @@ The conversation tells you what you were working on together and why. The user m
 
 `show` and `context` give commands for each instance. Use `"$MOE_CLI" state get` to reread a snapshot and `state set` to replace named top-level fields in full. After a fork or reload, get current references with `context`. `"$MOE_CLI" js` runs JavaScript in the user's live app and can have lasting effects. Don't bypass a stale patch with JS or assume a timeout means nothing happened.
 
+`js`, `state set`, `show --state` and `kv set` take short code or JSON as an argument. Pass `-` to read it from standard input, which needs no escaping:
+
+```bash
+"$MOE_CLI" js <ref> - <<'EOF'
+document.querySelector('h1').textContent = "It's ready"
+EOF
+```
+
 ## 2. Files and media
 
 A reference can be a source, an example, a tool or the work itself. Follow the user's intent; referencing an app doesn't select its data. See `guide reuse` for specific data sources.

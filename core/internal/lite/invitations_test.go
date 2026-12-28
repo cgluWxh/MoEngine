@@ -1,7 +1,7 @@
 package lite
 
 import (
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -30,7 +30,7 @@ func TestInvitationIsExactAndRevocable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.admit(testID, []stateSnapshot{a}, &claude.Prompt{}, nil); err != nil {
+	if err = s.admit(testID, []stateSnapshot{a}, &agent.Prompt{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var ref instanceRef

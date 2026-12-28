@@ -561,7 +561,7 @@ export async function executeScript(m: {
     try {
       if (!script.turns.has(m.turn)) {
         script.turns.add(m.turn)
-        toast(`Claude 已开始操作「${frame.title}」`)
+        toast(`AI 已开始操作「${frame.title}」`)
       }
       response = await new Promise<{ result?: string; error?: string }>((resolve) => {
         const timeout = setTimeout(

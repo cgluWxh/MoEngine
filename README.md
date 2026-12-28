@@ -38,6 +38,10 @@ MoEngine 把对话、文件和可以动手操作的工具放在一起。你和 A
 
 本机工作台目前通过 Claude Code 执行任务。先在终端安装并登录 Claude Code，确认 `claude` 在 `PATH` 中且支持 Auto。使用本机工作台不需要自建服务器或注册 MoEngine 账号。
 
+也可以用 Codex（`codex`）或 pi（`pi`）：安装并登录后，新对话的输入框里会多出「助手」选择，开始后不能中途更换。Codex 在它自己的沙箱中运行，可写工作目录并可联网；pi 没有沙箱，以你的权限直接执行。两者都不会逐项请求批准。
+
+Windows 上装了 Git for Windows 就用 Git Bash（Codex 默认用 PowerShell），没有则用 PowerShell。建议安装 PowerShell 7：系统自带的 5.1 会丢掉参数里的双引号和管道里的中文，moe 会拦下前者并提示写法。
+
 从 [GitHub Releases 下载最新版](https://github.com/cgluWxh/MoEngine/releases/latest)，选择适合你系统和处理器的 `moe` 压缩包，解压后在所在目录打开终端。只需下载 `moe`，无需安装 `moe-core` 或编译源码。
 
 - **Windows x64**：下载 `moe_windows_amd64.zip`，在 PowerShell 中运行 `.\moe.exe zergit`。

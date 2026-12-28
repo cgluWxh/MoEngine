@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"moengine/core/internal/shell"
 )
 
 // LocalConfig never loads or modifies the user's Core credentials.
@@ -75,7 +77,7 @@ func (c *Client) message(ctx context.Context, path string, body any) error {
 	if err := c.call(ctx, http.MethodPost, path, body, &out); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintln(c.Out, out.Message)
+	_, err := fmt.Fprintln(c.Out, shell.Text(out.Message))
 	return err
 }
 func (c *Client) Migrate(ctx context.Context, src, dst string) error {
@@ -129,7 +131,7 @@ func (c *Client) LocalContext(ctx context.Context, session string) error {
 	if err := c.call(ctx, "POST", "/api/lite/context", q, &out); err != nil {
 		return err
 	}
-	fmt.Fprintln(c.Out, out.Text)
+	fmt.Fprintln(c.Out, shell.Text(out.Text))
 	return nil
 }
 func (c *Client) Show(ctx context.Context, name, session string, refresh bool, handler, state, description string) error {
@@ -169,7 +171,7 @@ func (c *Client) Show(ctx context.Context, name, session string, refresh bool, h
 		result.Message = "Refresh requested. The user must accept it; a reload expires old state references. Do not patch the old instance."
 	}
 	if result.Message != "" {
-		fmt.Fprintln(c.Out, result.Message)
+		fmt.Fprintln(c.Out, shell.Text(result.Message))
 		return nil
 	}
 	fmt.Fprintf(c.Out, "Requested presentation of %s in the conversation.\n", name)

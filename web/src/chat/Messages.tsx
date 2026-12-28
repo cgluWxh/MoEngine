@@ -460,7 +460,7 @@ export function Messages({ id, sent, items, live, before, older, status, started
           <div className="z-welcome">
             <span>✳</span>
             <h2>今天想做什么？</h2>
-            <p>选择工作目录，和本机的 Claude Code 开始对话。</p>
+            <p>选择工作目录，和本机的 AI 开始对话。</p>
           </div>
         )}
       </div>
