@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,34 +32,59 @@ func localSource(name string) (string, error) {
 	}
 	return name, nil
 }
+
+// chatTurn names the browser page and the turn this process works for. Most
+// agents get them at start; one that outlives its turns has to ask.
+func (c *Client) chatTurn(ctx context.Context) (page, turn string, err error) {
+	page, turn = os.Getenv("MOE_CHAT_PAGE"), os.Getenv("MOE_CHAT_TURN")
+	session := os.Getenv("MOE_CHAT_SESSION")
+	if turn != "" || session == "" {
+		return page, turn, nil
+	}
+	var out struct{ Page, Turn string }
+	err = c.call(ctx, "POST", "/api/lite/turn/"+url.PathEscape(session), nil, &out)
+	return out.Page, out.Turn, err
+}
 func (c *Client) JavaScript(ctx context.Context, ref, code string) error {
 	if len(code) > 256<<10 || strings.TrimSpace(code) == "" {
 		return fmt.Errorf("expected JavaScript up to 256 KiB")
 	}
+	page, turn, err := c.chatTurn(ctx)
+	if err != nil {
+		return err
+	}
 	var out struct{ Result string }
-	q := map[string]string{"session": os.Getenv("MOE_CHAT_SESSION"), "page": os.Getenv("MOE_CHAT_PAGE"), "turn": os.Getenv("MOE_CHAT_TURN"), "ref": ref, "code": code}
+	q := map[string]string{"session": os.Getenv("MOE_CHAT_SESSION"), "page": page, "turn": turn, "ref": ref, "code": code}
 	if err := c.call(ctx, "POST", "/api/lite/js", q, &out); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintln(c.Out, out.Result)
+	_, err = fmt.Fprintln(c.Out, out.Result)
 	return err
 }
 func (c *Client) GetState(ctx context.Context, session, ref string) error {
-	var out struct{ Text string }
-	if err := c.call(ctx, "POST", "/api/lite/state/get", map[string]string{"session": session, "page": os.Getenv("MOE_CHAT_PAGE"), "ref": ref}, &out); err != nil {
+	page, _, err := c.chatTurn(ctx)
+	if err != nil {
 		return err
 	}
-	_, err := fmt.Fprintln(c.Out, out.Text)
+	var out struct{ Text string }
+	if err := c.call(ctx, "POST", "/api/lite/state/get", map[string]string{"session": session, "page": page, "ref": ref}, &out); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(c.Out, out.Text)
 	return err
 }
 func (c *Client) SetState(ctx context.Context, session, ref, patch string) error {
 	if session == "" || !json.Valid([]byte(patch)) {
 		return fmt.Errorf("A Lite conversation and a valid JSON patch are required.")
 	}
-	if err := c.call(ctx, "POST", "/api/lite/state", map[string]any{"session": session, "ref": ref, "page": os.Getenv("MOE_CHAT_PAGE"), "patch": json.RawMessage(patch)}, nil); err != nil {
+	page, _, err := c.chatTurn(ctx)
+	if err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(c.Out, "Applied | ref=%s\n", ref)
+	if err := c.call(ctx, "POST", "/api/lite/state", map[string]any{"session": session, "ref": ref, "page": page, "patch": json.RawMessage(patch)}, nil); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(c.Out, "Applied | ref=%s\n", ref)
 	return err
 }
 func (c *Client) ResolveLocal(ctx context.Context, name string) (string, error) {
@@ -126,7 +152,11 @@ func (c *Client) LocalContext(ctx context.Context, session string) error {
 	var out struct{ Text string }
 	q := map[string]string{"session": session}
 	if session == os.Getenv("MOE_CHAT_SESSION") {
-		q["page"] = os.Getenv("MOE_CHAT_PAGE")
+		page, _, err := c.chatTurn(ctx)
+		if err != nil {
+			return err
+		}
+		q["page"] = page
 	}
 	if err := c.call(ctx, "POST", "/api/lite/context", q, &out); err != nil {
 		return err
@@ -155,8 +185,14 @@ func (c *Client) Show(ctx context.Context, name, session string, refresh bool, h
 		body["describe"] = description
 	}
 	var result struct{ Message string }
-	if page := os.Getenv("MOE_CHAT_PAGE"); page != "" && session == os.Getenv("MOE_CHAT_SESSION") {
-		body["page"] = page
+	if session == os.Getenv("MOE_CHAT_SESSION") {
+		page, _, err := c.chatTurn(ctx)
+		if err != nil {
+			return err
+		}
+		if page != "" {
+			body["page"] = page
+		}
 	}
 	if state != "" {
 		if !json.Valid([]byte(state)) {

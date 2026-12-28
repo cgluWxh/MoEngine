@@ -70,6 +70,7 @@ func (p Prompt) Initial(name string) Progress {
 
 type Progress struct {
 	Items      []Block `json:"items"`
+	Asks       []Ask   `json:"asks,omitempty"`
 	Status     string  `json:"status"`
 	ActiveTool bool    `json:"activeTool"`
 	Output     int     `json:"output"`
@@ -80,7 +81,10 @@ type Progress struct {
 
 // Snapshot can be read while the run keeps changing its own items.
 func (p Progress) Snapshot() Progress {
-	p.Items = slices.Clone(p.Items)
+	p.Items, p.Asks = slices.Clone(p.Items), slices.Clone(p.Asks)
+	if len(p.Asks) > 0 {
+		p.Status, p.ActiveTool = "等你回答", false
+	}
 	return p
 }
 

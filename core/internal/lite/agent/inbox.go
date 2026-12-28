@@ -7,10 +7,11 @@ import (
 
 // Inbox holds messages sent to a run whose backend accepts them by command.
 type Inbox struct {
-	mu     sync.Mutex
-	items  []Prompt
-	closed bool
-	ready  chan struct{}
+	mu      sync.Mutex
+	items   []Prompt
+	answers []Answer
+	closed  bool
+	ready   chan struct{} // Something to take, of either kind.
 }
 
 func NewInbox() *Inbox { return &Inbox{ready: make(chan struct{}, 1)} }
@@ -22,11 +23,34 @@ func (in *Inbox) Send(p Prompt) bool {
 		return false
 	}
 	in.items = append(in.items, p)
+	in.signal()
+	return true
+}
+
+func (in *Inbox) Answer(a Answer) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.closed {
+		return false
+	}
+	in.answers = append(in.answers, a)
+	in.signal()
+	return true
+}
+
+func (in *Inbox) signal() {
 	select {
 	case in.ready <- struct{}{}:
 	default:
 	}
-	return true
+}
+
+func (in *Inbox) Answers() []Answer {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	out := in.answers
+	in.answers = nil
+	return out
 }
 
 func (in *Inbox) Ready() <-chan struct{} { return in.ready }

@@ -25,6 +25,7 @@ type Backend struct {
 	root  string
 	mu    sync.Mutex
 	cache map[string]cached
+	warm  agent.Warm[resident]
 }
 
 func New(home string) *Backend {
@@ -38,6 +39,9 @@ func New(home string) *Backend {
 	}
 	return &Backend{root: root, cache: map[string]cached{}}
 }
+
+// Close ends the processes kept for a next message.
+func (b *Backend) Close() error { return b.warm.Close() }
 
 func (*Backend) ID() string   { return "pi" }
 func (*Backend) Name() string { return "pi" }

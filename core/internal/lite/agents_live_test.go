@@ -106,7 +106,16 @@ func realAgent(t *testing.T, bin, name string) {
 		}
 	}
 	write(filepath.Join(home, ".codex/config.toml"), fmt.Sprintf("model=\"gpt-5.5\"\nmodel_provider=\"mock\"\n[model_providers.mock]\nname=\"mock\"\nbase_url=%q\nwire_api=\"responses\"\n", model.URL+"/v1"))
-	write(filepath.Join(home, ".pi/agent/models.json"), fmt.Sprintf(`{"providers":{"mock":{"baseUrl":%q,"api":"openai-completions","apiKey":"x","models":[{"id":"m1","name":"Mock","reasoning":true,"input":["text","image"]}]}}}`, model.URL+"/v1"))
+	write(filepath.Join(home, ".pi/agent/models.json"), fmt.Sprintf(`{"providers":{"mock":{"baseUrl":%q,"api":"openai-completions","apiKey":"x","models":[{"id":"m1","name":"Mock","reasoning":true,"input":["text","image"]},{"id":"m2","name":"Other"}]}}}`, model.URL+"/v1"))
+	write(filepath.Join(home, ".pi/agent/extensions/gate.ts"), `export default function (pi: any) {
+	pi.on("tool_call", async (event: any, ctx: any) => {
+		const command = event.input.command ?? ""
+		if (command.includes("asks-select") && await ctx.ui.select("Run?\n" + command, ["Yes", "No"]) !== "Yes") return { block: true, reason: "denied" }
+		if (command.includes("asks-confirm") && !await ctx.ui.confirm("Run?", command)) return { block: true, reason: "denied" }
+		if (command.includes("asks-briefly") && !await ctx.ui.confirm("Run?", command, { timeout: 400 })) return { block: true, reason: "expired" }
+	})
+}
+`)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi/agent"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
@@ -300,5 +309,103 @@ func realAgent(t *testing.T, bin, name string) {
 	}
 	if page, _ = history(testID); name == "codex" && page.Items[len(page.Items)-1].Kind != "compact" {
 		t.Fatal(shape(page.Items))
+	}
+	if name != "pi" {
+		return
+	}
+
+	output := func(id string) string {
+		t.Helper()
+		if r := idle(id); r.Error != "" {
+			t.Fatal(r.Error)
+		}
+		page, _ := history(id)
+		for _, b := range slices.Backward(page.Items) {
+			if b.Kind == "tool" {
+				var d agent.ToolDetail
+				if err := json.Unmarshal(call("GET", "tool/"+id+"/"+b.ToolID, nil, 200), &d); err != nil {
+					t.Fatal(err)
+				}
+				return strings.TrimSpace(d.Output)
+			}
+		}
+		return ""
+	}
+	asks := func(id string) agent.Ask {
+		t.Helper()
+		return until(id, "question", func(r run) bool { return len(r.Live.Asks) == 1 }).Live.Asks[0]
+	}
+	answer := func(id string, a agent.Answer, code int) {
+		t.Helper()
+		call("POST", "control/"+id, map[string]any{"action": "answer", "answer": a}, code)
+	}
+
+	// Extensions ask people, and wait for exactly their answer.
+	const third = "00000000-0000-4000-8000-0000000000c3"
+	send(third, "RUN echo asks-select $PPID END")
+	q := asks(third)
+	if q.Kind != "select" || !slices.Equal(q.Options, []string{"Yes", "No"}) || !strings.HasPrefix(q.Title, "Run?\n") {
+		t.Fatalf("%+v", q)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if r = state(third); r.Live.Status != "等你回答" || r.ID == "" {
+		t.Fatalf("%+v", r.Live)
+	}
+	answer(third, agent.Answer{ID: q.ID, Value: "Yes"}, 204)
+	answer(third, agent.Answer{ID: q.ID, Value: "No"}, 409)
+	pid, ok := strings.CutPrefix(output(third), "asks-select ")
+	if !ok {
+		t.Fatal(output(third))
+	}
+	send(third, "RUN echo asks-confirm $PPID END")
+	q = asks(third)
+	if q.Kind != "confirm" || !strings.Contains(q.Message, "asks-confirm") {
+		t.Fatalf("%+v", q)
+	}
+	answer(third, agent.Answer{ID: q.ID, Confirmed: true}, 204)
+	if out := output(third); out != "asks-confirm "+pid {
+		t.Fatal("another process, or no answer: ", out, pid)
+	}
+	send(third, "RUN echo asks-confirm END")
+	answer(third, agent.Answer{ID: asks(third).ID}, 204)
+	if out := output(third); out != "denied" {
+		t.Fatal(out)
+	}
+	send(third, "RUN echo asks-briefly END")
+	asks(third)
+	if out := output(third); out != "expired" {
+		t.Fatal(out)
+	}
+
+	// The kept process follows the chosen model, and carries no turn that would go stale.
+	engine = "mock/m2"
+	send(third, "RUN echo $PPID.$MOE_CHAT_TURN. END")
+	if out := output(third); out != pid+".." {
+		t.Fatal(out, pid)
+	}
+	if page, _ = history(third); page.Model != engine {
+		t.Fatal(page.Model)
+	}
+
+	// It is given up once something else has touched the history.
+	paths, _ := filepath.Glob(filepath.Join(home, ".pi/agent/sessions/*/*"+third+".jsonl"))
+	if len(paths) != 1 {
+		t.Fatal(paths)
+	}
+	if err := os.Chtimes(paths[0], time.Now(), time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	send(third, "RUN echo $PPID END")
+	if out := output(third); out == pid || out == "" {
+		t.Fatal("kept a stale process ", out)
+	}
+
+	// Stopping does not wait for an answer.
+	cid = send(third, "RUN echo asks-confirm END")
+	asks(third)
+	begun := time.Now()
+	call("POST", "control/"+third, map[string]string{"action": "stop", "cid": cid}, 204)
+	if r = idle(third); r.Error != "已停止" || len(r.Live.Asks) > 0 || time.Since(begun) > 2*time.Second {
+		t.Fatal(r.Error, r.Live.Asks, time.Since(begun))
 	}
 }

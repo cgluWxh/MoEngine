@@ -9,6 +9,8 @@ import (
 
 // Environ lets the agent's commands reach this conversation through $MOE_CLI.
 // It drops markers that make an agent believe it runs inside another one.
+// Environ names the conversation to $MOE_CLI. An agent that outlives its turn
+// passes no prompt: the CLI then asks the workbench which turn is running.
 func Environ(base []string, s Session, p Prompt) ([]string, error) {
 	exe, err := os.Executable()
 	if err != nil {

@@ -1017,6 +1017,37 @@
   max-height: 18dvh;
   overflow: auto;
 }
+.z-question {
+  border: 1px solid var(--brand);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.z-question p {
+  max-height: 30dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.z-question :is(input, textarea) {
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--bg);
+}
+.z-question fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.zergit .z-question button {
+  padding: 5px 12px;
+  border: 1px solid var(--line-strong);
+  text-align: left;
+}
 .z-quoted span {
   display: -webkit-box;
   -webkit-line-clamp: 3;

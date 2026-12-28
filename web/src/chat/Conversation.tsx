@@ -6,6 +6,7 @@ import { agentLimits, agentOf, inference, newAgent } from './agents'
 import { Messages } from './Messages'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
+import { Questions } from './Questions'
 import { TestCards } from './TestCard'
 import { useTests, prepareTest, revokeTest, setTest } from './shared'
 import { StateCards } from './StateCards'
@@ -266,6 +267,15 @@ export function Conversation({
         ready={!!history}
       />
       <div className="compose-area z-column">
+        {active?.asks && (
+          <Questions
+            asks={active.asks}
+            answer={(a) => {
+              fail('')
+              return api.answer(id, a).catch((e) => fail(message(e)))
+            }}
+          />
+        )}
         {paused && (
           <div className="z-queue">
             <header>

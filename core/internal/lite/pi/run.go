@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +22,6 @@ type event struct {
 	Type, ID, Command, Error string
 	Success                  bool
 	Data                     json.RawMessage
-	Method                   string
 	Message                  message
 	ToolCallID, ToolName     string
 	Args                     json.RawMessage
@@ -49,28 +49,30 @@ func start(args []string, dir string, env []string) (*agent.Process, error) {
 
 type job struct {
 	*agent.Inbox
+	backend *Backend
 	session agent.Session
 	prompt  agent.Prompt
 }
 
 func (b *Backend) Job(s agent.Session, p agent.Prompt) agent.Job {
-	return &job{agent.NewInbox(), s, p}
+	return &job{agent.NewInbox(), b, s, p}
 }
 
 type run struct {
 	*agent.Process
-	job     *job
-	events  agent.Events
-	state   agent.Progress
-	first   bool                    // The prompt this run began with has been read.
-	waiting map[string]agent.Prompt // Sent, but not accepted yet.
-	queued  []agent.Prompt          // Accepted. pi reads them in this order.
-	settled bool
-	newText bool
-	done    bool
-	output  int
-	bytes   int
-	err     error
+	job      *job
+	events   agent.Events
+	state    agent.Progress
+	first    bool                    // The prompt this run began with has been read.
+	waiting  map[string]agent.Prompt // Sent, but not accepted yet.
+	queued   []agent.Prompt          // Accepted. pi reads them in this order.
+	settled  bool
+	newText  bool
+	done     bool
+	stopping bool
+	output   int
+	bytes    int
+	err      error
 }
 
 // fork gives pi exactly the history up to the cut. It copies whole sessions, and
@@ -113,40 +115,31 @@ func prompt(p agent.Prompt) object {
 
 func (j *job) Run(ctx context.Context, ev agent.Events) error {
 	defer j.Close()
-	env, err := agent.Environ(os.Environ(), j.session, j.prompt)
-	if err != nil {
-		return err
-	}
-	// pi rebuilds its system prompt every time it starts.
-	args := []string{"--append-system-prompt", agent.Instructions(), "--model", j.prompt.Model, "--thinking", j.prompt.Effort}
-	if j.prompt.Fork != nil {
-		path, cleanup, err := fork(j.prompt)
-		if err != nil {
+	p, model := j.resume()
+	if p == nil {
+		var cleanup func()
+		var err error
+		if p, cleanup, err = j.launch(); err != nil {
 			return err
 		}
 		defer cleanup()
-		args = append(args, "--fork", path, "--session-id", j.session.ID)
-	} else if j.session.Path != "" {
-		args = append(args, "--session", j.session.Path)
-	} else {
-		args = append(args, "--session-id", j.session.ID)
+		model = j.prompt.Model
 	}
-	p, err := start(args, j.session.Cwd, env)
-	if err != nil {
-		return err
-	}
-	defer p.Close()
+	keep := false
+	defer func() {
+		if !keep {
+			p.Close()
+		}
+	}()
 	r := &run{Process: p, job: j, events: ev, state: j.prompt.Initial("pi"), waiting: map[string]agent.Prompt{}, newText: true}
 	ev.Native(j.session.ID)
-	r.publish()
-	if j.prompt.Compacts() {
-		r.first = true
-		p.Send(object{"id": j.prompt.CID, "type": "compact"})
+	if model != j.prompt.Model {
+		provider, id, _ := strings.Cut(j.prompt.Model, "/")
+		p.Send(object{"type": "set_model", "provider": provider, "modelId": id})
 	} else {
-		r.waiting[j.prompt.CID] = j.prompt
-		p.Send(prompt(j.prompt))
+		r.open()
 	}
-	p.Send(object{"type": "get_state"}) // For the context window.
+	r.publish()
 	stop := ctx.Done()
 	var grace <-chan time.Time
 	for !r.done {
@@ -158,17 +151,17 @@ func (j *job) Run(ctx context.Context, ev agent.Events) error {
 				}
 				return p.Exit("pi")
 			}
-			var e event
-			if json.Unmarshal(line, &e) == nil {
-				r.handle(e)
-			}
+			r.line(line)
 		case <-j.Ready():
+			r.answer()
 			r.steer()
 		case <-stop:
 			// pi runs commands in groups of their own. Let it end them.
 			stop = nil
+			r.stopping = true
 			grace = time.After(3 * time.Second)
 			p.Send(object{"type": "abort"})
+			r.dismiss() // It waits for these before it stops.
 		case <-grace:
 			return ctx.Err()
 		}
@@ -176,7 +169,188 @@ func (j *job) Run(ctx context.Context, ev agent.Events) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if r.err == nil {
+		r.dismiss()
+		keep = j.park(p)
+	}
 	return r.err
+}
+
+// launch starts a pi for this conversation. cleanup may run once pi has answered.
+func (j *job) launch() (p *agent.Process, cleanup func(), err error) {
+	// It may serve later turns too.
+	env, err := agent.Environ(os.Environ(), j.session, agent.Prompt{})
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup = func() {}
+	// pi rebuilds its system prompt every time it starts.
+	args := []string{"--append-system-prompt", agent.Instructions(), "--model", j.prompt.Model, "--thinking", j.prompt.Effort}
+	if j.prompt.Fork != nil {
+		var path string
+		if path, cleanup, err = fork(j.prompt); err != nil {
+			return nil, nil, err
+		}
+		args = append(args, "--fork", path, "--session-id", j.session.ID)
+	} else if j.session.Path != "" {
+		args = append(args, "--session", j.session.Path)
+	} else {
+		args = append(args, "--session-id", j.session.ID)
+	}
+	if p, err = start(args, j.session.Cwd, env); err != nil {
+		cleanup()
+	}
+	return p, cleanup, err
+}
+
+// resident is what a kept pi was doing, to notice that it no longer fits.
+type resident struct {
+	model, path string
+	size, mtime int64
+}
+
+func stamp(path string) (size, mtime int64) {
+	if st, err := os.Stat(path); err == nil {
+		return st.Size(), st.ModTime().UnixNano()
+	}
+	return -1, 0
+}
+
+func (j *job) resume() (*agent.Process, string) {
+	p, was, ok := j.backend.warm.Take(j.session.ID)
+	if !ok {
+		return nil, ""
+	}
+	// A terminal may have continued the conversation since.
+	size, mtime := stamp(was.path)
+	if j.prompt.Fork != nil || was.path != j.session.Path || size != was.size || mtime != was.mtime {
+		p.Close()
+		return nil, ""
+	}
+	return p, was.model
+}
+
+func (j *job) park(p *agent.Process) bool {
+	native := cmp.Or(j.session.Native, j.session.ID)
+	path := cmp.Or(j.session.Path, j.backend.Find(native).Path)
+	size, mtime := stamp(path)
+	if size < 0 {
+		return false
+	}
+	// An extension may have moved it to another session or model.
+	p.Send(object{"type": "get_state"})
+	j.backend.warm.Park(j.session.ID, p, resident{j.prompt.Model, path, size, mtime}, func(line []byte) bool {
+		var e struct {
+			Type, Command, ID, Method string
+			Data                      state
+		}
+		if json.Unmarshal(line, &e) != nil {
+			return true
+		}
+		switch e.Type {
+		case "agent_start": // Nobody would see this turn.
+			return false
+		case "extension_ui_request":
+			if asks(e.Method) {
+				p.Send(object{"type": "extension_ui_response", "id": e.ID, "cancelled": true})
+			}
+		case "response":
+			return e.Command != "get_state" || e.Data.SessionID == native && e.Data.model() == j.prompt.Model
+		}
+		return true
+	})
+	return true
+}
+
+type state struct {
+	SessionID string
+	Model     struct {
+		ID, Provider string
+		Window       int `json:"contextWindow"`
+	}
+}
+
+func (s state) model() string { return s.Model.Provider + "/" + s.Model.ID }
+
+func (r *run) open() {
+	j := r.job
+	if j.prompt.Compacts() {
+		r.first = true
+		r.Send(object{"id": j.prompt.CID, "type": "compact"})
+	} else {
+		r.waiting[j.prompt.CID] = j.prompt
+		r.Send(object{"type": "set_thinking_level", "level": j.prompt.Effort})
+		r.Send(prompt(j.prompt))
+	}
+	r.Send(object{"type": "get_state"}) // For the context window.
+}
+
+func asks(method string) bool {
+	return slices.Contains([]string{"select", "confirm", "input", "editor"}, method)
+}
+
+// line keeps dialogs apart: their message is text, not a session message.
+func (r *run) line(b []byte) {
+	var head struct{ Type string }
+	if json.Unmarshal(b, &head) != nil {
+		return
+	}
+	if head.Type != "extension_ui_request" {
+		var e event
+		if json.Unmarshal(b, &e) == nil {
+			r.handle(e)
+		}
+		return
+	}
+	var d struct {
+		ID, Method, Title, Message, Placeholder, Prefill string
+		Options                                          []string
+		Timeout                                          int64
+	}
+	if json.Unmarshal(b, &d) != nil && d.ID == "" || !asks(d.Method) {
+		return // Only decoration for a terminal.
+	}
+	r.state.Asks = append(r.state.Asks, agent.Ask{ID: d.ID, Kind: d.Method, Title: d.Title, Message: d.Message, Options: d.Options, Placeholder: d.Placeholder, Text: d.Prefill})
+	if r.stopping {
+		r.dismiss()
+		return
+	}
+	if d.Timeout > 0 {
+		// pi goes on by itself then, without saying so.
+		time.AfterFunc(time.Duration(d.Timeout)*time.Millisecond, func() {
+			r.job.Answer(agent.Answer{ID: d.ID, Cancelled: true})
+		})
+	}
+	r.publish()
+}
+
+func (r *run) answer() {
+	for _, a := range r.job.Answers() {
+		i := slices.IndexFunc(r.state.Asks, func(q agent.Ask) bool { return q.ID == a.ID })
+		if i < 0 {
+			continue
+		}
+		reply := object{"type": "extension_ui_response", "id": a.ID}
+		switch {
+		case a.Cancelled:
+			reply["cancelled"] = true
+		case r.state.Asks[i].Kind == "confirm":
+			reply["confirmed"] = a.Confirmed
+		default:
+			reply["value"] = a.Value
+		}
+		r.Send(reply)
+		r.state.Asks = slices.Delete(r.state.Asks, i, i+1)
+		r.publish()
+	}
+}
+
+// dismiss cancels what nobody will answer any more.
+func (r *run) dismiss() {
+	for _, q := range r.state.Asks {
+		r.Send(object{"type": "extension_ui_response", "id": q.ID, "cancelled": true})
+	}
+	r.state.Asks = nil
 }
 
 func (r *run) publish() { r.events.Progress(r.state.Snapshot()) }
@@ -205,14 +379,17 @@ func (r *run) response(e event) {
 		return
 	}
 	if e.Command == "get_state" {
-		var state struct {
-			Model struct {
-				ID, Provider string
-				Window       int `json:"contextWindow"`
-			}
+		var s state
+		if json.Unmarshal(e.Data, &s) == nil && s.Model.Window > 0 {
+			r.events.Window(s.model(), s.Model.Window)
 		}
-		if json.Unmarshal(e.Data, &state) == nil && state.Model.Window > 0 {
-			r.events.Window(state.Model.Provider+"/"+state.Model.ID, state.Model.Window)
+		return
+	}
+	if e.Command == "set_model" {
+		if e.Success {
+			r.open()
+		} else {
+			r.err, r.done = errors.New(e.Error), true
 		}
 		return
 	}
@@ -235,9 +412,9 @@ func (r *run) response(e event) {
 		} else {
 			r.state.Items = append(r.state.Items, p.Block())
 		}
-	case data.Disposition == "started" && !initial:
+	case data.Disposition == "started":
 		r.settled = false
-		if !r.consumed(p.CID) {
+		if !initial && !r.consumed(p.CID) {
 			r.queued = append(r.queued, p)
 		}
 	case !initial:
@@ -261,13 +438,6 @@ func (r *run) handle(e event) {
 	switch e.Type {
 	case "response":
 		r.response(e)
-	case "extension_ui_request":
-		// Nobody can answer a dialog here. Without a reply the tool would wait.
-		switch e.Method {
-		case "select", "confirm", "input", "editor":
-			r.Send(object{"type": "extension_ui_response", "id": e.ID, "cancelled": true})
-		}
-		return
 	case "agent_start":
 		r.settled = false
 		r.state.Status = "正在思考"
