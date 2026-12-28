@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"moengine/core/internal/lite/agent"
 )
 
 func TestToolDetails(t *testing.T) {
@@ -22,7 +24,7 @@ func TestToolDetails(t *testing.T) {
 	if err != nil || len(page.Items) != 3 || page.Items[0].Text != "执行 go test ./..." || !page.Items[0].Failed || page.Items[1].Text != "读取 chat.go:120-240" {
 		t.Fatalf("%+v %v", page, err)
 	}
-	get := func(id string, full bool) *ToolDetail {
+	get := func(id string, full bool) *agent.ToolDetail {
 		t.Helper()
 		d, err := ReadTool(t.Context(), path, id, full)
 		if err != nil {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 const (
@@ -72,10 +72,10 @@ func (h *hosts) panel(session string) presentation {
 
 // Paused queues exercise real admission without launching a model.
 func pausedChat(t *testing.T, h *hosts, sessions ...string) *chat {
-	c := &chat{metadata: h.store, hosts: h, index: claude.NewIndex(h.store.home), ctx: t.Context(), sessions: map[string]*run{}, seen: map[string]time.Time{}, states: newStateRouter()}
+	c := &chat{metadata: h.store, hosts: h, index: newAgents(h.store), ctx: t.Context(), sessions: map[string]*run{}, seen: map[string]time.Time{}, states: newStateRouter()}
 	h.states = c.states
 	for _, id := range sessions {
-		c.sessions[id] = &run{Queue: []claude.Prompt{{Text: "paused"}}}
+		c.sessions[id] = &run{Queue: []agent.Prompt{{Text: "paused"}}}
 	}
 	return c
 }

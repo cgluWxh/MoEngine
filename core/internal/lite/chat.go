@@ -1,6 +1,7 @@
 package lite
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,14 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 type chat struct {
@@ -26,22 +26,23 @@ type chat struct {
 	notices     *notices
 	hosts       *hosts
 	ctx         context.Context
-	index       *claude.Index
+	index       *agents
 	mu          sync.Mutex
 	sessions    map[string]*run
 	seen        map[string]time.Time
 	listVersion uint64
+	renaming    map[string]bool
 	wg          sync.WaitGroup
 }
 type run struct {
-	Session  claude.Session  `json:"session"`
-	ID       string          `json:"id"`
-	Cut      int64           `json:"cut"`
-	Live     claude.Progress `json:"live"`
-	Queue    []claude.Prompt `json:"queue"` // Accepted, but not read by Claude yet.
-	Error    string          `json:"error"`
-	Stopping bool            `json:"stopping"`
-	input    *claude.Input
+	Session  agent.Session  `json:"session"`
+	ID       string         `json:"id"`
+	Cut      int64          `json:"cut"`
+	Live     agent.Progress `json:"live"`
+	Queue    []agent.Prompt `json:"queue"` // Accepted, but not read by the agent yet.
+	Error    string         `json:"error"`
+	Stopping bool           `json:"stopping"`
+	input    agent.Job
 	cancel   context.CancelFunc
 	seq      uint64
 }
@@ -77,7 +78,7 @@ func (c *chat) plannedDir(id string) string {
 func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, gateway *hosts) func() {
 	m := metadata{db, home}
 	m.routes(mux, gateway.fileInstance)
-	c := &chat{metadata: m, hosts: gateway, ctx: ctx, index: claude.NewIndex(m.home), sessions: map[string]*run{}, seen: map[string]time.Time{}}
+	c := &chat{metadata: m, hosts: gateway, ctx: ctx, index: newAgents(m), sessions: map[string]*run{}, seen: map[string]time.Time{}}
 	c.reconcileForks()
 	c.states = newStateRouter()
 	mux.HandleFunc("POST /api/chat/state/{id}", c.states.reply)
@@ -114,7 +115,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 }
 
 type summary struct {
-	claude.Session
+	agent.Session
 	Running     bool   `json:"running"`
 	Failed      bool   `json:"failed"`
 	Draft       bool   `json:"draft"`
@@ -138,8 +139,9 @@ type inference struct {
 
 type machineDefaults struct {
 	inference
-	AutoCompact int  `json:"autoCompact"` // Zero inherits Claude Code's settings.
-	EnterSends  bool `json:"enterSends,omitempty"`
+	Agent       string `json:"agent,omitempty"` // For new conversations. Empty is Claude Code.
+	AutoCompact int    `json:"autoCompact"`     // Zero inherits Claude Code's settings.
+	EnterSends  bool   `json:"enterSends,omitempty"`
 }
 
 func (c *chat) defaults() machineDefaults {
@@ -157,7 +159,7 @@ func (c *chat) saveDefaults(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &d) {
 		return
 	}
-	if !validInference(d.Model, d.Effort) || !slices.Contains([]int{0, 200_000, 400_000, 600_000, 1_000_000}, d.AutoCompact) {
+	if d.Agent != "" && !c.index.known(d.Agent) || !validInference(d.Model, d.Effort) || !slices.Contains([]int{0, 200_000, 400_000, 600_000, 1_000_000}, d.AutoCompact) {
 		http.Error(w, "无效的模型、推理强度或压缩窗口", 400)
 		return
 	}
@@ -200,11 +202,11 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		}
 		s := byID[id]
 		if s.ID == "" {
-			title := claude.Title(d.Text)
+			title := agent.Title(d.Text)
 			if title == "" {
 				title = "引用草稿"
 			}
-			s.Session = claude.Session{ID: id, Cwd: d.Cwd, Title: title}
+			s.Session = agent.Session{ID: id, Agent: d.Agent, Cwd: d.Cwd, Title: title}
 		}
 		s.Draft = true
 		s.DiscussionOf, s.About = d.DiscussionOf, d.About
@@ -235,7 +237,7 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		s.Kind = kind
 		s.Resources = names
 		if s.ID == "" {
-			s.Session = claude.Session{ID: id, Cwd: cwd, At: created, Title: title}
+			s.Session = agent.Session{ID: id, Agent: c.index.Find(id).Agent, Cwd: cwd, At: created, Title: title}
 		}
 		if title != "" && s.CustomTitle == "" {
 			s.Title = title
@@ -247,32 +249,37 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, rows.Err().Error(), 500)
 		return
 	}
-	rows, err = c.db.Query(`SELECT session,created FROM pending_forks`)
+	rows, err = c.db.Query(`SELECT session,parent,created FROM pending_forks`)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	forks := map[string]int64{}
+	type pending struct {
+		parent  string
+		created int64
+	}
+	forks := map[string]pending{}
 	for rows.Next() {
 		var id string
-		var created int64
-		if err = rows.Scan(&id, &created); err != nil {
+		var p pending
+		if err = rows.Scan(&id, &p.parent, &p.created); err != nil {
 			break
 		}
-		forks[id] = created
+		forks[id] = p
 	}
 	rows.Close()
 	if err = errors.Join(err, rows.Err()); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	for id, created := range forks {
+	for id, p := range forks {
 		s := byID[id]
 		s.PendingFork = true
 		if s.ID == "" {
-			s.Session = claude.Session{ID: id, Cwd: c.plannedDir(id)}
+			s.Session = agent.Session{ID: id, Cwd: c.plannedDir(id)}
 		}
-		s.At = created
+		s.Agent = c.index.Find(p.parent).Agent
+		s.At = p.created
 		if s.Title == "" || s.Title == "引用草稿" {
 			s.Title = "新分支"
 		}
@@ -308,12 +315,24 @@ func (c *chat) list(w http.ResponseWriter, _ *http.Request) {
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	var quota claude.Windows
+	var quota agent.Windows
 	c.get("quota", &quota)
 	var dirs directoryHistory
 	c.get("recentDirs", &dirs)
+	quotas := map[string]agent.Windows{}
+	options := c.index.options(c.ctx, &c.wg, func() {
+		c.mu.Lock()
+		c.listVersion++
+		c.mu.Unlock()
+	})
+	for _, o := range options {
+		var q agent.Windows
+		if c.get("quota:"+o.ID, &q); q.At > 0 {
+			quotas[o.ID] = q
+		}
+	}
 	defaults := c.defaults()
-	respond(w, map[string]any{"viewer": c.viewer(), "defaults": defaults, "items": items, "directory": c.defaultDir(), "home": c.home, "quota": quota, "dirs": dirs})
+	respond(w, map[string]any{"viewer": c.viewer(), "defaults": defaults, "items": items, "directory": c.defaultDir(), "home": c.home, "quota": quota, "quotas": quotas, "agents": options, "dirs": dirs})
 }
 
 // Isolates browser-side layout by node and signed-in user. Not a credential.
@@ -347,7 +366,7 @@ func (c *chat) tool(w http.ResponseWriter, r *http.Request) {
 		}
 		end = point.End
 	}
-	detail, err := claude.ReadToolAt(r.Context(), s.Path, call, image || r.URL.Query().Get("full") == "1", end)
+	detail, err := c.index.of(s).Tool(r.Context(), s, call, image || r.URL.Query().Get("full") == "1", end)
 	if err != nil {
 		http.Error(w, "暂无工具记录，请稍后重试", 404)
 		return
@@ -388,8 +407,8 @@ func (c *chat) history(w http.ResponseWriter, r *http.Request) {
 	if s.Path == "" {
 		s.Cwd = c.plannedDir(id)
 	}
-	p := claude.Page{Items: []claude.Block{}}
-	path := s.Path
+	p := agent.Page{Items: []agent.Block{}}
+	from := s
 	point, err := c.pendingFork(id)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -401,20 +420,22 @@ func (c *chat) history(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 409)
 			return
 		}
-		path = source.Path
+		from, s.Agent = source, source.Agent
 		if end < 0 || end > point.End {
 			end = point.End
 		}
 	}
-	if path != "" && end != 0 {
-		p, err = claude.Read(path, end)
+	if from.Path != "" && end != 0 {
+		p, err = c.index.of(from).Read(from, end)
 		if err != nil {
 			http.Error(w, err.Error(), 409)
 			return
 		}
 	}
 	var win int
-	c.get("window:"+p.Model, &win)
+	if c.get("window:"+p.Model, &win); p.Window > 0 {
+		win = p.Window
+	}
 	var last *inference
 	c.get("inference:"+id, &last)
 	respond(w, map[string]any{"last": last, "page": p, "window": win, "session": s, "pendingFork": point != nil})
@@ -422,7 +443,8 @@ func (c *chat) history(w http.ResponseWriter, r *http.Request) {
 func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	var q struct {
-		claude.Prompt
+		agent.Prompt
+		Agent          string // Only a conversation without history can choose.
 		States         []stateSnapshot
 		References     []resourceTarget
 		HasAttachments bool
@@ -461,7 +483,7 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	if body == "" && len(q.References) > 0 {
 		q.Text = "Resources"
 	}
-	c.enqueue(w, id, q.Cwd, q.Prompt, func(p *claude.Prompt, s claude.Session) error {
+	c.enqueue(w, id, q.Cwd, q.Agent, q.Prompt, func(p *agent.Prompt, s agent.Session) error {
 		if q.Invitation != nil {
 			a, err := c.hosts.invite(id, q.Page, q.Invitation, q.Maintenance, false)
 			if err != nil {
@@ -482,7 +504,7 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 				p.Text += "\n\n" + body
 			}
 		}
-		return c.states.admit(id, q.States, p, func(p *claude.Prompt) error {
+		return c.states.admit(id, q.States, p, func(p *agent.Prompt) error {
 			return c.accept(id, p.CID, body, s, join, refs)
 		})
 	})
@@ -527,7 +549,7 @@ func (c *chat) discussion(id, parent, about, cwd string, join *joinRequest) erro
 }
 
 // Membership and references of one accepted message. Caller holds both locks.
-func (c *chat) accept(id, cid, body string, s claude.Session, join joinRequest, refs []frozenReference) error {
+func (c *chat) accept(id, cid, body string, s agent.Session, join joinRequest, refs []frozenReference) error {
 	tx, err := c.db.Begin()
 	if err != nil {
 		return err
@@ -573,14 +595,14 @@ func (c *chat) accept(id, cid, body string, s claude.Session, join joinRequest, 
 	}
 	return err
 }
-func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, commit func(*claude.Prompt, claude.Session) error) {
-	if p.Page != "" && !validID.MatchString(p.Page) || !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 || !validInference(p.Model, p.Effort) {
+func (c *chat) enqueue(w http.ResponseWriter, id, cwd, chosen string, p agent.Prompt, commit func(*agent.Prompt, agent.Session) error) {
+	if p.Page != "" && !validID.MatchString(p.Page) || !validID.MatchString(id) || !validID.MatchString(p.CID) || strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 {
 		http.Error(w, "请检查消息、模型和强度", 400)
 		return
 	}
 	for _, im := range p.Images {
 		kind, data, ok := strings.Cut(im, ";base64,")
-		if !ok || !strings.HasPrefix(kind, "data:") || !claude.ImageType(strings.TrimPrefix(kind, "data:")) {
+		if !ok || !strings.HasPrefix(kind, "data:") || !agent.ImageType(strings.TrimPrefix(kind, "data:")) {
 			http.Error(w, "不支持的图片", 400)
 			return
 		}
@@ -595,7 +617,7 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 		if s.Cwd = c.plannedDir(id); s.Cwd == "" {
 			s.Cwd = cwd
 		}
-		s.Title = claude.Title(p.Text)
+		s.Title = agent.Title(p.Text)
 		if s.Title == "" {
 			s.Title = "图片"
 		}
@@ -612,6 +634,10 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 		http.Error(w, "正在退出", 503)
 		return
 	}
+	if c.renaming[id] {
+		http.Error(w, "正在重命名，请稍后发送", 409)
+		return
+	}
 	key := id + ":" + p.CID
 	if _, ok := c.seen[key]; ok {
 		w.WriteHeader(204)
@@ -626,10 +652,24 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 		http.Error(w, err.Error(), 500)
 		return
 	} else if point != nil {
-		if _, err = c.forkSource(point); err != nil {
+		source, err := c.forkSource(point)
+		if err != nil {
 			http.Error(w, err.Error(), 409)
 			return
 		}
+		s.Agent = source.Agent
+	} else if r := c.sessions[id]; r != nil && (r.ID != "" || len(r.Queue) > 0) && r.Session.ID != "" {
+		s.Agent = r.Session.Agent
+	} else if s.Path == "" {
+		s.Agent = cmp.Or(chosen, defaultAgent)
+	}
+	if chosen != "" && chosen != c.index.of(s).ID() || !c.index.known(cmp.Or(chosen, defaultAgent)) {
+		http.Error(w, "此对话由 "+c.index.of(s).Name()+" 进行，不能中途更换，请刷新后重试", 409)
+		return
+	}
+	if !validFor(s.Agent, p.Model, p.Effort) {
+		http.Error(w, "请检查消息、模型和强度", 400)
+		return
 	}
 	// Capture the user text before state and application context are prepended.
 	first := p.Text
@@ -644,7 +684,7 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 			if strings.TrimSpace(first) == "" {
 				first = "图片"
 			}
-			_ = c.put("notice-title:"+id, projectTitle(dir, claude.Title(first)))
+			_ = c.put("notice-title:"+id, projectTitle(dir, agent.Title(first)))
 		}
 		r = &run{}
 		c.sessions[id] = r
@@ -663,34 +703,37 @@ func (c *chat) enqueue(w http.ResponseWriter, id, cwd string, p claude.Prompt, c
 }
 
 // start is called under mu; only the previous worker may hand off to a message it did not take.
-func (c *chat) start(r *run, p claude.Prompt) {
+func (c *chat) start(r *run, p agent.Prompt) {
 	s := r.Session
 	c.states.activate(p.Controls)
 	p.AutoCompact = c.defaults().AutoCompact
+	backend := c.index.of(s)
 	_ = c.put("inference:"+s.ID, inference{p.Model, p.Effort})
+	if backend.ID() != defaultAgent {
+		_ = c.put("agent-inference:"+backend.ID(), inference{p.Model, p.Effort})
+	}
 	s.At = time.Now().UnixMilli()
 	r.Cut = 0
 	if found := c.index.Find(s.ID); found.Path != "" {
-		s.Path = found.Path
-		if st, err := os.Stat(s.Path); err == nil {
-			r.Cut = st.Size()
-		}
+		s.Path, s.Native = found.Path, found.Native
+		r.Cut = backend.Size(found)
 	}
 	point, forkErr := c.pendingFork(s.ID)
 	if point != nil {
 		p.Fork = point
+		p.ForkSource = c.index.Find(point.Parent)
 		r.Cut = point.End
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
 	r.cancel = cancel
-	in := claude.NewInput(p)
+	in := backend.Job(s, p)
 	for _, next := range r.Queue {
 		in.Send(next)
 	}
 	r.input = in
 	r.Session = s
 	r.ID = p.CID
-	r.Live = p.Initial()
+	r.Live = p.Initial(backend.Name())
 	r.Error = ""
 	r.Stopping = false
 	r.seq++
@@ -698,12 +741,15 @@ func (c *chat) start(r *run, p claude.Prompt) {
 	c.wg.Go(func() {
 		defer cancel()
 		err := forkErr
+		if err == nil && s.Path == "" {
+			err = c.index.bind(s.ID, link{Agent: backend.ID()})
+		}
 		if err == nil {
-			err = claude.Run(ctx, s, p, in, func(progress claude.Progress) {
+			err = in.Run(ctx, agent.Events{Progress: func(progress agent.Progress) {
 				c.mu.Lock()
 				r.Live = progress
-				r.Queue = slices.DeleteFunc(r.Queue, func(p claude.Prompt) bool {
-					read := slices.ContainsFunc(progress.Items, func(b claude.Block) bool { return b.CID == p.CID })
+				r.Queue = slices.DeleteFunc(r.Queue, func(p agent.Prompt) bool {
+					read := slices.ContainsFunc(progress.Items, func(b agent.Block) bool { return b.CID == p.CID })
 					if read {
 						c.states.activate(p.Controls)
 					}
@@ -711,14 +757,29 @@ func (c *chat) start(r *run, p claude.Prompt) {
 				})
 				r.seq++
 				c.mu.Unlock()
-			}, func(q claude.Windows) {
-				_ = c.put("quota", q)
+			}, Quota: func(q agent.Windows) {
+				key := "quota"
+				if backend.ID() != defaultAgent {
+					// Its updates may name only one of the windows.
+					key += ":" + backend.ID()
+					var old agent.Windows
+					c.get(key, &old)
+					if q.Five == nil {
+						q.Five = old.Five
+					}
+					if q.Seven == nil {
+						q.Seven = old.Seven
+					}
+				}
+				_ = c.put(key, q)
 				c.mu.Lock()
 				c.listVersion++
 				c.mu.Unlock()
-			}, func(m string, n int) { _ = c.put("window:"+m, n) })
+			}, Window: func(m string, n int) { _ = c.put("window:"+m, n) }, Native: func(native string) {
+				_ = c.index.bind(s.ID, link{Agent: backend.ID(), Native: native})
+			}})
 		}
-		materialized := point != nil && point.Materialized(c.index.Find(s.ID).Path)
+		materialized := point != nil && c.materialized(s.ID, *point)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		r.ID = ""
@@ -737,7 +798,7 @@ func (c *chat) start(r *run, p claude.Prompt) {
 		f := c.index.Find(s.ID)
 		if point != nil {
 			if materialized {
-				r.Live = claude.Progress{}
+				r.Live = agent.Progress{}
 				if _, e := c.db.Exec(`DELETE FROM pending_forks WHERE session=?`, s.ID); e != nil {
 					r.Error = e.Error()
 				}
@@ -745,8 +806,8 @@ func (c *chat) start(r *run, p claude.Prompt) {
 				r.Error = "未确认分支历史，已暂停后续任务"
 			}
 		} else if f.Path != "" {
-			if st, e := os.Stat(f.Path); e == nil && st.Size() > r.Cut {
-				r.Live = claude.Progress{}
+			if backend.Size(f) > r.Cut {
+				r.Live = agent.Progress{}
 			}
 		}
 		if r.Error == "" && len(r.Queue) > 0 && c.ctx.Err() == nil {
@@ -813,7 +874,7 @@ func (c *chat) control(w http.ResponseWriter, req *http.Request) {
 			r.cancel()
 		}
 	case "remove":
-		r.Queue = slices.DeleteFunc(r.Queue, func(p claude.Prompt) bool { return p.CID == q.CID })
+		r.Queue = slices.DeleteFunc(r.Queue, func(p agent.Prompt) bool { return p.CID == q.CID })
 	case "resume":
 		if r.ID == "" && len(r.Queue) > 0 && c.ctx.Err() == nil {
 			p := r.Queue[0]

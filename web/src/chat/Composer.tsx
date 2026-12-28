@@ -4,6 +4,7 @@ import { requestChatPermission } from '@/layout/chatNotices'
 import { ArrowUp, Paperclip, X, FileUp, ImagePlus, FolderOpen } from 'lucide-react'
 import { client, message, type Overview } from './client'
 import { Select, type Option } from '@/ui/Select'
+import { agentName, type AgentOption } from './agents'
 import { Cards, useQuoteTarget } from './AttachmentCards'
 import { isSendKey, mobileInput } from './sendKey'
 import { usePrefixMenu } from './usePrefixMenu'
@@ -53,6 +54,9 @@ type Props = {
   change: (a: Attachment[]) => void
   images: File[]
   setImages: React.Dispatch<React.SetStateAction<File[]>>
+  agent: AgentOption
+  agents?: AgentOption[]
+  setAgent?: (id: string) => void
   model: string
   effort: string
   setModel: (s: string) => void
@@ -80,6 +84,9 @@ export function Composer({
   change,
   images,
   setImages,
+  agent,
+  agents = [],
+  setAgent,
   model,
   effort,
   setModel,
@@ -122,7 +129,8 @@ export function Composer({
   const previews = useImagePreviews(images)
   const [pwd, showPwd] = useState(false)
   const canSend =
-    !sending && !disabled && !upload && !!(text.trim() || parts.length || images.length)
+    !sending && !disabled && !upload && !!model && !!(text.trim() || parts.length || images.length)
+  const known = agent.models.find((m) => m.id === model)
   const send = (value: string) => {
     if (value.trim() === '/pwd' && !sending && !loading) {
       showPwd(true)
@@ -254,7 +262,13 @@ export function Composer({
         rows={2}
         disabled={loading}
         readOnly={sending}
-        placeholder={busy ? '继续说，Claude 做完手上这步就会看到…' : '给 Claude 发消息…'}
+        placeholder={
+          !model
+            ? `${agent.name} 未安装，或正在读取可用模型…`
+            : busy
+              ? `继续说，${agent.name} 做完手上这步就会看到…`
+              : `给 ${agent.name} 发消息…`
+        }
         value={text}
         onChange={(e) => {
           prefix.typed(e.currentTarget, e.nativeEvent as InputEvent)
@@ -343,22 +357,28 @@ export function Composer({
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
+        {setAgent && agents.some((a) => a.id !== agent.id) && (
+          <Select
+            label="助手"
+            value={agent.id}
+            placeholder={agent.name}
+            onChange={setAgent}
+            options={agents.map((a) => ({ value: a.id, label: agentName(a.id) }))}
+          />
+        )}
         <Select
           label="模型"
           disabled={busy}
           value={model}
           onChange={setModel}
-          options={['Opus', 'Sonnet', 'Haiku'].map((label) => ({
-            label,
-            value: label.toLowerCase(),
-          }))}
+          options={agent.models.map((m) => ({ value: m.id, label: m.label }))}
         />
         <Select
           label="思考强度"
           disabled={busy}
           value={effort}
           onChange={setEffort}
-          options={['low', 'medium', 'high', 'xhigh', 'max']}
+          options={known?.efforts ?? []}
         />
         <span className="z-spacer" />
         {children}

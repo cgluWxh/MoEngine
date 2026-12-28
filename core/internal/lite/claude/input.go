@@ -17,7 +17,7 @@ type Input struct {
 }
 
 func NewInput(first Prompt) *Input {
-	in := &Input{buf: first.input("")}
+	in := &Input{buf: input(first, "")}
 	in.ready.L = &in.mu
 	return in
 }
@@ -29,7 +29,7 @@ func (in *Input) Send(p Prompt) bool {
 	if in.closed {
 		return false
 	}
-	in.buf = append(in.buf, p.input(p.CID)...)
+	in.buf = append(in.buf, input(p, p.CID)...)
 	in.unread = append(in.unread, p)
 	in.ready.Signal()
 	return true

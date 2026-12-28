@@ -5,7 +5,7 @@
 # 临时目录用 8.3 短路径（如 MOE-TE~1），和 GitHub 的 RUNNER~1 一样，能暴露路径写法不一致的问题。
 set -euo pipefail
 cd "$(dirname "$0")/core"
-packages=(./cmd/moe ./internal/cli ./internal/lite/...)
+packages=(./cmd/moe ./internal/cli ./internal/shell ./internal/lite/...)
 
 command -v cmd.exe >/dev/null && command -v wslpath >/dev/null || {
 	echo "需要在 WSL 中运行，并启用 Windows 互操作" >&2

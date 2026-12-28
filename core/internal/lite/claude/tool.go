@@ -10,7 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
+
+	"moengine/core/internal/lite/agent"
 )
 
 type toolInput struct {
@@ -22,7 +23,7 @@ type toolInput struct {
 
 func (p part) tool() string {
 	in := p.Input
-	name := map[string]string{"Read": "读取", "Write": "写入", "Edit": "编辑", "Bash": "执行", "Grep": "搜索", "Glob": "查找", "WebSearch": "网页搜索", "Agent": "子任务"}[p.Name]
+	name := map[string]string{"Read": "读取", "Write": "写入", "Edit": "编辑", "Bash": "执行", "PowerShell": "执行", "Grep": "搜索", "Glob": "查找", "WebSearch": "网页搜索", "Agent": "子任务"}[p.Name]
 	value := cmp.Or(in.Description, in.Pattern, in.Path, in.Query)
 	if in.FilePath != "" {
 		value = filepath.Base(in.FilePath)
@@ -37,31 +38,18 @@ func (p part) tool() string {
 			value += fmt.Sprintf(":%.0f-", start)
 		}
 	}
-	if cmd, ok := in.Command.(string); ok && p.Name == "Bash" {
+	if cmd, ok := in.Command.(string); ok && (p.Name == "Bash" || p.Name == "PowerShell") {
 		value = cmd
 	}
-	return strings.TrimSpace(cmp.Or(name, p.Name) + " " + Short(strings.Join(strings.Fields(value), " "), 180))
-}
-
-type ToolDetail struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Path        string `json:"path,omitempty"`
-	Input       string `json:"input,omitempty"`
-	Old         string `json:"old,omitempty"`
-	Output      string `json:"output,omitempty"`
-	Image       bool   `json:"image,omitempty"`
-	Done        bool   `json:"done"`
-	Failed      bool   `json:"failed"`
-	Truncated   bool   `json:"truncated"`
+	return strings.TrimSpace(cmp.Or(name, p.Name) + " " + agent.Short(strings.Join(strings.Fields(value), " "), 180))
 }
 
 // Read only records mentioning this call. Never open a path from the tool input.
-func ReadTool(ctx context.Context, path, id string, full bool) (*ToolDetail, error) {
+func ReadTool(ctx context.Context, path, id string, full bool) (*agent.ToolDetail, error) {
 	return ReadToolAt(ctx, path, id, full, -1)
 }
 
-func ReadToolAt(ctx context.Context, path, id string, full bool, end int64) (*ToolDetail, error) {
+func ReadToolAt(ctx context.Context, path, id string, full bool, end int64) (*agent.ToolDetail, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -70,7 +58,7 @@ func ReadToolAt(ctx context.Context, path, id string, full bool, end int64) (*To
 	scan := bufio.NewScanner(toolReader(f, end))
 	scan.Buffer(nil, 32<<20)
 	needle := []byte(id)
-	var d ToolDetail
+	var d agent.ToolDetail
 	for scan.Scan() {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -106,7 +94,7 @@ func ReadToolAt(ctx context.Context, path, id string, full bool, end int64) (*To
 				d.Description = in.Description
 				d.Path = cmp.Or(in.FilePath, in.Path)
 				switch p.Name {
-				case "Bash", "Read", "Write", "Edit":
+				case "Bash", "PowerShell", "Read", "Write", "Edit":
 					d.Input = cmp.Or(cmd, in.Content, in.New)
 				default:
 					d.Input = string(p.Input)
@@ -144,17 +132,7 @@ func ReadToolAt(ctx context.Context, path, id string, full bool, end int64) (*To
 		return nil, os.ErrNotExist
 	}
 	if !full {
-		left := 2048
-		for _, v := range []*string{&d.Path, &d.Description, &d.Old, &d.Input, &d.Output} {
-			if len(*v) > left {
-				for left > 0 && !utf8.RuneStart((*v)[left]) {
-					left--
-				}
-				*v = (*v)[:left]
-				d.Truncated = true
-			}
-			left -= len(*v)
-		}
+		d.Truncate()
 	}
 	return &d, nil
 }

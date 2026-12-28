@@ -15,6 +15,8 @@ export type Scene = {
   menu?: string
   attention: boolean
   quota: Overview['quota']
+  quotas?: Overview['quotas']
+  agents?: Overview['agents']
   defaults: Overview['defaults']
 }
 

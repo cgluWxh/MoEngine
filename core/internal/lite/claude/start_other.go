@@ -11,7 +11,7 @@ func claudeCommand(ctx context.Context, args []string) (*exec.Cmd, error) {
 	return exec.CommandContext(ctx, "claude", args...), nil
 }
 
-func startIsolated(cmd *exec.Cmd) (func(), error) {
-	isolate(cmd)
-	return func() {}, cmd.Start()
+func installed() bool {
+	_, err := exec.LookPath("claude")
+	return err == nil
 }

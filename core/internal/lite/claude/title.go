@@ -12,7 +12,7 @@ import (
 
 // Match the resume picker's Ctrl+R. Never rewrite existing transcript bytes
 // or rename the agent. The JSONL record is authoritative over the sidecar.
-func (s Session) Rename(title string) error {
+func rename(s Session, title string) error {
 	root, err := os.OpenRoot(filepath.Dir(s.Path))
 	if err != nil {
 		return err

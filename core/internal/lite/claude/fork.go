@@ -7,14 +7,9 @@ import (
 	"errors"
 	"io"
 	"os"
-)
 
-// ForkPoint refers only to a completed response in the original transcript.
-// End is for reading its prefix; Claude itself resumes by message UUID.
-type ForkPoint struct {
-	Parent, Boundary string
-	End              int64
-}
+	"moengine/core/internal/lite/agent"
+)
 
 type forkRecord struct {
 	Type, UUID                             string
@@ -42,7 +37,7 @@ func LastTurn(s Session, end int64) (ForkPoint, error) {
 		return ForkPoint{}, errors.New("分叉点所在历史已变化")
 	}
 	for end > 0 {
-		data, start, err := window(f, end, 6<<20)
+		data, start, err := agent.ReadWindow(f, end, 6<<20)
 		if err != nil {
 			return ForkPoint{}, err
 		}
@@ -60,7 +55,7 @@ func LastTurn(s Session, end int64) (ForkPoint, error) {
 			}
 			var r forkRecord
 			if json.Unmarshal(line, &r) == nil && r.Type == "assistant" && r.Message.Stop == "end_turn" && r.UUID != "" && !r.IsMeta && !r.IsSidechain && !r.IsApiErrorMessage && r.Message.Model != "<synthetic>" {
-				return ForkPoint{s.ID, r.UUID, limit}, nil
+				return ForkPoint{Parent: s.ID, Boundary: r.UUID, End: limit}, nil
 			}
 		}
 		end = start
@@ -70,7 +65,7 @@ func LastTurn(s Session, end int64) (ForkPoint, error) {
 
 // Do not switch away from the pending branch merely because the CLI created
 // a file: initialization or cancellation may leave only metadata behind.
-func (p ForkPoint) Materialized(path string) bool {
+func materialized(p ForkPoint, path string) bool {
 	f, err := os.Open(path)
 	if err != nil {
 		return false

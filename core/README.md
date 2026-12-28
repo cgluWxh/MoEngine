@@ -52,6 +52,10 @@ bin/moe-core --root .. migrate-notifications ../data/engine.db  # 通知渠道�
 
 每轮用独立的 `claude -p`，新建传 `--session-id`，继续传 `--resume`，始终使用 `--permission-mode auto`。Auto 不是操作系统沙箱，首版无网页审批或自动放宽权限。同一会话串行，服务内用消息 ID 去重。启动时固定历史文件偏移，SSE 最多每 90ms 发送一次可替换的当前轮快照，重连重新取得快照，结束后切回落盘历史。未实现服务崩溃恢复或本机多用户隔离。
 
+**其他助手。** `internal/lite/agent` 定义共同接口，`claude`、`codex`、`pi` 各自实现，`agents.go` 按会话选择。Codex 使用 `codex app-server`，pi 使用 `pi --mode rpc`，每次运行启动一个进程。历史仍只读各自的原生文件（`CODEX_HOME`、`PI_CODING_AGENT_DIR`），会话 ID 与原生 ID 的对应存在 `metadata` 的 `agent:<id>`。Codex 固定为 `workspace-write`、开启网络且不询问，因为 `$MOE_CLI` 要访问本机 4533 端口。自动压缩窗口只作用于 Claude。平台差异集中在 `lite/agent/launch_*.go`：Windows 上绕过 npm 的 `.cmd` 外壳，并用 Job 结束全部子进程。没有 Git Bash 时 Claude Code 自动改用 PowerShell，pi 改用 `powershell` 工具。真实 CLI 的端到端测试需要指定程序目录：`MOE_AGENT_BIN=<目录> go test ./internal/lite -run TestRealAgents`，模型由本地假服务代替。
+
+**Shell 写法。** 指令、guide 和命令输出都按 Bash 书写 `"$MOE_CLI" …`，由 `internal/shell` 在 moe 打印时按父进程改成 PowerShell 写法；新增输出经过 `shell.Text` 即可，不必写两份。JSON 和 JS 参数用 `shell.Value` 读取，`-` 表示标准输入。
+
 ### 远端网关
 
 以 `public_origin=https://app.831.moe` 为例，工作台是 `w-<节点ID>-lite.831.moe`，应用是 `a-<隔离标识>-<节点ID>-lite.831.moe`。都只占一个 DNS 标签，复用 `*.831.moe` 解析和 HTTPS 证书。Core 保留这两类 Host，普通部署不能注册。**主域和通配符域名都要把原始 Host 转给同一个 Core 实例**，不能仅转发 app 域名或把所有 Host 改写为 app 域名。开发时 `http://app.core.localhost:4532` 对应 `*.core.localhost:4532`。

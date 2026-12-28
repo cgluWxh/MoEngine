@@ -18,6 +18,7 @@ import {
   Search,
 } from 'lucide-react'
 import { client, displayPath, type Overview } from './client'
+import { agentName } from './agents'
 import { QuotaRing } from '@/layout/QuotaRing'
 import { MachinePanel } from '@/layout/MachinePanel'
 import { Workbench, type Surface, type ListProps } from './Workbench'
@@ -212,6 +213,7 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
                                 ? '讨论 · '
                                 : ''}
                         {s.draft ? '草稿 · ' : ''}
+                        {s.agent && s.agent !== 'claude' ? agentName(s.agent) + ' · ' : ''}
                       </span>
                       <span className="path">
                         <bdi dir="ltr">{displayPath(s.cwd || data.directory, data.home)}</bdi>
@@ -277,7 +279,9 @@ function Preferences({ core }: { core?: string }) {
   return (
     <div className="preferences">
       <h2>新对话的默认工作目录</h2>
-      <p>已有对话仍在它原来的目录中继续。请选择可信任的目录，Claude Code 将以 Auto 模式工作。</p>
+      <p>
+        已有对话仍在它原来的目录中继续。请选择可信任的目录，AI 可以在其中直接执行命令和修改文件。
+      </p>
       {data && (
         <DirectoryPicker
           api={client}
@@ -386,6 +390,8 @@ export default function Lite({ core }: { core?: string }) {
           name="本机"
           connection="已连接 · 直连"
           quota={data.quota}
+          quotas={data.quotas}
+          agents={data.agents}
           defaults={data.defaults}
           close={() => showPanel(false)}
           settings={openSettings}

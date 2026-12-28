@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 // Only the authenticated console sees or supplies session IDs. The iframe's
@@ -26,6 +26,7 @@ type askRequest struct {
 	States                                            []stateSnapshot
 	Current, Intent, Target, Topic, Title             string
 	Destination, CID, Message, Context, Model, Effort string
+	Agent                                             string
 	New, Bind, JSON                                   bool
 	Quotes                                            string
 	Images                                            []string
@@ -185,12 +186,12 @@ func (c *chat) ask(w http.ResponseWriter, r *http.Request) {
 		}
 		q.Quotes = strings.TrimSpace(referenceBlocks(q.frozen) + "\n\n" + q.Quotes)
 	}
-	p := claude.Prompt{Page: q.Page, CID: q.CID, Model: q.Model, Effort: q.Effort, Images: q.Images, Text: strings.TrimSpace(q.Message)}
+	p := agent.Prompt{Page: q.Page, CID: q.CID, Model: q.Model, Effort: q.Effort, Images: q.Images, Text: strings.TrimSpace(q.Message)}
 	if p.Text == "" && (q.Context != "" || q.Quotes != "") {
 		p.Text = "Material from " + t.Name
 	}
-	c.enqueue(w, q.Destination, cwd, p, func(p *claude.Prompt, s claude.Session) error {
-		if err := c.states.admit(q.Destination, q.States, p, func(prompt *claude.Prompt) error { return h.acceptAsk(q, t, s, prompt) }); err != nil {
+	c.enqueue(w, q.Destination, cwd, q.Agent, p, func(p *agent.Prompt, s agent.Session) error {
+		if err := c.states.admit(q.Destination, q.States, p, func(prompt *agent.Prompt) error { return h.acceptAsk(q, t, s, prompt) }); err != nil {
 			return err
 		}
 		h.revision++
@@ -199,7 +200,7 @@ func (c *chat) ask(w http.ResponseWriter, r *http.Request) {
 }
 
 // Called after validation and deduplication, immediately before queue insertion.
-func (h *hosts) acceptAsk(q askRequest, t presentation, s claude.Session, p *claude.Prompt) error {
+func (h *hosts) acceptAsk(q askRequest, t presentation, s agent.Session, p *agent.Prompt) error {
 	var parent string
 	var err error
 	if q.New && q.Target != "repair" && t.Scope != "" {

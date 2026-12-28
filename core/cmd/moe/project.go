@@ -13,6 +13,7 @@ import (
 	"moengine/core/internal/cli"
 	"moengine/core/internal/guide"
 	"moengine/core/internal/scaffold"
+	"moengine/core/internal/shell"
 )
 
 // runInit 在当前目录（或 --dir）生成新项目：moe init [name] [--kind static|flask]。
@@ -92,6 +93,6 @@ func runGuide(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Print(text)
+	fmt.Print(shell.Text(text))
 	return nil
 }

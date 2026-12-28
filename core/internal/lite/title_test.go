@@ -19,7 +19,7 @@ func TestRenameSession(t *testing.T) {
 	}
 	defer db.Close()
 	join(t, db, testID)
-	c := &chat{metadata: metadata{db, home}, index: claude.NewIndex(home), sessions: map[string]*run{}}
+	c := &chat{metadata: metadata{db, home}, index: newAgents(metadata{db, home}), sessions: map[string]*run{}}
 	rename := func(title string, want int) {
 		t.Helper()
 		body, _ := json.Marshal(map[string]string{"title": title})
@@ -33,7 +33,7 @@ func TestRenameSession(t *testing.T) {
 	}
 	rename("无历史", 409)
 	rename(" \n", 400)
-	dir := filepath.Join(c.index.Root, "work")
+	dir := filepath.Join(claude.NewIndex(home).Root, "work")
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"moengine/core/internal/lite/claude"
+	"moengine/core/internal/lite/agent"
 )
 
 func projectTitle(cwd, first string) string {
@@ -72,7 +72,7 @@ func (n *notices) publish(ctx context.Context, session, title, status string) {
 	if title == "" {
 		title = "未命名对话"
 	}
-	e := &notice{ID: rand.Text(), Session: session, Title: claude.Short(title, 110), Status: status, until: time.Now().Add(noticeDelay)}
+	e := &notice{ID: rand.Text(), Session: session, Title: agent.Short(title, 110), Status: status, until: time.Now().Add(noticeDelay)}
 	if n.bridge != nil {
 		e.Node = n.bridge.node
 	}

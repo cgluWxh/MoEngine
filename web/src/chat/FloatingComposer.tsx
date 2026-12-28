@@ -26,6 +26,7 @@ import { GripHorizontal, X } from 'lucide-react'
 import { api } from '@/api/client'
 import { message, type Overview, type Presentation } from './client'
 import { Composer, imageLimit, imageTypes, Targets, uploadFile } from './Composer'
+import { agentName, agentOf, inference, newAgent } from './agents'
 import { prepareParts, serialize, type Attachment } from './attachments'
 
 export interface ComposerHost {
@@ -34,6 +35,7 @@ export interface ComposerHost {
   session: string
   cwd: string
   title: string
+  agent: string
   model: string
   effort: string
   busy: boolean
@@ -319,8 +321,9 @@ function FloatingComposer({
     [choice, choose] = useState('')
   const [shared, setShared] = useState(request.shared)
   const [text, edit] = useState(request.message),
-    [model, setModel] = useState(host.model),
-    [effort, setEffort] = useState(host.effort)
+    [assistant, setAssistant] = useState(''),
+    [model, setModel] = useState(''),
+    [effort, setEffort] = useState('')
   const [parts, change] = useState<Attachment[]>(() =>
     request.context
       ? [
@@ -364,6 +367,22 @@ function FloatingComposer({
     here = target === route.current
   const visibleParts = fresh || repair ? parts : parts.filter((a) => !a.handoff)
   const other = host.overview.items.find((s) => s.id === target)
+  const agent = agentOf(
+    host.overview,
+    fresh ? newAgent(host.overview, assistant) : here ? host.agent : other?.agent,
+  )
+  const used = inference(
+    agent,
+    [
+      here && host.busy ? null : { model, effort },
+      host.agent === agent.id ? { model: host.model, effort: host.effort } : null,
+    ],
+    here ? '' : other?.model,
+  )
+  function reset() {
+    setModel('')
+    setEffort('')
+  }
   const cwd = fresh ? rec?.cwd : here ? host.cwd : other?.cwd
   const context = parts.find((p) => p.app)?.text ?? '',
     size = bytes(context),
@@ -423,8 +442,8 @@ function FloatingComposer({
         json: request.json,
         quotes,
         references: visibleParts.flatMap((a) => (a.reference ? [a.reference] : [])),
-        model,
-        effort,
+        agent: agent.id,
+        ...used,
       })
     } catch (e) {
       fail(message(e))
@@ -483,8 +502,18 @@ function FloatingComposer({
         }
         images={images}
         setImages={setImages}
-        model={here && host.busy ? host.model : model}
-        effort={here && host.busy ? host.effort : effort}
+        agent={agent}
+        agents={host.overview.agents}
+        setAgent={
+          fresh
+            ? (id) => {
+                setAssistant(id)
+                reset()
+              }
+            : undefined
+        }
+        model={used.model}
+        effort={used.effort}
         setModel={setModel}
         setEffort={setEffort}
         cwd={cwd || ''}
@@ -498,7 +527,10 @@ function FloatingComposer({
             current={route.current}
             scope={host.scope || 'standalone'}
             value={target}
-            choose={choose}
+            choose={(id) => {
+              choose(id)
+              reset()
+            }}
             extra={{
               value: ids.next,
               label: repair ? '新建修复对话' : `新建讨论 ${request.title}`,
@@ -512,7 +544,7 @@ function FloatingComposer({
             !cwd && '正在确认目标…',
             bind && '绑定此主题',
             size > 16384 && '资料将存为本地附件',
-            here && host.paused && '前面有消息 Claude 还没看到，需在对话中继续发送',
+            here && host.paused && `前面有消息 ${agentName(agent.id)} 还没看到，需在对话中继续发送`,
           ]
             .filter(Boolean)
             .join(' · ')}

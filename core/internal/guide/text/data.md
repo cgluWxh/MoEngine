@@ -92,7 +92,7 @@ img.src = moe.files.url(f.id)
 
 ### 在 Lite 对话旁展示应用
 
-Lite 启动的 Claude 进程会收到 `MOE_CLI`（当前 moe 可执行文件路径）和 `MOE_CHAT_SESSION`（当前会话 ID）。优先使用 `"$MOE_CLI" show ./quiz.html`，单文件无需 host。需要多文件时，在独立目录写 `moe.yaml` 和 `web/index.html`，例如 `name: live-note`、`static: web`。不要把整个工作目录当作静态根目录。
+Lite 启动的 AI 进程会收到 `MOE_CLI`（当前 moe 可执行文件路径）和 `MOE_CHAT_SESSION`（当前会话 ID）。优先使用 `"$MOE_CLI" show ./quiz.html`，单文件无需 host。需要多文件时，在独立目录写 `moe.yaml` 和 `web/index.html`，例如 `name: live-note`、`static: web`。不要把整个工作目录当作静态根目录。
 
 ```bash
 "$MOE_CLI" host ./live-note --show                # 登记并请求当前会话展示
