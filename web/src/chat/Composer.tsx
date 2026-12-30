@@ -161,8 +161,13 @@ export function Composer({
   function fitInput() {
     const el = input.current
     if (!el?.clientWidth) return
+    // Measuring shrinks the box for a moment. Hold the composer's height, or the
+    // messages above grow and lose their place at the bottom.
+    const composer = el.parentElement!
+    composer.style.minHeight = composer.offsetHeight + 'px'
     el.style.height = 'auto'
     el.style.height = el.scrollHeight + 'px'
+    composer.style.minHeight = ''
   }
   useLayoutEffect(fitInput, [text])
   useLayoutEffect(() => {
