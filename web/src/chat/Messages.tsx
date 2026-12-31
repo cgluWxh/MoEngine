@@ -127,6 +127,8 @@ export function render(
       ],
       ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'type', 'alt', ...(image ? ['src'] : [])],
       ALLOWED_URI_REGEXP: /^https?:\/\//i,
+      // Not URLs: without this the pattern above strips them and links replace this frame.
+      ADD_URI_SAFE_ATTR: ['target', 'rel'],
     },
   )
   if (fragment) {

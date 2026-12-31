@@ -2,6 +2,22 @@
 ;(() => {
   const host = document.currentScript?.dataset.host
   if (!host || parent === window) return
+  // A link to another site would replace this frame, and many sites refuse framing.
+  // Runs after the app's own handlers, so a link they cancel stays cancelled.
+  addEventListener('click', (e) => {
+    if (e.defaultPrevented) return
+    const link = e.composedPath().find((node) => node.matches?.('a[href], area[href]'))
+    if (!link || link.hasAttribute('download')) return
+    let url
+    try {
+      url = new URL(link.getAttribute('href'), link.baseURI)
+    } catch {
+      return
+    }
+    if (!/^https?:$/.test(url.protocol) || url.origin === location.origin) return
+    link.setAttribute('target', '_blank')
+    link.setAttribute('rel', 'noopener noreferrer')
+  })
   const network =
     /^(?:(?:TypeError|Error|NetworkError|AbortError|TimeoutError):\s*)?(?:failed to fetch\.?$|load failed$|network request failed|networkerror when attempting to fetch|the network connection was lost|signal is aborted|the operation was aborted|request timed out|network error$)/i
   const clean = (value) =>
