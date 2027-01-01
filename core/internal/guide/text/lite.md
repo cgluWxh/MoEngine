@@ -58,7 +58,7 @@ In chat, `![chart](/_moe/localfiles/chart.png)` embeds an image. A standalone `[
 
 For example, let the user audition takes side by side and mark their picks, then use those selections to assemble the final track. Let the page handle interaction and computation; keep discussion in chat.
 
-Prefer one descriptively named HTML file with inline JS and CSS. No manifest or server needed. **The browser running your page may be on a different device from your shell. MoEngine Remote makes workspace apps and data available there, but doesn't forward arbitrary ports.**
+Prefer one descriptively named HTML file with inline JS and CSS. No manifest or server needed. For a local service, Remote forwards only the port you show. Use relative URLs so the page also works on another device.
 
 `/_moe/client.mjs` is served by MoEngine, not a file on disk. Inspect methods with `"$MOE_CLI" sdk | grep -n -A 20 'function kv('`. In a module script:
 
@@ -87,6 +87,20 @@ Share current choices and key results, keeping derived values read-only. Avoid s
 Plain `show` preserves a running page. Optional `--state` initializes or adjusts it. After code changes, `--refresh` asks the user to reload. Include all desired launch values in that request; others start from defaults. The old instance runs until acceptance. Tell the user, then continue without patching, waiting or polling.
 
 Apps can read local media and data directly, e.g. `fetch('/_moe/localfiles/results.json')`. Encode path segments. Access is read-only within the granted directory; hidden paths, symlinks and traversal are blocked. Only load trusted scripts: they share this access. Browser device APIs such as Web Serial may require a user gesture.
+
+**Live data and local services.** A page can plot a temperature curve while you read the values through `js` or a log. Web Serial reaches sensors connected to the user's browser device; a local service reaches those on the machine running your shell. Otherwise, choose whichever is simpler.
+
+Use existing services as they are. For a new one, reading `PORT` makes it easy to move. Keep the service running beyond this turn and show its entry file:
+
+```bash
+"$MOE_CLI" show ./start.sh --port 8123
+```
+
+MoEngine remembers the file and port but doesn't manage the process. If the port changes, show the same file again with the new port. `--describe` can record requirements such as hardware.
+
+In the workspace, service pages get `window.moe`, the result of `createClient()` from `client.mjs`. Use `window.moe?.sharedState(...)` for optional integration. Link `/_moe/ui.css` only if you want workspace styling. To inspect a frame, return `canvas.toDataURL()` from `js`; MoEngine saves it as an image. Keep raw streams out of Shared State.
+
+The workspace adapts response headers and injects scripts for interaction. Test the original site's security policies and embedding behavior directly in a browser.
 
 ## 4. Designing for the workspace
 

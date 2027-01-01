@@ -29,7 +29,7 @@ func TestShowOnCurrentPage(t *testing.T) {
 		t.Helper()
 		page = nil
 		c := New(Config{Server: srv.URL, Token: "x"}, &bytes.Buffer{})
-		if err := c.Show(t.Context(), "app", session, false, "", "", ""); err != nil {
+		if err := c.Show(t.Context(), "app", session, false, "", "", "", 0); err != nil {
 			t.Fatal(err)
 		}
 	}

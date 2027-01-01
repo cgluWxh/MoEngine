@@ -12,7 +12,7 @@ import (
 // commandFlags is what each server or workspace command accepts. A flag outside
 // its command is an error, and help never lists it.
 var commandFlags = map[string][]string{
-	"show": {"state", "describe", "with", "refresh", "session"}, "context": {"session"}, "state": {},
+	"show": {"state", "describe", "with", "port", "refresh", "session"}, "context": {"session"}, "state": {},
 	"use": {"fresh", "share", "copy", "from", "session"}, "host": {"show", "dir", "session"}, "unhost": {}, "migrate": {},
 	"kv":         {"local", "app", "current-user", "from", "prefix", "updated-after", "values", "scope", "user", "dir", "session"},
 	"files":      {"local", "app", "current-user", "from", "o", "as", "scope", "user", "dir", "session"},
@@ -40,6 +40,7 @@ directory or a registered name.
                       text {"line":132}; audio and video {"currentTime":83.4}; - reads stdin
   --describe 'note'   leave a note on the result; only fills empty notes
   --with text-editor  read HTML or Markdown as source
+  --port N            show the service this file started, now on localhost:N
   --refresh           after changing an app's code: ask the user to reload it
   --session UUID      another conversation (default: this one)
 

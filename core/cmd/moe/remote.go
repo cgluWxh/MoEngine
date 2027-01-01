@@ -49,6 +49,7 @@ func runRemote(command string, args []string) error {
 		handler      = flags.String("with", "", "select file handler (a registered app whose manifest declares a matching `open`, e.g. text-editor or pdf-reader)")
 		refresh      = flags.Bool("refresh", false, "offer a web app reload (apply --state on acceptance); visible documents update automatically")
 		show         = flags.Bool("show", false, "present beside this conversation")
+		port         = flags.Int("port", 0, "show the running service this file started, on this local port")
 		from         = flags.String("from", "", "a usageId referenced in this conversation: source for use, or read-only source for kv/files --local")
 		fresh        = flags.Bool("fresh", false, "bind empty KV and Files")
 		share        = flags.Bool("share", false, "share source KV and Files")
@@ -217,13 +218,13 @@ func runRemote(command string, args []string) error {
 		return client.LocalContext(ctx, *session)
 	case "show":
 		if len(rest) != 1 {
-			return errors.New("usage: moe show <app|file> [--describe 'notes'] [--with handler] [--refresh] [--state '<json>'] [--session UUID]")
+			return errors.New("usage: moe show <app|file> [--describe 'notes'] [--port N] [--with handler] [--refresh] [--state '<json>'] [--session UUID]")
 		}
 		state, err := shell.Value(*initial, 2<<20)
 		if err != nil {
 			return err
 		}
-		return client.Show(ctx, rest[0], *session, *refresh, *handler, state, *description)
+		return client.Show(ctx, rest[0], *session, *refresh, *handler, state, *description, *port)
 	case "host", "unhost":
 		if len(rest) > 1 || command == "unhost" && len(rest) != 1 {
 			return errors.New("usage: moe host [dir] | moe unhost <app>")

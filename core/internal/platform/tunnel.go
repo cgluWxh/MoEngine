@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,7 +31,7 @@ func (h *Handler) tunnelRoutes(mu *sync.Mutex, nodes map[string]*localNode) {
 	core := h.opts.Identity.PublicOrigin
 	h.remote = func(w http.ResponseWriter, r *http.Request) {
 		label, id := relay.Parse((&url.URL{Host: r.Host}).Hostname(), relay.Domain(core))
-		if id == "" || r.Host != relay.Host(core, label, id) || r.Method == "CONNECT" || r.Header.Get("Upgrade") != "" {
+		if id == "" || r.Host != relay.Host(core, label, id) || r.Method == "CONNECT" || r.Header.Get("Upgrade") != "" && !appSocket(r, label) {
 			http.NotFound(w, r)
 			return
 		}
@@ -115,6 +116,11 @@ func (h *Handler) tunnelRoutes(mu *sync.Mutex, nodes map[string]*localNode) {
 	}))
 }
 
+// Only an app may hold a WebSocket, never the workbench itself.
+func appSocket(r *http.Request, label string) bool {
+	return label != "w" && r.Method == "GET" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
 // A request gets its own stream. No host lookup, local TCP dial or retries.
 func tunnelProxy(s *yamux.Session) *httputil.ReverseProxy {
 	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, ResponseHeaderTimeout: 60 * time.Second, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -136,7 +142,7 @@ func tunnelProxy(s *yamux.Session) *httputil.ReverseProxy {
 			}
 		}
 	}, ModifyResponse: func(res *http.Response) error {
-		if res.StatusCode == 101 {
+		if res.StatusCode == 101 && !strings.EqualFold(res.Request.Header.Get("Upgrade"), "websocket") {
 			return errors.New("unexpected upgrade")
 		}
 		cookies := res.Cookies()

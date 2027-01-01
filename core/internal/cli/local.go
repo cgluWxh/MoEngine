@@ -164,7 +164,7 @@ func (c *Client) LocalContext(ctx context.Context, session string) error {
 	fmt.Fprintln(c.Out, shell.Text(out.Text))
 	return nil
 }
-func (c *Client) Show(ctx context.Context, name, session string, refresh bool, handler, state, description string) error {
+func (c *Client) Show(ctx context.Context, name, session string, refresh bool, handler, state, description string, port int) error {
 	name, err := localSource(name)
 	if err != nil {
 		return err
@@ -178,6 +178,9 @@ func (c *Client) Show(ctx context.Context, name, session string, refresh bool, h
 		return fmt.Errorf("请在 Lite 会话中执行，或用 --session UUID 指定目标会话")
 	}
 	body := map[string]any{"name": name, "path": path, "session": session, "refresh": refresh, "with": handler}
+	if port != 0 {
+		body["port"] = port
+	}
 	if description != "" {
 		if !utf8.ValidString(description) || len(description) > 16384 {
 			return fmt.Errorf("--describe requires valid UTF-8, at most 16384 bytes")
@@ -242,7 +245,7 @@ func (c *Client) Host(ctx context.Context, arg string, remove bool, showIn strin
 		fmt.Fprintf(c.Out, "Existing resource restored. Run moe describe %s and reconcile any stale description or data assumptions with the current source before reuse.\n", out.Name)
 	}
 	if showIn != "" {
-		return c.Show(ctx, out.Name, showIn, false, "", "", "")
+		return c.Show(ctx, out.Name, showIn, false, "", "", "", 0)
 	}
 	if remove {
 		fmt.Fprintf(c.Out, "已取消托管 %s，保留本地数据。\n", out.Name)

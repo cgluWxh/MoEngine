@@ -20,7 +20,7 @@ import {
 import { PanelBar, type TabActions } from './PanelBar'
 import './panel.css'
 
-type Props = { panel: Presentation; ask: ComposerHost }
+type Props = { panel: Presentation; ask: ComposerHost; noQuote: boolean }
 
 // Keep the same iframe across text deltas, KV writes and repeated presentations.
 // A new one-use grant is only needed when the frame itself is mounted or refreshed.
@@ -28,12 +28,14 @@ function AppFrame({
   panel,
   ask,
   notices,
+  noQuote,
   reloaded,
 }: Props & { notices: AppNotices; reloaded: boolean }) {
   const { title, appId, resource } = panel
   const name = panel.editor ?? panel.name
   const offer = useFrameSelection()
   const frame = useRef<HTMLIFrameElement>(null)
+  const instance = useRef('')
   const [launchID] = useState(panel.id)
   const documentApp = !!panel.editor
   const [src, setSrc] = useState('')
@@ -52,9 +54,22 @@ function AppFrame({
       })
     return () => controller.abort()
   }, [appId, name, launchID, panel.standalone, documentApp])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!src) return
     const origin = new URL(src).origin
+    function syncQuote() {
+      if (instance.current)
+        frame.current?.contentWindow?.postMessage(
+          {
+            type: 'moe.state.v1',
+            instance: instance.current,
+            op: 'quoteEnabled',
+            enabled: !noQuote,
+          },
+          origin,
+        )
+    }
+    syncQuote()
     function receive(event: MessageEvent) {
       const message = event.data
       if (
@@ -64,17 +79,23 @@ function AppFrame({
         message?.type !== 'moe.state.v1'
       )
         return
+      if (message.op === 'ready') {
+        instance.current = message.instance
+        if (noQuote) syncQuote()
+      }
       if (message.op === 'closed') {
+        instance.current = ''
         markDocument(resource, false)
         offer(frame.current, resource, title)
       }
       if (message.op === 'document' && typeof message.dirty === 'boolean')
         markDocument(resource, message.dirty)
-      if (message.op === 'selection') offer(frame.current, resource, title, message)
+      if (message.op === 'selection' && (!noQuote || message.dismiss))
+        offer(frame.current, resource, title, message)
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [src, title, offer, resource])
+  }, [src, title, offer, resource, noQuote])
   useEffect(() => () => markDocument(resource, false), [resource])
   useDiagnostics(frame, src, panel, notices)
   if (!src) return <p className="z-loading">{error || '正在打开应用…'}</p>
@@ -121,6 +142,7 @@ function TabContent({
   panel,
   ask,
   refreshID,
+  noQuote,
   notices,
   ...place
 }: Place & Props & { refreshID: number; notices: AppNotices }) {
@@ -166,6 +188,7 @@ function TabContent({
       <AppFrame
         key={`${current.editor ?? ''}:${reload}`}
         reloaded={reload > 0}
+        noQuote={noQuote}
         panel={current}
         ask={ask}
         notices={notices}
@@ -207,6 +230,14 @@ export function Panels({
   const open = sides.flatMap((side) =>
     layout[side].tabs.flatMap((t) => (t.kind === 'resource' ? (resources.get(t.view) ?? []) : [])),
   )
+  const [noQuote, setNoQuote] = useState(() => new Set<string>())
+  const retained = [...noQuote].filter((id) => open.some((t) => t.resource === id))
+  if (retained.length !== noQuote.size) setNoQuote(new Set(retained))
+  function toggleQuote(id: string) {
+    const next = new Set(noQuote)
+    if (!next.delete(id)) next.add(id)
+    setNoQuote(next)
+  }
   function refresh(t: Presentation) {
     if (!canCloseDocument(t.resource)) return
     const latest = resources.get(t.resource)
@@ -240,6 +271,8 @@ export function Panels({
           resources={resources}
           open={open}
           notices={notices}
+          noQuote={noQuote}
+          toggleQuote={toggleQuote}
           actions={{
             ...actions,
             refresh,
@@ -274,6 +307,7 @@ export function Panels({
               key={t.resource}
               {...place}
               panel={t}
+              noQuote={noQuote.has(t.resource)}
               ask={askFor(t)}
               notices={notices}
               refreshID={refreshes[t.resource] ?? 0}

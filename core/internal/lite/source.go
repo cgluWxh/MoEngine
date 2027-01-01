@@ -1,7 +1,7 @@
 package lite
 
 import (
-	"bytes"
+	"cmp"
 	"crypto/rand"
 	_ "embed"
 	"encoding/json"
@@ -59,17 +59,33 @@ func single(path string) (project, error) {
 	if e != nil {
 		return p, e
 	}
-	title := ""
-	if m := titleRE.FindSubmatch(head); m != nil {
-		title = strings.Join(strings.Fields(html.UnescapeString(string(m[1]))), " ")
+	p, e = newSingle(real)
+	p.Title = cmp.Or(pageTitle(head), filepath.Base(real))
+	return p, e
+}
+
+// An empty title means the page has none worth showing.
+func pageTitle(head []byte) string {
+	m := titleRE.FindSubmatch(head)
+	if m == nil {
+		return ""
 	}
-	if title == "" || len(title) > 512 {
-		title = filepath.Base(real)
+	title := strings.Join(strings.Fields(html.UnescapeString(string(m[1]))), " ")
+	if len(title) > 512 {
+		return ""
+	}
+	return title
+}
+
+func newSingle(path string) (project, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return project{}, err
 	}
 	var id [12]byte
 	rand.Read(id[:])
 	key := fmt.Sprintf("m-%x", id)
-	return project{Name: key, Stable: key, Title: title, Dir: filepath.Dir(real), File: real}, nil
+	return project{Name: key, Stable: key, Dir: filepath.Dir(real), File: real}, nil
 }
 
 //go:embed diagnostics.js
@@ -98,12 +114,10 @@ func serveInstrumentedHTML(w http.ResponseWriter, r *http.Request, path, ancesto
 		http.NotFound(w, r)
 		return true
 	}
-	i := len(htmlPreamble.Find(prefix))
 	parent, _, _ := strings.Cut(ancestors, " ")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	script := `<script src="/_moe/diagnostics.js" data-host="` + html.EscapeString(parent) + `"></script>`
-	_, _ = io.Copy(w, io.MultiReader(bytes.NewReader(prefix[:i]), strings.NewReader(script), bytes.NewReader(prefix[i:]), f))
+	_, _ = io.Copy(w, instrument(prefix, f, parent))
 	return true
 }
 
@@ -184,7 +198,7 @@ func (h *hosts) sourceCommand(w http.ResponseWriter, r *http.Request) {
 		commandError(w, err.Error(), 409)
 		return
 	}
-	respond(w, map[string]string{"message": fmt.Sprintf(`Moved: %s -> %s | Identity and data kept | Open: "$MOE_CLI" show %s`, q.Source, q.Destination, shellPath(q.Destination))})
+	respond(w, map[string]string{"message": fmt.Sprintf(`Moved: %s -> %s | Identity and data kept | Open: "$MOE_CLI" show %s`, q.Source, q.Destination, shellPath(q.Destination)+old.portFlag())})
 }
 func (h *hosts) migrateSource(old project, dst string) error {
 	if _, ok := h.bySource(dst); ok {
@@ -192,7 +206,9 @@ func (h *hosts) migrateSource(old project, dst string) error {
 	}
 	var p project
 	var err error
-	if strings.EqualFold(filepath.Ext(dst), ".html") {
+	if old.service() {
+		p, err = serviceProject(dst, old.Port, strings.TrimSuffix(old.Title, fmt.Sprintf(" :%d", old.Port)))
+	} else if strings.EqualFold(filepath.Ext(dst), ".html") {
 		p, err = single(dst)
 	} else {
 		p, err = h.register(dst)

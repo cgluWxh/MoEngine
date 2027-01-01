@@ -24,6 +24,7 @@ import {
 import { StateCards } from './StateCards'
 import { GripHorizontal, X } from 'lucide-react'
 import { api } from '@/api/client'
+import { useWorkbenchStorage } from '@/layout/workbenchStorage'
 import { message, type Overview, type Presentation } from './client'
 import { Composer, imageLimit, imageTypes, Targets, uploadFile } from './Composer'
 import { agentName, agentOf, inference, newAgent } from './agents'
@@ -236,6 +237,7 @@ export function ComposerBridge({
   return null
 }
 function useWindowPosition() {
+  const storage = useWorkbenchStorage()
   const dialog = useRef<HTMLDialogElement>(null),
     drag = useRef<{ x: number; y: number } | undefined>(undefined)
   useLayoutEffect(() => {
@@ -255,7 +257,7 @@ function useWindowPosition() {
       if (query.matches) el.showModal()
       else {
         el.show()
-        const pos = localStorage.getItem('zergit.composer.position')?.split(',').map(Number)
+        const pos = storage.position?.split(',').map(Number)
         if (pos?.length === 2 && pos.every(Number.isFinite)) move(pos[0], pos[1])
         else move(innerWidth - el.offsetWidth - 28, innerHeight - el.offsetHeight - 48)
       }
@@ -271,7 +273,7 @@ function useWindowPosition() {
       query.removeEventListener('change', display)
       el.close()
     }
-  }, [])
+  }, [storage])
   return {
     dialog,
     handle: {
@@ -293,7 +295,7 @@ function useWindowPosition() {
       onLostPointerCapture: () => {
         const el = dialog.current!
         drag.current = undefined
-        localStorage.setItem('zergit.composer.position', `${el.offsetLeft},${el.offsetTop}`)
+        storage.position = `${el.offsetLeft},${el.offsetTop}`
       },
     },
   }

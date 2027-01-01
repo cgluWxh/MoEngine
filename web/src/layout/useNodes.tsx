@@ -14,6 +14,7 @@ import { requestChatPermission, showHostedNotice } from './chatNotices'
 import type { NodeApp, Scene } from './launcher'
 import { browserPermissions } from './browserPermissions'
 import { signChallenge } from './deviceKey'
+import { handleStorage } from './workbenchStorage'
 
 const local = 'http://hosted.localhost:4533'
 const base = '/api/v1/workbench/'
@@ -143,6 +144,7 @@ function NodeFrame({
           })
         return
       }
+      if (m?.type === 'moe.storage') return handleStorage(link.node.id, e)
       if (m?.type === 'moe.sign') {
         void signChallenge(link.node.id, m.challenge, m.key)
           .catch(() => ({}))

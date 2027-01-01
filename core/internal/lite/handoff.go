@@ -11,7 +11,7 @@ import (
 
 // Only point to existing project docs; never attach their contents or scan a shared parent.
 func projectDocs(p project, names ...string) string {
-	if p.File != "" || p.Dir == "" {
+	if p.File != "" && !p.service() || p.Dir == "" {
 		return ""
 	}
 	var docs []string
@@ -34,12 +34,12 @@ func developmentPrompt(p project) string {
 	if docs := projectDocs(p, "AGENTS.md", "CLAUDE.md"); docs != "" {
 		form = "Read the project instructions first: " + docs + ". " + form
 	}
-	if p.File != "" {
+	if p.File != "" && !p.service() {
 		form = "Edit the specified HTML directly and keep it self-contained unless necessary."
 	}
 	return fmt.Sprintf(`The user wants to modify %q. %s Preserve compatibility with existing data.
 After verifying source changes, offer a reload: "$MOE_CLI" show %s --refresh
-The user must accept it. Include --state in that command for new launch values; do not patch the old instance afterward.`, p.Title, form, shellPath(p.source()))
+The user must accept it. Include --state in that command for new launch values; do not patch the old instance afterward.`, p.Title, form, shellPath(p.source())+p.portFlag())
 }
 
 func shellPath(path string) string {
@@ -62,6 +62,9 @@ func (h *hosts) handoff(p project, kind, cwd string) (string, error) {
 	form := "project directory"
 	if p.File != "" {
 		form = "single HTML file"
+	}
+	if p.service() {
+		form = "entry file of a local service"
 	}
 	text += fmt.Sprintf("\nApp source (%s): %s", form, p.source())
 	if kind == "repair" {
@@ -150,7 +153,7 @@ func (h *hosts) contextResources(session string, out *strings.Builder) ([]contex
 	for _, t := range items {
 		item := contextResource{title: t.Title, handler: t.Handler, line: "Unavailable: " + t.Title}
 		if !t.Unavailable {
-			path, target := t.Name, t.Name
+			path, target, flag := t.Name, t.Name, ""
 			if t.Handler != "" {
 				path = filepath.Join(t.Root, t.Name)
 				target = path
@@ -172,10 +175,11 @@ func (h *hosts) contextResources(session string, out *strings.Builder) ([]contex
 				if p.File != "" {
 					target = path
 				}
+				flag = p.portFlag()
 				t.Title = "Bound: " + t.Title
 			}
 			item.line = t.Title + ": " + path
-			item.open = ` | Open: "$MOE_CLI" show ` + shellPath(target)
+			item.open = ` | Open: "$MOE_CLI" show ` + shellPath(target) + flag
 			if t.Handler == textEditor {
 				item.open += " --with " + textEditor
 			}

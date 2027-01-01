@@ -24,6 +24,8 @@ type showTarget struct {
 	hasState    bool
 	description string
 	noteResult  string
+	port        int    // Shows the service that path started, not the file.
+	title       string // From that service's page.
 }
 
 // Fill only empty notes in the same transaction as the presentation. A plain
@@ -89,6 +91,7 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 		Session, Name, Path, With, Page, Describe string
 		Refresh                                   bool
 		State                                     json.RawMessage
+		Port                                      *int
 	}
 	if !decode(w, r, &q) {
 		return
@@ -104,6 +107,15 @@ func (h *hosts) showCommand(w http.ResponseWriter, r *http.Request) {
 			commandError(w, "--state requires a safe JSON object and a compatible web app or document.", 400)
 			return
 		}
+	}
+	if q.Port != nil {
+		// Before taking any lock: the service may be slow to answer.
+		title, err := probeService(r.Context(), *q.Port)
+		if err != nil {
+			commandError(w, err.Error(), 400)
+			return
+		}
+		target.port, target.title = *q.Port, title
 	}
 	s := h.states
 	if s != nil && (!q.Refresh || target.hasState) && validID.MatchString(q.Page) {

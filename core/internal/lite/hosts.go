@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -39,6 +40,7 @@ type project struct {
 	SPA          bool   `json:"spa"`
 	File         string `json:"file,omitempty"`
 	Stable       string `json:"stable,omitempty"`
+	Port         int    `json:"port,omitempty"`
 }
 
 func (p project) id() string {
@@ -186,6 +188,14 @@ func (h *hosts) presentRequest(session, name string, refresh bool, handler strin
 	}
 	if _, app := h.projects[name]; !app && target != nil && target.path != "" {
 		name = target.path
+	}
+	if target != nil && target.port != 0 {
+		if handler != "" {
+			return errors.New("--port shows the file's service and --with opens the file. Use one.")
+		}
+		if name, err = h.showService(root, target.path, target.port, target.title); err != nil {
+			return err
+		}
 	}
 	handler, editor := h.opener(handler)
 	if handler == textEditor && binaryViewer(fileHandler(name)) || handler != "" && handler != textEditor && handler != fileHandler(name) {
@@ -525,6 +535,10 @@ func (h *hosts) serveApp(w http.ResponseWriter, r *http.Request, tunneled bool) 
 			info, _ := json.Marshal(map[string]any{"path": filepath.Join(d.Root, d.Name), "cwd": d.Root, "name": d.Name, "url": "/_moe/document", "writable": !binaryViewer(d.Handler)})
 			fmt.Fprintf(w, "window[Symbol.for('moe.document.v1')]=%s;\n", info)
 		}
+		if p.service() {
+			_, _ = io.WriteString(w, InjectedScript())
+			return
+		}
 		_, _ = w.Write(frameDiagnosticsJS)
 		_, _ = w.Write(frameSharedJS)
 	case moeapi.IsClientPath(r.URL.Path):
@@ -546,6 +560,9 @@ func (h *hosts) serveApp(w http.ResponseWriter, r *http.Request, tunneled bool) 
 		h.api.ServeMoe(w, r, call)
 	case strings.HasPrefix(r.URL.Path, "/_moe/"):
 		http.NotFound(w, r)
+	case p.service():
+		parent, _, _ := strings.Cut(ancestors, " ")
+		serveService(w, r, p, parent)
 	default:
 		if p.File != "" {
 			serveSingle(w, r, p)

@@ -123,7 +123,6 @@ export function barAction(layout: Layout, side: Side, single: boolean, open: boo
   return single && front(layout) !== side && layout[side].selected ? 'switch' : 'list'
 }
 
-const layoutKey = (viewer: string) => 'moe.workbench.layout.v1:' + viewer
 export function restore(raw: string | null): Saved {
   let v: Partial<Saved> | null = null
   try {
@@ -160,10 +159,6 @@ export function restore(raw: string | null): Saved {
     seen: Number.isSafeInteger(v?.seen) ? v!.seen! : -1,
     recent: (Array.isArray(v?.recent) ? v.recent : []).filter((id) => uuid.test(id)),
   }
-}
-export const load = (viewer: string) => restore(localStorage.getItem(layoutKey(viewer)))
-export function save(viewer: string, value: Saved) {
-  localStorage.setItem(layoutKey(viewer), JSON.stringify(value))
 }
 export const clampWidth = (n: number) => Math.max(32, Math.min(68, n))
 export const touch = (recent: string[], id: string) =>

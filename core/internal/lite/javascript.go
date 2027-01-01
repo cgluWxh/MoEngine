@@ -3,13 +3,18 @@ package lite
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// An agent can look at an image file, but not at its base64.
+var imageURL = regexp.MustCompile(`^data:image/(png|jpeg|webp|gif);base64,`)
 
 func scriptOutput(raw string) (string, error) {
 	ext := ".json"
@@ -20,6 +25,15 @@ func scriptOutput(raw string) (string, error) {
 		}
 		raw = text
 		ext = ".txt"
+	}
+	if m := imageURL.FindStringSubmatch(raw); m != nil {
+		if data, err := base64.StdEncoding.DecodeString(raw[len(m[0]):]); err == nil {
+			path, err := temporaryResult("moe-js-*."+strings.Replace(m[1], "jpeg", "jpg", 1), string(data))
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("Image saved | %d bytes: %s", len(data), path), nil
+		}
 	}
 	if strings.TrimSpace(raw) == "" {
 		return "Command Executed", nil

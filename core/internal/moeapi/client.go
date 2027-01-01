@@ -39,6 +39,9 @@ var (
 	uiAsset     = newAsset(append(bytes.Clone(themeSource), uiSource...))
 )
 
+// ClientSource declares Moe, for a caller that wraps it in its own scope.
+func ClientSource() string { return string(clientSource) }
+
 // SDKSource returns the embedded browser asset, never a file from disk.
 func SDKSource(name string) (string, bool) {
 	switch name {

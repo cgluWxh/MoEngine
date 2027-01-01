@@ -33,14 +33,13 @@ import {
   front,
   isShown,
   liveChat,
-  load,
   moveTab,
   byKind,
   onScreen,
   other,
   openTab,
   resourceTab,
-  save,
+  restore,
   sideOf,
   sides,
   tabKey,
@@ -54,7 +53,8 @@ import {
 import type { OuterPin } from '@/layout/launcher'
 import { pinResource, Library, RelatedChats } from './Library'
 import { discussResource } from './NewTask'
-import { Entry, unread } from './PanelBar'
+import { Entry } from './PanelBar'
+import { WorkbenchStorage, openStorage, useWorkbenchStorage } from '@/layout/workbenchStorage'
 import { agentOf, inference, newAgent } from './agents'
 import { recommend, relatedSessions, workOf } from './relations'
 import {
@@ -118,14 +118,26 @@ const libraryQuery = {
 export function Workbench(props: Props) {
   const sessions = useQuery(sessionsQuery)
   const library = useQuery(libraryQuery)
-  if (!sessions.data || !library.data)
+  const viewer = sessions.data?.viewer
+  const storage = useQuery({
+    queryKey: ['workbench-storage', props.core, viewer],
+    queryFn: () => openStorage(viewer!, props.core),
+    enabled: !!viewer,
+    staleTime: Infinity,
+    gcTime: 0,
+    structuralSharing: false,
+  })
+  if (!sessions.data || !library.data || !storage.data)
     return (
       <p className="z-loading">
         {sessions.error?.message || library.error?.message || '正在读取工作台…'}
       </p>
     )
-  const { viewer } = sessions.data
-  return <Desk key={viewer} viewer={viewer} {...props} />
+  return (
+    <WorkbenchStorage.Provider value={storage.data}>
+      <Desk key={viewer} {...props} />
+    </WorkbenchStorage.Provider>
+  )
 }
 
 function arrive(saved: Saved, route: string): Saved {
@@ -138,12 +150,13 @@ function arrive(saved: Saved, route: string): Saved {
   return { ...saved, layout: openTab(saved.layout, tab), recent: touch(saved.recent, route) }
 }
 
-function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }) {
+function Desk({ core, route, surface, list }: Props) {
+  const storage = useWorkbenchStorage()
   const downloadFrame = useRef<HTMLIFrameElement>(null)
   const navigate = useNavigate(),
     cache = useQueryClient()
   const single = useSingle()
-  const [desk, setDesk] = useState(() => arrive(load(viewer), route))
+  const [desk, setDesk] = useState(() => arrive(restore(storage.layout), route))
   const { layout, recent } = desk
   const arrange = useCallback(
     (fn: (l: Layout) => Layout) =>
@@ -218,7 +231,9 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
   useLayoutEffect(() => {
     if (single) arrange(byKind)
   }, [single, arrange])
-  useLayoutEffect(() => save(viewer, desk), [viewer, desk])
+  useLayoutEffect(() => {
+    storage.layout = JSON.stringify(desk)
+  }, [storage, desk])
   useEffect(() => {
     setDesk((d) => {
       const works = new Map<string, boolean>()
@@ -321,13 +336,13 @@ function Desk({ core, route, surface, list, viewer }: Props & { viewer: string }
   useEffect(() => {
     for (const s of overview.items) {
       if (!openChats.includes(s.id)) continue
-      const key = 'zergit.read:' + s.id
-      if (s.running && !localStorage.getItem(key)) localStorage.setItem(key, '0')
-      if (watching(s.id) && !s.running) localStorage.setItem(key, String(s.at))
+      if (s.running) storage.mark(s.id, 0)
+      else if (watching(s.id)) storage.mark(s.id, s.at)
     }
-  }, [overview, layout, single, background])
+  }, [overview, layout, single, background, storage])
   const attention = overview.items.some(
-    (s) => openChats.includes(s.id) && !s.running && !watching(s.id) && (s.failed || unread(s)),
+    (s) =>
+      openChats.includes(s.id) && !s.running && !watching(s.id) && (s.failed || storage.unread(s)),
   )
   const blank = !tabs.length
   const split = !single && !layout.solo && bothOpen(layout)

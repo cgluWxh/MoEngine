@@ -18,6 +18,7 @@ import {
   Search,
 } from 'lucide-react'
 import { client, displayPath, type Overview } from './client'
+import { useWorkbenchStorage } from '@/layout/workbenchStorage'
 import { agentName } from './agents'
 import { QuotaRing } from '@/layout/QuotaRing'
 import { MachinePanel } from '@/layout/MachinePanel'
@@ -28,6 +29,7 @@ import './lite.css'
 import { discussionDraft } from './WorkspaceWindow'
 
 function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) {
+  const storage = useWorkbenchStorage()
   const [search, setSearch] = useState(''),
     [archive, setArchive] = useState(false),
     [failure, fail] = useState('')
@@ -195,10 +197,7 @@ function SessionList({ id, data, refresh, pick, create, workspace }: ListProps) 
                   <button onClick={() => pick(s.id)} title={s.title + '\n' + s.cwd}>
                     <strong>
                       {s.running ? <i /> : s.failed ? '! ' : s.pinned ? <Pin size={13} /> : null}
-                      {s.id !== id &&
-                      Number(localStorage.getItem('zergit.read:' + s.id) || s.at) < s.at
-                        ? '● '
-                        : ''}
+                      {s.id !== id && storage.unread(s) ? '● ' : ''}
                       {s.title || '新对话'}
                     </strong>
                     <small>

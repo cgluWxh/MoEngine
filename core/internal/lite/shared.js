@@ -156,6 +156,15 @@
     )
       return
     const reply = (data) => post('reply', { id: m.id, ...data })
+    if (m.op === 'quoteEnabled') {
+      quoteEnabled = m.enabled !== false
+      if (!quoteEnabled) {
+        popup?.remove()
+        previous = chosen = undefined
+        withdraw(true)
+      }
+      return
+    }
     if (m.op === 'selection') return reply(readSelection())
     if (m.op === 'deselect') {
       const node = getSelection()?.anchorNode
@@ -259,6 +268,7 @@
   // By default a selection offers its own question composer. An app that calls
   // moe.chat.selection() lets the workbench show its quote and reply popup
   // instead. Only coordinates leave the page until the person uses that popup.
+  let quoteEnabled = true
   let selectable, chosen, offered
   function withdraw(dismiss) {
     if (offered || dismiss) post('selection', { dismiss })
@@ -276,6 +286,7 @@
     }
   }
   function select() {
+    if (!quoteEnabled) return
     popup?.remove()
     const prior = previous
     previous = undefined
@@ -381,7 +392,7 @@
   )
   // Selecting past an edge scrolls and dismisses the popup. Offer it at the end.
   function finish(e) {
-    if (selectable && !offered && e.target instanceof Element)
+    if (quoteEnabled && selectable && !offered && e.target instanceof Element)
       if (e.target.closest(selectable.selector)) select()
   }
   addEventListener('pointerup', finish)

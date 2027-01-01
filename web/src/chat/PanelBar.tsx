@@ -1,4 +1,5 @@
 import { useRef, type ReactNode } from 'react'
+import { useWorkbenchStorage } from '@/layout/workbenchStorage'
 import { ContextMenu, DropdownMenu } from 'radix-ui'
 import {
   ArrowLeft,
@@ -17,6 +18,7 @@ import {
   PencilLine,
   Pin,
   Plus,
+  Quote,
   RefreshCw,
   TriangleAlert,
   Wrench,
@@ -39,16 +41,14 @@ export type TabActions = {
   expand: (side: Side) => void
 }
 
-export function unread(s: Session) {
-  return Number(localStorage.getItem('zergit.read:' + s.id) ?? s.at) < s.at
-}
 function ChatIcon({ session: s, current = false }: { session?: Session; current?: boolean }) {
+  const storage = useWorkbenchStorage()
   if (s?.running)
     return (
       <LoaderCircle size={15} aria-label="运行中" className="motion-safe:animate-spin text-brand" />
     )
   if (s?.failed) return <CircleAlert size={15} aria-label="需要处理" className="text-danger" />
-  if (s && !current && unread(s))
+  if (s && !current && storage.unread(s))
     return <CircleCheck size={15} aria-label="已完成待查看" className="text-brand-strong" />
   if (s?.draft) return <PencilLine size={15} aria-label="草稿" />
   return <MessageSquare size={15} />
@@ -67,6 +67,8 @@ export function PanelBar({
   open,
   chatTitle,
   notices,
+  noQuote,
+  toggleQuote,
   actions,
 }: {
   side: Side
@@ -79,6 +81,8 @@ export function PanelBar({
   open: Presentation[] // On either side.
   chatTitle: (session: string) => string
   notices: AppNotices
+  noQuote: ReadonlySet<string>
+  toggleQuote: (resource: string) => void
   actions: TabActions
 }) {
   const external = useRef<HTMLFormElement>(null)
@@ -196,6 +200,10 @@ export function PanelBar({
                   <DropdownMenu.Item onSelect={() => actions.refresh(current)}>
                     <RefreshCw size={16} />
                     刷新
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => toggleQuote(current.resource)}>
+                    <Quote size={16} />
+                    {noQuote.has(current.resource) ? '开启此页划词提问' : '关闭此页划词提问'}
                   </DropdownMenu.Item>
                   <DropdownMenu.Item onSelect={() => actions.pin(current)}>
                     <Pin size={16} />
