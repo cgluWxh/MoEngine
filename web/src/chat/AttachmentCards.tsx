@@ -147,6 +147,7 @@ export function QuoteLayer({
   const [selection, set] = useState<{
     text: string
     range?: Range
+    highlighted?: Range
     source?: string
     from: From
     // Fixed when the text is selected. Later layout changes do not redirect it.
@@ -194,6 +195,14 @@ export function QuoteLayer({
       delete slots.offer
     }
   })
+  const highlighted = selection?.highlighted
+  useLayoutEffect(() => {
+    if (!highlighted || !globalThis.CSS?.highlights || !globalThis.Highlight) return
+    CSS.highlights.set('chat-quoted', new Highlight(highlighted))
+    return () => {
+      CSS.highlights.delete('chat-quoted')
+    }
+  }, [highlighted])
   const owner = selection?.frame?.element
   useEffect(() => {
     if (!owner || editing) return
@@ -211,13 +220,14 @@ export function QuoteLayer({
       document.removeEventListener('pointerdown', outside, true)
     }
   }, [owner, editing])
+  const { first, last, backwards } = selection ?? {}
   useLayoutEffect(() => {
     const el = popup.current
-    if (!el || !selection) return
-    const { first, last, backwards } = selection
+    if (!el || !first || !last) return
     const viewport = window.visualViewport
-    function place() {
-      if (!el) return
+    // Choose a side once. Growing the reply must not flip it across the selection.
+    let aboveSelection: boolean | undefined
+    const place = () => {
       if (editing && matchMedia('(max-width: 760px)').matches) {
         el.style.removeProperty('left')
         el.style.removeProperty('top')
@@ -233,7 +243,9 @@ export function QuoteLayer({
         below = last.bottom + gap
       const fitsAbove = above >= top + 8,
         fitsBelow = below <= maxY
-      const up = backwards ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove
+      const preferred = backwards ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove
+      if (aboveSelection === undefined || !editing) aboveSelection = preferred
+      const up = aboveSelection
       const x = (up ? first.left : last.right) - width / 2
       el.style.left = `${Math.max(left + 8, Math.min(x, maxX))}px`
       el.style.top = `${Math.max(top + 8, Math.min(up ? above : below, maxY))}px`
@@ -250,7 +262,7 @@ export function QuoteLayer({
       viewport?.removeEventListener('scroll', place)
       window.removeEventListener('resize', place)
     }
-  }, [selection?.first, selection?.last, selection?.backwards, editing])
+  }, [first, last, backwards, editing])
   useEffect(() => {
     let previous: Range | undefined
     let backwards = false
@@ -345,7 +357,13 @@ export function QuoteLayer({
   async function respond() {
     if (!selection) return
     try {
-      set({ ...selection, ...(await read()), range: undefined, reply: '' })
+      set({
+        ...selection,
+        ...(await read()),
+        highlighted: selection.range,
+        range: undefined,
+        reply: '',
+      })
     } catch (e) {
       toast(message(e))
       set(undefined)

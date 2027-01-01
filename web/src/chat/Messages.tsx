@@ -7,7 +7,7 @@ import { createMarkdown, esc } from './vendor/markdown.js'
 import { downloadURL, type Block } from './client'
 import { clock, duration, turnEnds } from './turns'
 import { messagePreview } from './preview'
-import { colorCode } from './Code'
+import { updateMarkdown } from './streamMarkdown'
 import { ToolDialog } from './ToolDialog'
 import { Cards, useQuote } from './AttachmentCards'
 import { parseMessage } from './attachments'
@@ -203,8 +203,9 @@ const Message = memo(function Message({
       markdown.current.replaceChildren(fragment)
     } else {
       const root = markdown.current
-      root.replaceChildren(render(shown, undefined, session) ?? shown)
-      if (!root.querySelector('section pre code')) return
+      const fragment = render(shown, undefined, session)
+      if (!fragment) return root.replaceChildren(shown)
+      updateMarkdown(root, fragment, !complete)
       // A synthetic closing fence makes a partial command look complete.
       if (shown.endsWith('\n```') && !body.startsWith(shown)) {
         const button = root.lastElementChild?.querySelector('header button')
@@ -213,17 +214,8 @@ const Message = memo(function Message({
           button.textContent = '展开全文后复制'
         }
       }
-      const timer = window.setTimeout(() => {
-        for (const section of root.querySelectorAll('section')) {
-          const code = section.querySelector('pre code')
-          const language = section.querySelector('header')?.firstChild?.textContent
-          if (code instanceof HTMLElement && language && language !== 'code')
-            colorCode(code, language)
-        }
-      }, 100)
-      return () => clearTimeout(timer)
     }
-  }, [shown, body, kind, session])
+  }, [shown, body, kind, session, complete])
   useLayoutEffect(() => {
     if (complete && markdown.current && kind === 'assistant')
       return enhanceFiles(markdown.current, session)

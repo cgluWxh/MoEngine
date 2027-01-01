@@ -176,6 +176,9 @@
 .zergit .attachment-preview .quote-fields textarea + textarea {
   min-height: 2.5lh;
 }
+.turn-text ::highlight(chat-quoted) {
+  background-color: color-mix(in srgb, var(--brand) 24%, transparent);
+}
 .quote-popup {
   position: fixed;
   display: flex;
