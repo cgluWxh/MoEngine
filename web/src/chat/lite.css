@@ -321,7 +321,8 @@
   white-space: pre;
 }
 /* Cut the beginning of a long path, not the folder that names the project. */
-.session-items .path {
+.session-items .path,
+.z-prefix .prefix-path {
   min-width: 0;
   direction: rtl;
   text-align: left;
@@ -941,6 +942,32 @@
 }
 .z-prefix small {
   color: var(--ink-soft);
+}
+.z-prefix svg {
+  flex: none;
+}
+.z-prefix .prefix-path,
+.z-prefix .prefix-owner {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--muted);
+}
+.z-prefix .prefix-path {
+  margin-left: auto;
+  max-width: 46%;
+  flex-shrink: 2;
+}
+.z-prefix .prefix-owner {
+  max-width: 30%;
+}
+.z-prefix .prefix-open {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: none;
 }
 .z-composer textarea {
   display: block;

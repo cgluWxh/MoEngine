@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -6,11 +7,18 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react'
-import { File, Folder, Plus, Minimize2 } from 'lucide-react'
+import { AppWindow, File, FileText, Folder, Image, Film, Plus, Minimize2 } from 'lucide-react'
 import type { ChatClient, Overview, Presentation } from './client'
 import type { Attachment } from './attachments'
 import { useQueryClient } from '@tanstack/react-query'
-import { resourceChoices, resourceQuery } from './resourceChoices'
+import { OpenResources, resourceChoices, resourceQuery } from './resourceChoices'
+
+function resourceIcon(handler?: string) {
+  if (!handler) return AppWindow
+  if (handler === 'image-viewer') return Image
+  if (handler === 'media-player') return Film
+  return FileText
+}
 
 const commands = ['/compact', '/new', '/fork', '/pwd']
 
@@ -25,6 +33,7 @@ export function usePrefixMenu(
   floating = false,
 ) {
   const cache = useQueryClient()
+  const open = useContext(OpenResources)
   const [trigger, setTrigger] = useState(-1)
   const [cursor, setCursor] = useState(-1)
   const [index, setIndex] = useState(0)
@@ -39,13 +48,14 @@ export function usePrefixMenu(
         cache.getQueryData<Presentation[]>(['lite-library']) ?? [],
         cache.getQueryData<Overview>([api.base, 'sessions']),
         term,
+        open,
       )
     : []
   const mention = floating ? undefined : /(?:^|\s)@("[^"\r\n]*|[^\s"]*)$/.exec(before)?.[1]
   const query = mention?.replace(/^"/, '')
   const slash = !floating && /^\/\w*$/.test(before) && cursor === text.length
   const items = searching
-    ? choices.map((a) => a.text)
+    ? choices.map((a) => a.title)
     : slash
       ? commands.filter((c) => c.startsWith(before))
       : query !== undefined
@@ -87,7 +97,7 @@ export function usePrefixMenu(
       setTrigger(-1)
       caret.current = trigger
       replace(text.slice(0, trigger) + text.slice(cursor))
-      attach?.(choices[i])
+      attach?.(choices[i].card)
       return
     }
     if (slash) {
@@ -158,18 +168,22 @@ export function usePrefixMenu(
           aria-label={searching ? '资源' : slash ? '命令' : '文件'}
         >
           {items.map((value, i) => {
-            const Icon = slash
-              ? value === '/new'
-                ? Plus
-                : value === '/pwd'
+            const row = choices[i]
+            const Icon = row
+              ? resourceIcon(row.handler)
+              : slash
+                ? value === '/new'
+                  ? Plus
+                  : value === '/pwd'
+                    ? Folder
+                    : Minimize2
+                : value.endsWith('/')
                   ? Folder
-                  : Minimize2
-              : value.endsWith('/')
-                ? Folder
-                : File
+                  : File
             return (
               <button
                 key={`${i}:${value}`}
+                title={row && [row.owner, row.path].filter(Boolean).join(' · ')}
                 ref={active === i ? selected : null}
                 role="option"
                 aria-selected={active === i}
@@ -180,6 +194,15 @@ export function usePrefixMenu(
               >
                 <Icon size={16} />
                 <span>{value}</span>
+                {row?.owner && <small className="prefix-owner">{row.owner}</small>}
+                {row?.detail && (
+                  <small className="prefix-path">
+                    <bdi dir="ltr">{row.detail}</bdi>
+                  </small>
+                )}
+                {row?.rank !== undefined && (
+                  <i className="prefix-open" aria-label="已打开" title="已打开" />
+                )}
                 {slash && (
                   <small>
                     {value === '/new'

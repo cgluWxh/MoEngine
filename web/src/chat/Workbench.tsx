@@ -17,6 +17,7 @@ import { useChatNotices } from '@/layout/chatNotices'
 import { toast } from '@/ui/toast'
 import { Panels } from './AppPanel'
 import { QuoteLayer, type QuoteRoute } from './AttachmentCards'
+import { OpenResources } from './resourceChoices'
 import { OpenChatFile } from './ChatFiles'
 import { client, message, type Overview, type Presentation } from './client'
 import { ManageFiles } from './Composer'
@@ -245,13 +246,15 @@ function Desk({ core, route, surface, list }: Props) {
       return deliver(d, items, works)
     })
   }, [items, overview, liveKey, single])
-  useLayoutEffect(() => {
-    const selected = [layout.focused, other(layout.focused)].flatMap((side) => {
-      const t = layout[side].selected
-      return t?.kind === 'resource' ? t.view : []
-    })
-    setSelected(selected)
-  }, [layout])
+  const selectedViews = useMemo(
+    () =>
+      [layout.focused, other(layout.focused)].flatMap((side) => {
+        const t = layout[side].selected
+        return t?.kind === 'resource' ? t.view : []
+      }),
+    [layout],
+  )
+  useLayoutEffect(() => setSelected(selectedViews), [selectedViews])
   const focusSide = useCallback(
     (side: Side) => arrange((l) => (l.focused === side ? l : { ...l, focused: side })),
     [arrange],
@@ -594,70 +597,72 @@ function Desk({ core, route, surface, list }: Props) {
           }}
         />
       )}
-      <QuoteLayer enterSends={overview.defaults.enterSends} route={quotes}>
-        <ManageFiles.Provider value={(cwd, session) => setPicker({ handler: '', cwd, session })}>
-          <OpenChatFile.Provider value={openFile}>
-            <FloatingLayer host={host}>
-              {!blank && (
-                <Panels
-                  layout={layout}
-                  single={single}
-                  overview={overview}
-                  resources={resources}
-                  chatTitle={chatTitle}
-                  askFor={askFor}
-                  pin={(t) => void pinResource(t).then(sync, (e) => toast(message(e)))}
-                  actions={{
-                    select,
-                    close,
-                    move: (t) => {
-                      arrange((l) => moveTab(l, t))
-                      if (t.kind === 'chat') pick(t.session)
-                    },
-                    expand: (side) => arrange((l) => ({ ...l, focused: side, solo: !l.solo })),
-                    related: (t, side) => {
-                      if (t.kind === 'resource') {
-                        show({ kind: 'related', resource: t.view }, side)
-                        return
-                      }
-                      const scope = workOf(t.session, overview.items)
-                      if (scope) workspace(scope, side)
-                      else show({ kind: 'apps' }, side)
-                    },
-                  }}
-                >
-                  {live.map((id) => {
-                    const side = sideOf(layout, chatTab(id))!
-                    return (
-                      <Conversation
-                        key={id}
-                        id={id}
-                        side={side}
-                        active={onScreen(layout, chatTab(id), single)}
-                        api={client}
-                        items={items}
-                        overview={overview}
-                        refresh={refresh}
-                        report={report}
-                        reveal={() => pick(id)}
-                        openFork={pick}
-                        images={images[id] ?? []}
-                        setImages={(update) =>
-                          storeImages((old) => ({
-                            ...old,
-                            [id]: typeof update === 'function' ? update(old[id] ?? []) : update,
-                          }))
+      <OpenResources.Provider value={[...new Set([...selectedViews, ...openViews])]}>
+        <QuoteLayer enterSends={overview.defaults.enterSends} route={quotes}>
+          <ManageFiles.Provider value={(cwd, session) => setPicker({ handler: '', cwd, session })}>
+            <OpenChatFile.Provider value={openFile}>
+              <FloatingLayer host={host}>
+                {!blank && (
+                  <Panels
+                    layout={layout}
+                    single={single}
+                    overview={overview}
+                    resources={resources}
+                    chatTitle={chatTitle}
+                    askFor={askFor}
+                    pin={(t) => void pinResource(t).then(sync, (e) => toast(message(e)))}
+                    actions={{
+                      select,
+                      close,
+                      move: (t) => {
+                        arrange((l) => moveTab(l, t))
+                        if (t.kind === 'chat') pick(t.session)
+                      },
+                      expand: (side) => arrange((l) => ({ ...l, focused: side, solo: !l.solo })),
+                      related: (t, side) => {
+                        if (t.kind === 'resource') {
+                          show({ kind: 'related', resource: t.view }, side)
+                          return
                         }
-                        create={create}
-                      />
-                    )
-                  })}
-                </Panels>
-              )}
-            </FloatingLayer>
-          </OpenChatFile.Provider>
-        </ManageFiles.Provider>
-      </QuoteLayer>
+                        const scope = workOf(t.session, overview.items)
+                        if (scope) workspace(scope, side)
+                        else show({ kind: 'apps' }, side)
+                      },
+                    }}
+                  >
+                    {live.map((id) => {
+                      const side = sideOf(layout, chatTab(id))!
+                      return (
+                        <Conversation
+                          key={id}
+                          id={id}
+                          side={side}
+                          active={onScreen(layout, chatTab(id), single)}
+                          api={client}
+                          items={items}
+                          overview={overview}
+                          refresh={refresh}
+                          report={report}
+                          reveal={() => pick(id)}
+                          openFork={pick}
+                          images={images[id] ?? []}
+                          setImages={(update) =>
+                            storeImages((old) => ({
+                              ...old,
+                              [id]: typeof update === 'function' ? update(old[id] ?? []) : update,
+                            }))
+                          }
+                          create={create}
+                        />
+                      )
+                    })}
+                  </Panels>
+                )}
+              </FloatingLayer>
+            </OpenChatFile.Provider>
+          </ManageFiles.Provider>
+        </QuoteLayer>
+      </OpenResources.Provider>
       {split && (
         <Divider
           width={layout.width}

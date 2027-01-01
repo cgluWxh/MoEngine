@@ -112,8 +112,8 @@ func TestStandaloneAppConfirmation(t *testing.T) {
 	h, _, home := testApp(t)
 	w := httptest.NewRecorder()
 	h.library(w, httptest.NewRequest("GET", "/api/lite/library", nil))
-	var entries []presentation
-	if json.Unmarshal(w.Body.Bytes(), &entries) != nil || len(entries) != 1 || !entries[0].Standalone || strings.Contains(w.Body.String(), home) {
+	var entries []libraryItem
+	if json.Unmarshal(w.Body.Bytes(), &entries) != nil || len(entries) != 1 || !entries[0].Standalone || entries[0].Path != home || entries[0].Root != "" {
 		t.Fatal(w.Body.String())
 	}
 	q := askRequest{Intent: entries[0].ID, Target: "topic", Topic: "third", Destination: testID, New: true, CID: cidOne, Bind: true}
@@ -183,6 +183,37 @@ func TestFirstSendCreatesMembership(t *testing.T) {
 	count(t, db, 2, `SELECT count(*) FROM workspace_sessions WHERE workspace=?`, testID)
 	if err := c.discussion(thirdID, secondID, d.About, d.Cwd, &joinRequest{}); err == nil {
 		t.Fatal("draft silently changed its work")
+	}
+}
+
+func TestLibrarySourcePaths(t *testing.T) {
+	h, _, home := testApp(t)
+	join(t, h.store.db, testID)
+	source := filepath.Join(home, "quiz.html")
+	doc := filepath.Join(home, "notes.md")
+	for _, path := range []string{source, doc} {
+		if err := os.WriteFile(path, []byte("example"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.show(testID, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	h.library(w, httptest.NewRequest("GET", "/api/lite/library", nil))
+	var entries []libraryItem
+	if err := json.Unmarshal(w.Body.Bytes(), &entries); err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]int{}
+	for _, entry := range entries {
+		if entry.Root != "" {
+			t.Fatal("exposed usage root", entry)
+		}
+		paths[entry.Path]++
+	}
+	if paths[doc] != 1 || paths[source] != 2 || paths[home] != 1 {
+		t.Fatal(paths)
 	}
 }
 

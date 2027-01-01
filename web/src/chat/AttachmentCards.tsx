@@ -482,10 +482,21 @@ export function Cards({
         {parts.map((part, i) => (
           <div className="attachment" key={i}>
             <button className="card-preview" onClick={() => open({ index: i, part })}>
-              <strong>{part.source || (part.reply ? '回复' : '引用')}</strong>
-              <span>
-                {part.kind === 'file' ? part.text.split(/[\\/]/).at(-1) : part.text.slice(0, 120)}
-              </span>
+              {part.source?.startsWith('Resource: ') ? (
+                <>
+                  <strong>资源</strong>
+                  <span>{part.source.slice('Resource: '.length)}</span>
+                </>
+              ) : (
+                <>
+                  <strong>{part.source || (part.reply ? '回复' : '引用')}</strong>
+                  <span>
+                    {part.kind === 'file'
+                      ? part.text.split(/[\\/]/).at(-1)
+                      : part.text.slice(0, 120)}
+                  </span>
+                </>
+              )}
               {part.reply && <b>→ {part.reply.slice(0, 80)}</b>}
               {part.pasted && <PasteInfo part={part} />}
               {part.app && (

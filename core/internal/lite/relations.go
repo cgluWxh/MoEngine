@@ -199,6 +199,7 @@ func (h *hosts) sessionAccess(session string) (map[string]presentation, error) {
 
 type libraryItem struct {
 	presentation
+	Path string             `json:"path,omitempty"`
 	Tool *maintenanceTarget `json:"tool,omitempty"`
 }
 
@@ -235,8 +236,17 @@ func (h *hosts) library(w http.ResponseWriter, _ *http.Request) {
 	tools := map[string]*maintenanceTarget{}
 	out := make([]libraryItem, 0, len(items))
 	for _, t := range items {
+		// The app's working directory may differ from its source location.
+		var path string
+		if !t.Unavailable {
+			if t.Handler != "" {
+				path = filepath.Join(t.Root, t.Name)
+			} else {
+				path = h.projects[t.Name].source()
+			}
+		}
 		t.Root = ""
-		row := libraryItem{presentation: t}
+		row := libraryItem{presentation: t, Path: path}
 		if name := toolName(t); name != "" {
 			target, seen := tools[name]
 			if !seen {

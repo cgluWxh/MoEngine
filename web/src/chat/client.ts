@@ -77,6 +77,7 @@ export interface History {
   window: number
 }
 export interface Presentation {
+  path?: string
   tool?: ToolTarget
   editor?: string
   open?: string

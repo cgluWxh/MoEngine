@@ -1,10 +1,12 @@
+import { createContext } from 'react'
 import type { Attachment } from './attachments'
-import type { Presentation, Overview } from './client'
+import { displayPath, type Presentation, type Overview } from './client'
 
 export function resourceQuery(before: string) {
-  return /(?:^|[\s，。！（])&([\p{L}\p{N}\p{M}_.-]*)$/u.exec(before)?.[1]
+  return /(?:^|[\s，。！（])&([\p{L}\p{N}\p{M}_.~/\\:-]*)$/u.exec(before)?.[1]
 }
 
+export const OpenResources = createContext<readonly string[]>([])
 export type Candidate = { item: Presentation; owner?: string; ownerDir?: string; search: string }
 
 // One list behind both the library and `&`: what can be chosen, most recent
@@ -21,46 +23,83 @@ export function candidates(items: Presentation[], overview?: Pick<Overview, 'ite
         item,
         owner,
         ownerDir: s?.cwd,
-        search: [item.title, item.name, owner, s?.cwd].filter(Boolean).join(' ').toLowerCase(),
+        search: [item.title, item.name, item.path, owner, s?.cwd]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase(),
       }
     })
 }
 export const matches = (c: Candidate, query: string) =>
   c.search.includes(query.trim().toLowerCase())
 
+function label(t: Presentation) {
+  const file = (t.path || t.name).split(/[\\/]/).at(-1)
+  return t.handler ? file || t.title : t.title || file || t.name
+}
+
 export function resourceCard({ item: t, owner }: Candidate): Attachment | undefined {
   if (!t.resourceId) return
   const usageId = t.handler || t.standalone ? undefined : t.resource
   return {
     source: '资源',
-    text: [
-      t.title || t.name,
-      t.name !== t.title ? t.name : '',
-      t.handler ? '文件' : usageId ? '使用来源' : '应用',
-      usageId && owner,
-      usageId?.slice(0, 6) ?? (t.handler ? t.resourceId.slice(-6) : ''),
-    ]
-      .filter(Boolean)
-      .join(' · '),
+    text: [label(t), usageId && owner].filter(Boolean).join(' · '),
     reference: { resourceId: t.resourceId, usageId, version: t.referenceVersion },
   }
 }
+
 export function resourceChoices(
   items: Presentation[],
-  overview: Pick<Overview, 'items'> | undefined,
+  overview: Pick<Overview, 'items' | 'home'> | undefined,
   query: string,
+  open: readonly string[] = [],
 ) {
-  const rows = new Map<string, Attachment>()
+  const tabs = new Map(open.map((view, i) => [view, i]))
+  const groups = new Map<string, Candidate[]>()
   for (const c of candidates(items, overview)) {
-    const card = resourceCard(c)
-    if (!card?.reference || !matches(c, query)) continue
-    const key = JSON.stringify([
-      card.reference.resourceId,
-      card.reference.usageId,
-      !!c.item.handler,
-    ])
-    if (!rows.has(key)) rows.set(key, card)
-    if (rows.size === 40) break
+    const id = c.item.resourceId
+    if (!id) continue
+    const group = groups.get(id) ?? []
+    group.push(c)
+    groups.set(id, group)
   }
-  return [...rows.values()]
+  const term = query.startsWith('~') && overview?.home ? overview.home + query.slice(1) : query
+  const rows = []
+  for (const group of groups.values()) {
+    // Search across historical work titles, but never infer a data source from them.
+    if (!group.some((c) => matches(c, term))) continue
+    const opened = group
+      .filter((c) => tabs.has(c.item.resource))
+      .sort((a, b) => tabs.get(a.item.resource)! - tabs.get(b.item.resource)!)
+    const matching = opened.filter((c) => matches(c, term))
+    const choices = opened.length
+      ? matching.length
+        ? matching
+        : opened
+      : [group.find((c) => c.item.standalone) ?? group.find((c) => c.item.handler)]
+    const seen = new Set<string>()
+    for (const c of choices) {
+      if (!c) continue
+      const card = resourceCard(c)
+      if (!card?.reference) continue
+      const key = card.reference.usageId ?? 'generic'
+      if (seen.has(key)) continue
+      seen.add(key)
+      const t = c.item
+      const path = t.path || ''
+      const dir = t.handler ? path.replace(/[\\/][^\\/]+$/, '') : path
+      const detail = dir && overview?.home ? displayPath(dir, overview.home) : dir
+      const owner = opened.length > 1 && card.reference.usageId ? c.owner || c.ownerDir : undefined
+      rows.push({
+        card,
+        title: label(t),
+        detail,
+        owner,
+        path,
+        handler: t.handler,
+        rank: tabs.get(t.resource),
+      })
+    }
+  }
+  return rows.sort((a, b) => (a.rank ?? open.length) - (b.rank ?? open.length)).slice(0, 40)
 }
