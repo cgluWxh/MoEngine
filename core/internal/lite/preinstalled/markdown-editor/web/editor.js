@@ -13,6 +13,8 @@ const scroller = el('scroll')
 const key = 'moe.reading:' + file?.path
 
 let crepe, view, saved, source, version, shared, request
+let blocks,
+  draws = 0
 let bom = '',
   newline = '\n',
   mixed = false
@@ -114,6 +116,7 @@ async function create(text) {
   await crepe.create()
   el('loading').hidden = true
   view = crepe.editor.ctx.get(editorViewCtx)
+  blocks = view.props.nodeViews
   saved = view.state.doc
   // Crepe's own listener is debounced; Ctrl+S can follow the last key at once.
   view.setProps({
@@ -148,19 +151,25 @@ function update() {
 el('mode').onclick = () => {
   if (dirty && !confirm('放弃尚未保存的文件修改？')) return
   release()
+  const place = position.capture(scroller)
   if (dirty) {
-    const place = position.capture(scroller)
     crepe.editor.action(replaceAll(toDollars(source), true))
     saved = view.state.doc
-    release = position.restore(scroller, place)
   }
   editing = !editing
   crepe.setReadonly(!editing)
+  redraw()
   el('document').toggleAttribute('data-reading', !editing)
   if (!editing) conflict = false
   el('error').textContent = ''
   update()
+  release = position.restore(scroller, place)
   if (!editing) void check()
+}
+// List markers, code blocks and images note whether they are editable only when
+// drawn. A changed nodeViews table makes ProseMirror draw them all again.
+function redraw() {
+  view.setProps({ nodeViews: { ...blocks, [`redraw${++draws}`]: () => null } })
 }
 el('reload').onclick = () => check(true)
 el('save').onclick = save
