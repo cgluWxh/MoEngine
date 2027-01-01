@@ -923,6 +923,25 @@
   pointer-events: auto;
   box-shadow: 0 2px 10px #0002;
 }
+/* Animate only the incoming surface; scroll anchoring sees the final height immediately. */
+@media (prefers-reduced-motion: no-preference) {
+  .conversation .compose-area > .z-composer,
+  .composer-dock {
+    transition:
+      opacity 120ms ease-out,
+      translate 150ms ease-out;
+  }
+  @starting-style {
+    .conversation .compose-area > .z-composer {
+      opacity: 0.55;
+      translate: 0 6px;
+    }
+    .composer-dock {
+      opacity: 0.5;
+      translate: 0 -3px;
+    }
+  }
+}
 .composer-dock [data-draft]::after {
   content: '';
   position: absolute;
