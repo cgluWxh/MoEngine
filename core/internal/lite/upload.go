@@ -113,7 +113,14 @@ func (m metadata) attachment(w http.ResponseWriter, r *http.Request) {
 	if validID.MatchString(filepath.Base(base)) && filepath.Dir(base) == filepath.Join(m.home, ".moe", "attachments") {
 		// Older messages point into ~/.moe/attachments/<session>/<random>/.
 		rel = filepath.Base(base) + "/" + rel
-		base = filepath.Dir(base)
+		// Windows may return an 8.3 spelling of the home directory. Resolve
+		// only that trusted prefix; openLocal still checks .moe and attachments.
+		home, err := filepath.EvalSymlinks(m.home)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		base = filepath.Join(home, ".moe", "attachments")
 	} else if current, err := m.uploadRoot(false); err != nil || current != base {
 		http.NotFound(w, r)
 		return

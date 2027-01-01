@@ -72,7 +72,7 @@ func Check() error {
 	if current() == Bash || !lostQuotes(commandLine()) {
 		return nil
 	}
-	return errors.New(`this PowerShell version removed double quotes from an argument, so nothing was run. Write \" for each double quote inside it, e.g. --state '{\"page\":5}'. For longer text pass - and pipe it in:
+	return errors.New(`this PowerShell version removed double quotes from an argument, so nothing was run. Write \" for each double quote inside it, e.g. --state '{\"page\":5}'. For values containing spaces or longer text, pass - and pipe it in:
 ` + utf8Pipe + `
 @'
 {"page":5}

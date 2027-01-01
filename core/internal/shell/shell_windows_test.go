@@ -35,7 +35,9 @@ func TestRealShells(t *testing.T) {
 		{"pwsh.exe", `& $env:MOE_CLI '` + json + `'`, "1 " + json + " <nil>"},
 		{"pwsh.exe", pipe, "1 " + json + " <nil>"},
 		{"powershell.exe", `& $env:MOE_CLI '` + json + `'`, "2 refused"},
-		{"powershell.exe", `& $env:MOE_CLI '` + strings.ReplaceAll(json, `"`, `\"`) + `'`, "2 " + json + " <nil>"},
+		// 5.1 can split even escaped JSON at spaces. Test the short form
+		// separately and pass the full Chinese search phrase through stdin.
+		{"powershell.exe", `& $env:MOE_CLI '{\"find\":\"积分\"}'`, `2 {"find":"积分"} <nil>`},
 		{"powershell.exe", utf8Pipe + "\n" + pipe, "2 " + json + " <nil>"},
 	} {
 		path, err := exec.LookPath(c.shell)
