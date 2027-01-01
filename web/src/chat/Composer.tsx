@@ -42,8 +42,12 @@ export async function uploadFile(
     },
   )
   if (!response.ok) throw new Error(`上传失败：${file.name} (${response.status})`)
-  const { path } = await response.json()
-  return { kind: 'file', source: `文件 · ${file.name}`, text: `本地附件：${path}` }
+  const { path, temporary } = await response.json()
+  return {
+    kind: 'file',
+    source: `文件 · ${file.name}`,
+    text: `${temporary ? '临时附件' : '本地附件'}：${path}`,
+  }
 }
 type Props = {
   session?: string

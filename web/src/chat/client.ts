@@ -45,6 +45,7 @@ export interface Draft {
 }
 export interface Prompt {
   invitation?: import('./shared').Invitation
+  referenceInvitations?: import('./shared').Invitation[]
   maintenance?: ToolTarget
   discussionOf?: string
   about?: string

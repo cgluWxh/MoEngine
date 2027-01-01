@@ -21,6 +21,7 @@ type askRequest struct {
 	Invitation                                        *testInvitation
 	Tool                                              *maintenanceTarget
 	References                                        []resourceTarget
+	ReferenceInvitations                              []testInvitation
 	frozen                                            []frozenReference
 	Page                                              string
 	States                                            []stateSnapshot
@@ -185,6 +186,11 @@ func (c *chat) ask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		q.Quotes = strings.TrimSpace(referenceBlocks(q.frozen) + "\n\n" + q.Quotes)
+	}
+	q.States, err = h.inviteReferences(q.Page, q.frozen, q.ReferenceInvitations, q.States)
+	if err != nil {
+		commandError(w, err.Error(), 409)
+		return
 	}
 	p := agent.Prompt{Page: q.Page, CID: q.CID, Model: q.Model, Effort: q.Effort, Images: q.Images, Text: strings.TrimSpace(q.Message)}
 	if p.Text == "" && (q.Context != "" || q.Quotes != "") {

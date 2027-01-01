@@ -118,23 +118,24 @@ type grant struct {
 	cancel             context.CancelFunc
 }
 type hosts struct {
-	watches      documentWatches
-	states       *stateRouter
-	directed     map[string]string // resource -> latest directed invitation, no browser identity
-	bridge       *hosted
-	username     string
-	store        metadata
-	stores       *moeapi.Stores
-	api          *moeapi.Handler
-	console      *loginGate
-	fileInstance string
-	secret       string
-	mu           sync.Mutex
-	projects     map[string]project
-	grants       map[string]*grant
-	workspace    func(string) string
-	turn         func(string) (page, turn string)
-	revision     uint64
+	watches       documentWatches
+	states        *stateRouter
+	directed      map[string]string // resource -> latest directed invitation, no browser identity
+	bridge        *hosted
+	username      string
+	store         metadata
+	stores        *moeapi.Stores
+	api           *moeapi.Handler
+	console       *loginGate
+	fileInstance  string
+	secret        string
+	mu            sync.Mutex
+	projects      map[string]project
+	grants        map[string]*grant
+	workspace     func(string) string
+	conversations func(string, string) (string, error)
+	turn          func(string) (page, turn string)
+	revision      uint64
 }
 
 func newHosts(m metadata, gate *loginGate, mux *http.ServeMux, stores *moeapi.Stores) *hosts {

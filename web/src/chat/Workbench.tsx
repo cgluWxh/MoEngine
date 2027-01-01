@@ -400,6 +400,10 @@ function Desk({ core, route, surface, list }: Props) {
     function receive(e: MessageEvent) {
       if (e.source !== parent || e.origin !== core) return
       const m = e.data
+      if (m?.type === 'moe.autoCollapse' && typeof m.value === 'boolean') {
+        storage.autoCollapse = m.value
+        return
+      }
       if (m?.type === 'moe.defaults' && e.ports[0]) {
         const reply = e.ports[0]
         void client.saveDefaults(m.defaults).then(
@@ -430,7 +434,7 @@ function Desk({ core, route, surface, list }: Props) {
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [core, items, resources, sync, refresh])
+  }, [core, items, resources, sync, refresh, storage])
   useLayoutEffect(() => {
     document
       .querySelectorAll('.panel-tabs .current')

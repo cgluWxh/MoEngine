@@ -1,6 +1,7 @@
 export type ResourceTarget = { resourceId: string; usageId?: string; version?: string }
 export type Attachment = {
   reference?: ResourceTarget
+  live?: import('./shared').TestCard // Exact selection only; no grant token or snapshot in drafts.
   text: string
   source?: string
   reply?: string
@@ -113,10 +114,31 @@ function displaySource(source: string) {
     .replace(/^Selection \((.+?)\): (.*)$/, '来自《$2》 · $1')
     .replace(/^Selection: (.*)$/, '来自《$1》')
 }
+const temporaryHint =
+  'Temporary attachment (copy to the working directory only if needed for lasting use): '
+
+export function uploadedFile(a: Attachment) {
+  if (a.kind !== 'file') return
+  const match = /^(临时|本地)附件：([^\r\n]+)$/.exec(a.text)
+  if (!match) return
+  const path = match[2]
+  const temporary = match[1] === '临时'
+  if (!temporary && !/[\\/]\.moe[\\/]attachments[\\/]/.test(path)) return
+  return {
+    path,
+    temporary,
+    name: path.split(/[\\/]/).at(-1)!,
+    url: `/api/chat/download/attachment?path=${encodeURIComponent(path)}`,
+    image: /\.(png|jpe?g|webp|gif|bmp)$/i.test(path),
+  }
+}
+
 export function serialize(parts: Attachment[], body: string) {
   const blocks = parts.map((a) => {
     const source = a.source && promptSource(a.source)
     const title = source ? `[${source}]\n` : ''
+    const file = uploadedFile(a)
+    if (title && file?.temporary) return title + temporaryHint + file.path
     if (a.kind === 'file' && title && /^本地附件：[^\r\n]+$/.test(a.text))
       return title + a.text.replace(/^本地附件：/, 'Local attachment: ')
     return title + lines(a.text, '> ') + (a.reply ? '\n' + lines(a.reply, '→ ') : '')
@@ -153,6 +175,9 @@ export function parseMessage(text: string): { parts: Attachment[]; body: string 
       } catch {
         return fallback
       }
+    } else if (source && rows[i]?.startsWith(temporaryHint)) {
+      a.text = '临时附件：' + rows[i++].slice(temporaryHint.length)
+      a.kind = 'file'
     } else if (source && /^(Local attachment: |本地附件：)/.test(rows[i] ?? '')) {
       a.text = rows[i++].replace(/^Local attachment: /, '本地附件：')
       a.kind = 'file'

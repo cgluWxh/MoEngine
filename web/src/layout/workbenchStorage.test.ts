@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { handleStorage, openStorage } from './workbenchStorage'
+import { handleStorage, openStorage, setAutoCollapse } from './workbenchStorage'
 
 const viewer = '1234567890abcdef12'
 const layout = 'moe.workbench.layout.v1:' + viewer
@@ -33,6 +33,29 @@ function connect(node: string, top: ReturnType<typeof storage>) {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+test('collapse defaults on at all widths, and a hosted desk reads the top preference', async () => {
+  vi.stubGlobal('localStorage', storage())
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  const desk = await openStorage(viewer)
+  expect(desk.autoCollapse).toBe(true)
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  expect(desk.autoCollapse).toBe(true)
+  localStorage.setItem('moe.workbench.autoCollapse', 'false')
+  expect(desk.autoCollapse).toBe(false)
+  localStorage.removeItem('moe.workbench.autoCollapse')
+  const top = storage()
+  top.setItem('moe.workbench.autoCollapse', 'true')
+  connect('one', top)
+  const remote = await openStorage(viewer, core)
+  expect(remote.autoCollapse).toBe(true)
+  remote.autoCollapse = false
+  expect(remote.autoCollapse).toBe(false)
+  expect(localStorage.length).toBe(0)
+  setAutoCollapse(true)
+  expect(desk.autoCollapse).toBe(true)
+  expect(localStorage.getItem('moe.workbench.autoCollapse')).toBe('true')
 })
 
 test('standalone migration keeps read markers including zero and unrelated keys', async () => {

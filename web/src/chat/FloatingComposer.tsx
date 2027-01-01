@@ -10,8 +10,12 @@ import {
   type ReactNode,
 } from 'react'
 import { TestCards } from './TestCard'
+import { useQueryClient } from '@tanstack/react-query'
+import { accessible } from './relations'
 import {
   captureTest,
+  prepareReferenceInvitations,
+  confirmReferenceInvitations,
   prepareTest,
   revokeTest,
   type Invitation,
@@ -307,6 +311,7 @@ function FloatingComposer({
   host,
   finish,
 }: Omit<Pending, 'reply'> & { finish: (s: Receipt) => void }) {
+  const cache = useQueryClient()
   const repair = request.target === 'repair'
   const [scene, setScene] = useState(() => (repair ? captureTest(panel) : undefined))
   const { dialog, handle } = useWindowPosition()
@@ -406,6 +411,7 @@ function FloatingComposer({
     send(true)
     fail('')
     let invitation: Invitation | undefined
+    let referenceInvitations: Invitation[] = []
     let quotes: string
     try {
       const materials = await prepareParts(
@@ -422,7 +428,19 @@ function FloatingComposer({
           text: test.snapshot.json,
         })
       quotes = serialize(materials, '').replace(/\n\n---$/, '')
+      const allowed = accessible(
+        target,
+        host.overview.items,
+        cache.getQueryData<Presentation[]>(['lite-library']) ?? [],
+      )
+      referenceInvitations = await prepareReferenceInvitations(
+        target,
+        visibleParts,
+        allowed,
+        invitation,
+      )
     } catch (e) {
+      if (invitation) revokeTest(invitation.token)
       // No message was submitted, so retrying the upload is safe.
       lock.current = false
       fail(message(e))
@@ -434,7 +452,11 @@ function FloatingComposer({
         ...route,
         cid: ids.cid,
         page: page(),
-        states: shared ? [shared] : [],
+        states:
+          shared && !referenceInvitations.some((i) => i.state.instance === shared.instance)
+            ? [shared]
+            : [],
+        referenceInvitations,
         invitation,
         destination: target,
         new: fresh,
@@ -450,10 +472,12 @@ function FloatingComposer({
     } catch (e) {
       fail(message(e))
       if (invitation) revokeTest(invitation.token)
+      for (const i of referenceInvitations) revokeTest(i.token)
       setUnknown(true)
       send(false)
       return
     }
+    confirmReferenceInvitations(referenceInvitations)
     if (shared) consume(target, [shared])
     finish('accepted')
     host.refresh()

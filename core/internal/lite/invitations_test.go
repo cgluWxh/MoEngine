@@ -7,6 +7,27 @@ import (
 	"testing"
 )
 
+func TestReferenceInvitation(t *testing.T) {
+	h, p, _ := testApp(t)
+	c := pausedChat(t, h, testID)
+	defer c.index.close()
+	id, err := h.projectResource(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := maintenanceTarget{Project: p.id(), Version: referenceVersion(p, presentation{}), Intent: "app:" + p.id()}
+	card := testInvitation{Tool: tool, Token: thirdID, State: stateSnapshot{Page: secondID, Instance: testID, Document: thirdID, Resource: tool.Intent, JSON: `{"x":1}`, Writable: true}}
+	body := map[string]any{"page": secondID, "referenceInvitations": []testInvitation{card}}
+	c.testSend(t, testID, cidOne, body, 409)
+	body["references"] = []resourceTarget{{ResourceID: id, Version: tool.Version}}
+	c.testSend(t, testID, cidOne, body, 204)
+	if h.invitationContext(testID, secondID) == "" || h.invitationContext(thirdID, secondID) != "" || h.invitationContext(testID, testID) != "" {
+		t.Fatal("incorrect invitation scope")
+	}
+	count(t, h.store.db, 0, "SELECT count(*) FROM workspace_resources")
+	count(t, h.store.db, 0, "SELECT count(*) FROM maintenance")
+}
+
 func TestInvitationIsExactAndRevocable(t *testing.T) {
 	home := canonicalTempDir(t)
 	db, err := openDB(home + "/lite.db")

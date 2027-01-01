@@ -899,6 +899,44 @@
   overflow-wrap: break-word;
   max-width: min(24em, 65vw);
 }
+.conversation[data-collapsed] .compose-area > .z-composer {
+  display: none;
+}
+.conversation[data-collapsed] .compose-area {
+  padding-block: 0;
+}
+.conversation[data-collapsed] .messages > .z-column {
+  padding-bottom: calc(72px + env(safe-area-inset-bottom));
+}
+.composer-dock {
+  position: absolute;
+  inset-inline: 0;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 11px 11px;
+  gap: 6px;
+  pointer-events: none;
+}
+.composer-dock button {
+  position: relative;
+  pointer-events: auto;
+  box-shadow: 0 2px 10px #0002;
+}
+.composer-dock [data-draft]::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--brand);
+  border: 2px solid var(--surface);
+}
+.conversation[data-collapsed] .compose-area:has(> :not(.z-composer)) {
+  padding-bottom: 64px;
+}
 .compose-area {
   padding: 8px 0 max(10px, env(safe-area-inset-bottom));
   flex-shrink: 0;
@@ -1307,11 +1345,17 @@
     flex: 0 0 100%;
     padding-inline: 6px;
   }
+  .conversation .z-controls .moe-select {
+    min-width: 0;
+  }
   .z-controls:has(.compose-note) {
     flex-wrap: wrap;
   }
   .zergit .z-controls .moe-select {
     padding: 6px 2px;
+  }
+  .composer-dock {
+    bottom: 4px;
   }
   .compose-area {
     padding-bottom: 4px;

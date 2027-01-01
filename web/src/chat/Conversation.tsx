@@ -1,5 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Square, X } from 'lucide-react'
+import { ChevronDown, Pencil, Square, X } from 'lucide-react'
+import { flushSync } from 'react-dom'
+import { useWorkbenchStorage } from '@/layout/workbenchStorage'
 import type { ComposerHost } from './FloatingComposer'
 import { type Block, type ChatClient, type Overview, message, pathTail } from './client'
 import { agentOf, inference, newAgent } from './agents'
@@ -8,7 +10,15 @@ import { DirectoryPicker } from './DirectoryPicker'
 import { Composer, uploadFile } from './Composer'
 import { Questions } from './Questions'
 import { TestCards } from './TestCard'
-import { useTests, prepareTest, revokeTest, setTest } from './shared'
+import {
+  useTests,
+  prepareTest,
+  revokeTest,
+  setTest,
+  prepareReferenceInvitations,
+  confirmReferenceInvitations,
+  type Invitation,
+} from './shared'
 import { StateCards } from './StateCards'
 import { consume, readResources, stateBaseline, useStates, type Snapshot } from './shared'
 import { accessible } from './relations'
@@ -78,6 +88,19 @@ export function Conversation({
   const { card, active: grants } = useTests(id)
   const allowed = useMemo(() => accessible(id, overview.items, items), [id, overview.items, items])
   const liveStates = useStates(id, allowed)
+  const storage = useWorkbenchStorage()
+  const area = useRef<HTMLDivElement>(null)
+  const [collapsed, collapse] = useState(false)
+  // Explicit materials wake this composer. Passive state updates never do.
+  useLayoutEffect(() => {
+    if (parts.length || images.length || card) collapse(false)
+  }, [parts, images.length, card])
+  function expand() {
+    flushSync(() => collapse(false))
+    area.current
+      ?.querySelector<HTMLTextAreaElement>('.z-composer > textarea')
+      ?.focus({ preventScroll: true })
+  }
   const fixed = history?.session.cwd || run?.session.cwd
   const cwd = fixed || draft?.cwd || overview.directory
   const queue = run?.queue ?? []
@@ -128,6 +151,7 @@ export function Conversation({
       return
     }
     let token: string | undefined
+    let referenceInvitations: Invitation[] = []
     const compact = value.trimEnd() === '/compact'
     setSending(true)
     fail('')
@@ -153,10 +177,13 @@ export function Conversation({
           )
       const { invitation, snapshot: scene } = await prepareTest(id, compact ? undefined : card)
       token = invitation?.token
+      if (!compact)
+        referenceInvitations = await prepareReferenceInvitations(id, parts, allowed, invitation)
       if (scene) materials.push({ source: 'Test snapshot: ' + scene.title, text: scene.json })
       const text = compact ? '/compact' : serialize(materials, value)
       const key = JSON.stringify([
         invitation?.state.instance,
+        referenceInvitations.map(({ state }) => [state.instance, state.version]),
         references,
         id,
         text,
@@ -177,6 +204,7 @@ export function Conversation({
           cid: attempt.current.cid,
           states,
           references,
+          referenceInvitations,
           hasAttachments: materials.length > 0,
           discussionOf: draft.discussionOf,
           about: draft.about,
@@ -186,6 +214,8 @@ export function Conversation({
         cwd,
       )
       token = undefined
+      confirmReferenceInvitations(referenceInvitations)
+      referenceInvitations = []
       if (!compact) setTest(id)
       setSent((n) => n + 1)
       consume(id, states)
@@ -206,6 +236,7 @@ export function Conversation({
       refresh()
     } catch (e) {
       if (token) revokeTest(token)
+      for (const i of referenceInvitations) revokeTest(i.token)
       fail('未确认发送：' + message(e))
     } finally {
       setSending(false)
@@ -247,15 +278,37 @@ export function Conversation({
       snapshot?.workspaceRevision,
     ],
   )
+  const stop = run?.id && (
+    <button
+      className="z-stop"
+      title="停止当前任务"
+      disabled={run.stopping}
+      onClick={() => control('stop', run.id)}
+    >
+      <Square fill="currentColor" size={14} />
+    </button>
+  )
   return (
     <section
       className="conversation"
+      data-collapsed={collapsed || undefined}
       data-session={id}
       data-side={side}
       data-off={!onScreen || undefined}
       inert={!onScreen}
     >
       <Messages
+        collapsed={collapsed}
+        onBottom={() => collapse(false)}
+        onReadBack={() => {
+          if (
+            !collapsed &&
+            !sending &&
+            storage.autoCollapse &&
+            !area.current?.querySelector('textarea:focus,input:focus,[aria-expanded="true"]')
+          )
+            collapse(true)
+        }}
         id={id}
         sent={sent}
         items={page?.items ?? []}
@@ -266,7 +319,7 @@ export function Conversation({
         started={active ? snapshot?.started : undefined}
         ready={!!history}
       />
-      <div className="compose-area z-column">
+      <div ref={area} className="compose-area z-column">
         {active?.asks && (
           <Questions
             asks={active.asks}
@@ -383,19 +436,27 @@ export function Conversation({
               {(used / 1000).toFixed(used < 10000 ? 1 : 0)}k{win ? `/${win / 1000}k` : ''}
             </small>
           )}
-          {run?.id && (
-            <button
-              className="z-stop"
-              title="停止当前任务"
-              disabled={run.stopping}
-              onClick={() => control('stop', run.id)}
-            >
-              <Square fill="currentColor" size={14} />
-            </button>
-          )}
+          {stop}
+          <button title="收起输入框" aria-label="收起输入框" onClick={() => collapse(true)}>
+            <ChevronDown size={18} />
+          </button>
         </Composer>
         {offline && <small role="status">正在重新连接…</small>}
       </div>
+      {collapsed && (
+        <div className="composer-dock z-column">
+          {stop}
+          <button
+            className="z-send"
+            data-draft={!!(draft?.text || parts.length || images.length || card) || undefined}
+            title="展开输入框"
+            aria-label="展开输入框"
+            onClick={expand}
+          >
+            <Pencil size={17} />
+          </button>
+        </div>
+      )}
     </section>
   )
 }

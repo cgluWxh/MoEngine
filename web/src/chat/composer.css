@@ -88,10 +88,13 @@
   padding-left: 1.4em;
   list-style: disc;
 }
+.attachment:has(.upload-thumbnail),
 .attachment.photo {
   width: 88px;
   height: 80px;
 }
+.zergit .attachment .upload-thumbnail,
+.zergit .attachment .upload-thumbnail img,
 .zergit .photo button:first-child,
 .zergit .attachment.photo img {
   padding: 0;

@@ -97,7 +97,7 @@ Workspace
   moe state set <ref> '<json>'    adjust supported state (- reads JSON from stdin, also for show --state)
   moe js <ref> [javascript]       run in a live workspace app (default: stdin)
   moe describe <path|app|resourceId> [text|--stdin]   read or write a resource description (UTF-8, 16 KiB; '' clears)
-  moe context [--session UUID]    inspect workspace resources and live state on the sending page
+  moe context [--session UUID]    list workspace conversations, resources and live state on the sending page
   moe unhost <app>                remove a project from Lite without deleting data
   moe preinstalled diff <name> [--stat] [--base DIR]  show local changes to a preinstalled app
   moe guide [topic]               start with moe guide lite for shared work

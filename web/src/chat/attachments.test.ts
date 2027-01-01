@@ -83,6 +83,22 @@ test('app selection labels survive the prompt format', () => {
     expect(parseMessage(text).parts).toEqual([{ text: 'quoted', source }])
   }
 })
+test('temporary uploads keep the copy hint outside the file path and draft', () => {
+  const parts = [
+    {
+      source: '文件 · 图 1.png',
+      kind: 'file' as const,
+      text: '临时附件：/tmp/moe-attachments-123/abc/图 1.png',
+    },
+    { text: '引用' },
+  ]
+  const text = serialize(draftParts(pack(parts)), '看看')
+  expect(text).toContain(
+    'Temporary attachment (copy to the working directory only if needed for lasting use): /tmp/moe-attachments-123/abc/图 1.png',
+  )
+  expect(parseMessage(text)).toEqual({ parts, body: '看看' })
+})
+
 test('uploaded paths survive mixed quotes and drafts', () => {
   const parts = [
     {

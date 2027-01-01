@@ -90,6 +90,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	gateway.states = c.states
 	c.notices.bridge = gateway.bridge
 	gateway.turn = c.currentTurn
+	gateway.conversations = c.contextConversations
 	gateway.workspace = func(id string) string {
 		if cwd := c.sessionDir(id); cwd != "" {
 			return cwd
@@ -110,6 +111,7 @@ func routes(ctx context.Context, mux *http.ServeMux, db *sql.DB, home string, ga
 	mux.HandleFunc("GET /api/chat/download/{id}", c.download)
 	mux.HandleFunc("GET /api/chat/events/{id}", c.events)
 	mux.HandleFunc("POST /api/chat/upload/{id}", m.upload)
+	mux.HandleFunc("GET /api/chat/download/attachment", m.attachment)
 	mux.HandleFunc("POST /api/chat/send/{id}", c.send)
 	mux.HandleFunc("POST /api/chat/fork/{id}", c.fork)
 	mux.HandleFunc("PATCH /api/chat/title/{id}", c.rename)
@@ -450,15 +452,16 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	var q struct {
 		agent.Prompt
-		Agent          string // Only a conversation without history can choose.
-		States         []stateSnapshot
-		References     []resourceTarget
-		HasAttachments bool
-		DiscussionOf   string // Existing conversation whose work this joins.
-		About          string // Resource this discussion was opened from.
-		Maintenance    *maintenanceTarget
-		Invitation     *testInvitation
-		Page, Cwd      string
+		Agent                string // Only a conversation without history can choose.
+		States               []stateSnapshot
+		References           []resourceTarget
+		ReferenceInvitations []testInvitation
+		HasAttachments       bool
+		DiscussionOf         string // Existing conversation whose work this joins.
+		About                string // Resource this discussion was opened from.
+		Maintenance          *maintenanceTarget
+		Invitation           *testInvitation
+		Page, Cwd            string
 	}
 	if !decode(w, req, &q) {
 		return
@@ -498,6 +501,10 @@ func (c *chat) send(w http.ResponseWriter, req *http.Request) {
 			q.States = append(q.States, a)
 		}
 		refs, err := c.hosts.freezeReferences(q.References)
+		if err != nil {
+			return err
+		}
+		q.States, err = c.hosts.inviteReferences(q.Page, refs, q.ReferenceInvitations, q.States)
 		if err != nil {
 			return err
 		}

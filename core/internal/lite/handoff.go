@@ -1,6 +1,7 @@
 package lite
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -81,6 +82,44 @@ func (h *hosts) handoff(p project, kind, cwd string) (string, error) {
 	}
 	return text, nil
 }
+
+// Resolve provider metadata only for siblings, outside the workspace lock.
+func (c *chat) contextConversations(session, cwd string) (string, error) {
+	rows, err := c.db.Query(`SELECT session,title,cwd FROM workspace_sessions WHERE workspace=(SELECT workspace FROM workspace_sessions WHERE session=?) AND session<>? ORDER BY created,session`, session, session)
+	if err != nil {
+		return "", err
+	}
+	type member struct{ id, title, dir string }
+	var members []member
+	for rows.Next() {
+		var m member
+		if err := rows.Scan(&m.id, &m.title, &m.dir); err != nil {
+			rows.Close()
+			return "", err
+		}
+		members = append(members, m)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	for _, m := range members {
+		s := c.index.Find(m.id)
+		title := cmp.Or(s.CustomTitle, m.title, s.Title, "Untitled")
+		fmt.Fprintf(&out, "\nConversation: %s | session=%s", strings.Join(strings.Fields(title), " "), m.id)
+		if s.Agent != "" {
+			fmt.Fprintf(&out, " | agent=%s", s.Agent)
+		}
+		if s.Native != "" {
+			fmt.Fprintf(&out, " | native=%s", s.Native)
+		}
+		if m.dir != "" && m.dir != cwd {
+			fmt.Fprintf(&out, " | cwd=%q", m.dir)
+		}
+	}
+	return out.String(), nil
+}
+
 func (h *hosts) contextCommand(w http.ResponseWriter, r *http.Request) {
 	var q struct{ Session, Page string }
 	if !decode(w, r, &q) {
@@ -100,6 +139,14 @@ func (h *hosts) contextCommand(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		commandError(w, err.Error(), 500)
 		return
+	}
+	if h.conversations != nil {
+		lines, err := h.conversations(q.Session, cwd)
+		if err != nil {
+			commandError(w, err.Error(), 500)
+			return
+		}
+		out.WriteString(lines)
 	}
 	out.WriteString(h.invitationContext(q.Session, q.Page))
 	live := h.liveContext(r.Context(), q.Session, q.Page, resources, nil)

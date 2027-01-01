@@ -2,6 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import {
   captureTest,
   prepareTest,
+  prepareReferenceInvitations,
+  confirmReferenceInvitations,
   revokeTest,
   executeScript,
   useTests,
@@ -179,6 +181,18 @@ test('test invitations cannot follow another tab, session, or replacement', asyn
   }
   const a = open('a')
   const b = open('b')
+  const parts = [a, b].map(({ card }) => ({
+    text: card.title,
+    reference: { resourceId: card.resource },
+    live: card,
+  }))
+  const invite = () => prepareReferenceInvitations('chat', parts, new Set(['b']))
+  const first = await invite()
+  expect(first.map((i) => i.state.resource)).toEqual(['a'])
+  const next = await invite()
+  confirmReferenceInvitations(next)
+  expect(useTests('chat').active.map(([token]) => token)).toEqual([next[0].token])
+  revokeTest(next[0].token)
   expect(await prepareTest('dev', a.card)).toEqual({})
   const { invitation } = await prepareTest('dev', { ...a.card, control: true })
   expect(invitation?.state.resource).toBe('a')
@@ -210,6 +224,8 @@ test('test invitations cannot follow another tab, session, or replacement', asyn
   cleanups.pop()!()
   cleanups.pop()!()
   open('a')
+  await expect(invite()).rejects.toThrow('重新引用')
+  expect(useTests('chat').active).toHaveLength(0)
   await expect(prepareTest('dev', { ...a.card, control: true })).rejects.toThrow('关闭或刷新')
 })
 function mount(id: string, reloaded = false) {

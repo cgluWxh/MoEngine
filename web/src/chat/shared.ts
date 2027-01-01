@@ -467,7 +467,10 @@ export type TestCard = {
   readable: boolean
 }
 export type Invitation = { token: string; tool: ToolTarget; state: Snapshot }
-const grants = new Map<string, { frame: Frame; session: string; until: number }>()
+const grants = new Map<
+  string,
+  { frame: Frame; session: string; until: number; reference: boolean }
+>()
 const tests = new Map<string, TestCard>()
 export function captureTest(panel: Presentation) {
   const f = Array.from(frames.values()).find(
@@ -511,6 +514,7 @@ function permitted(token: string | undefined, session: string | undefined, f: Fr
 export async function prepareTest(
   session: string,
   card?: TestCard,
+  reference = false,
 ): Promise<{ invitation?: Invitation; snapshot?: Snapshot }> {
   if (!card || (!card.control && !card.readable)) return {}
   const f = frames.get(card.instance)
@@ -529,11 +533,53 @@ export async function prepareTest(
       },
     }
   const token = crypto.randomUUID()
-  grants.set(token, { frame: f, session, until: Date.now() + 1800000 })
+  grants.set(token, { frame: f, session, until: Date.now() + 1800000, reference })
   setTimeout(() => revokeTest(token), 1800000)
   emit()
   return { invitation: { token, tool: card.tool, state } }
 }
+// Only a deliberate & pick carries a captured page. Never look up a new
+// instance by file name or resource when a draft is restored or a tab reloads.
+export async function prepareReferenceInvitations(
+  session: string,
+  parts: readonly import('./attachments').Attachment[],
+  allowed: ReadonlySet<string>,
+  test?: Invitation,
+) {
+  const cards = parts.flatMap((a) =>
+    a.reference &&
+    a.live &&
+    !allowed.has(a.live.resource) &&
+    a.live.instance !== test?.state.instance
+      ? [a.live]
+      : [],
+  )
+  const results = await Promise.allSettled(
+    cards.map((card) => prepareTest(session, { ...card, control: true }, true)),
+  )
+  const invitations = results.flatMap((r) =>
+    r.status === 'fulfilled' && r.value.invitation ? [r.value.invitation] : [],
+  )
+  if (results.some((r) => r.status === 'rejected')) {
+    for (const i of invitations) revokeTest(i.token)
+    throw Error('引用的页面已关闭、刷新或无法读取，请移除卡片后重新引用')
+  }
+  return invitations
+}
+
+// Keep the previous grant until the new message is accepted. A single revoke
+// must then suffice even if the same tab was referenced several times.
+export function confirmReferenceInvitations(invitations: Invitation[]) {
+  for (const i of invitations) {
+    const next = grants.get(i.token)
+    if (!next) continue
+    for (const [token, old] of grants) {
+      if (old !== next && old.reference && old.frame === next.frame && old.session === next.session)
+        revokeTest(token)
+    }
+  }
+}
+
 export async function executeScript(m: {
   invitation?: string
   session?: string

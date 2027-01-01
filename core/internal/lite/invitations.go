@@ -26,15 +26,70 @@ type testInvitation struct {
 	State stateSnapshot
 }
 
-// Runtime permission is attached only to a validated, explicit test card.
-// A normal state snapshot cannot populate instanceRef.invitation.
+// Normal snapshots cannot populate instanceRef.invitation. Both test cards and
+// explicit live references must identify exactly the page and opener selected.
+func (h *hosts) checkPage(page string, card *testInvitation) (project, presentation, error) {
+	a := card.State
+	invalid := errors.New("页面已变化，请重新选择")
+	if !validID.MatchString(card.Token) || !validID.MatchString(page) || a.Page != page || !validID.MatchString(a.Instance) || !validID.MatchString(a.Document) || a.Resource == "" {
+		return project{}, presentation{}, invalid
+	}
+	p, err := h.resolveTool(card.Tool)
+	if err != nil {
+		return project{}, presentation{}, err
+	}
+	t, err := h.target(card.Tool.Intent)
+	if err != nil || (t.Standalone && a.Resource != card.Tool.Intent) || (!t.Standalone && a.Resource != t.Resource) {
+		return project{}, presentation{}, invalid
+	}
+	return p, t, nil
+}
+
+// Reference invitations are ephemeral: only the reference facts go into SQLite.
+func (h *hosts) inviteReferences(page string, refs []frozenReference, cards []testInvitation, states []stateSnapshot) ([]stateSnapshot, error) {
+	if len(cards) == 0 {
+		return states, nil
+	}
+	invalid := errors.New("邀请页面与引用不匹配，请重新选择资源")
+	if len(cards) > len(refs) {
+		return nil, invalid
+	}
+	remaining := make(map[[2]string]bool, len(refs))
+	for _, ref := range refs {
+		remaining[[2]string{ref.ID, ref.Usage}] = true
+	}
+	for i := range cards {
+		card := &cards[i]
+		p, t, err := h.checkPage(page, card)
+		if err != nil {
+			return nil, err
+		}
+		id, usage := t.ResourceID, t.Resource
+		if t.Standalone {
+			id, err = h.projectResource(p)
+			if err != nil {
+				return nil, err
+			}
+		} else if t.Handler != "" {
+			usage = ""
+		}
+		key := [2]string{id, usage}
+		if !remaining[key] {
+			return nil, invalid
+		}
+		delete(remaining, key)
+		a := card.State
+		a.invitation, a.tool = card.Token, card.Tool
+		a.Title = "Invited: " + t.Title
+		states = append(states, a)
+	}
+	return states, nil
+}
+
 func (h *hosts) invite(session, page string, card *testInvitation, creating *maintenanceTarget, repair bool) (stateSnapshot, error) {
 	a := card.State
 	invalid := errors.New("测试现场已失效或不属于此维护对话，请移除后重新邀请")
-	if !validID.MatchString(card.Token) || a.Page != page || !validID.MatchString(a.Instance) || !validID.MatchString(a.Document) || a.Resource == "" {
-		return a, invalid
-	}
-	p, err := h.resolveTool(card.Tool)
+	p, _, err := h.checkPage(page, card)
 	if err != nil {
 		return a, err
 	}
@@ -54,16 +109,6 @@ func (h *hosts) invite(session, page string, card *testInvitation, creating *mai
 			}
 		}
 		if !allowed {
-			return a, invalid
-		}
-	}
-	if strings.HasPrefix(card.Tool.Intent, "app:") {
-		if a.Resource != card.Tool.Intent {
-			return a, invalid
-		}
-	} else {
-		t, ok := h.findTab(card.Tool.Intent)
-		if !ok || t.Resource != a.Resource {
 			return a, invalid
 		}
 	}

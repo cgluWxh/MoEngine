@@ -4,6 +4,7 @@ import type { Overview } from '@/chat/client'
 import { agentName, newAgent } from '@/chat/agents'
 import { Select } from '@/ui/Select'
 import { Quota } from './QuotaRing'
+import { autoCollapse, setAutoCollapse } from './workbenchStorage'
 
 export function MachinePanel({
   name,
@@ -12,6 +13,7 @@ export function MachinePanel({
   quotas = {},
   agents = [],
   defaults,
+  onCollapseChange,
   save,
   close,
   settings,
@@ -23,6 +25,7 @@ export function MachinePanel({
   quotas?: Overview['quotas']
   agents?: Overview['agents']
   defaults?: Overview['defaults']
+  onCollapseChange?: (value: boolean) => void
   save: (value: Overview['defaults']) => Promise<void>
   close: () => void
   settings: () => void
@@ -30,6 +33,7 @@ export function MachinePanel({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [value, setValue] = useState(defaults)
+  const [collapse, setCollapse] = useState(autoCollapse)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -160,6 +164,22 @@ export function MachinePanel({
             <small>
               {value.enterSends ? 'Shift+Enter 换行' : 'Shift+Enter 发送'}，手机回车始终换行。
             </small>
+            <label>
+              上翻对话时自动收起输入框
+              <input
+                type="checkbox"
+                role="switch"
+                className="send-key-switch"
+                checked={collapse}
+                onChange={(e) => {
+                  const next = e.target.checked
+                  setCollapse(next)
+                  setAutoCollapse(next)
+                  onCollapseChange?.(next)
+                }}
+              />
+            </label>
+            <small>仅此浏览器。滚到底部、点编辑按钮或添加引用时展开。</small>
             {failed && <p role="alert">无法保存，请重试</p>}
           </fieldset>
         )}

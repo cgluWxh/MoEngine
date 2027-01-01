@@ -49,7 +49,8 @@ directory or a registered name.
 
 Prints a ref for state and js. More: moe guide lite
 `,
-	"context": `moe context [--session UUID] — list this conversation's resources, their live state and refs
+	"context": `moe context [--session UUID] — list other workspace conversations, resources, live state and refs
+session is the workbench ID; native is the agent's own session ID when known.
 
 Read-only: it doesn't change what the user sees.
 `,

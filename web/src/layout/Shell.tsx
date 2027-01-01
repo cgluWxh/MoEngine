@@ -200,6 +200,12 @@ export function Shell() {
             quotas={scene.quotas}
             agents={scene.agents}
             defaults={scene.defaults}
+            onCollapseChange={(value) =>
+              current.frame.current?.contentWindow?.postMessage(
+                { type: 'moe.autoCollapse', value },
+                current.origin,
+              )
+            }
             close={() => choose(false)}
             settings={() => act({ type: 'preferences' })}
             save={(defaults) =>

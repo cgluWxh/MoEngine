@@ -1,7 +1,35 @@
 import { createContext, useContext } from 'react'
 
 // Each workbench keeps a synchronous copy. Only the top page persists it.
-type Snapshot = { layout: string | null; read: Record<string, number>; position: string | null }
+type Snapshot = {
+  layout: string | null
+  read: Record<string, number>
+  position: string | null
+  autoCollapse?: boolean
+}
+
+// The machine panel lives in the top page. Like composer position, this
+// preference belongs to the browser, not the selected node or agent.
+const collapseKey = 'moe.workbench.autoCollapse'
+let memoryCollapse: boolean | undefined
+export function autoCollapse() {
+  if (memoryCollapse !== undefined) return memoryCollapse
+  try {
+    const saved = localStorage.getItem(collapseKey)
+    if (saved !== null) return saved === 'true'
+  } catch {
+    /* storage denied */
+  }
+  return true
+}
+export function setAutoCollapse(value: boolean) {
+  memoryCollapse = value
+  try {
+    localStorage.setItem(collapseKey, String(value))
+  } catch {
+    /* memory only */
+  }
+}
 type Change = Partial<Snapshot>
 const positionKey = 'moe.workbench.position'
 const prefix = 'moe.workbench.v2:'
@@ -57,7 +85,7 @@ export function handleStorage(node: string, event: MessageEvent) {
   if (typeof viewer !== 'string' || !/^[a-f0-9]{18}$/.test(viewer) || !change) return
   try {
     const saved = persist(node + ':' + viewer, change, !!reply)
-    reply?.postMessage(saved)
+    if (reply) reply.postMessage({ ...saved, autoCollapse: autoCollapse() })
   } catch {
     reply?.postMessage(null)
   }
@@ -124,6 +152,12 @@ export async function openStorage(viewer: string, core?: string) {
     }
   }
   return {
+    get autoCollapse(): boolean {
+      return core ? (data.autoCollapse ?? autoCollapse()) : autoCollapse()
+    },
+    set autoCollapse(value: boolean) {
+      data.autoCollapse = value
+    },
     get layout(): string | null {
       return data.layout
     },

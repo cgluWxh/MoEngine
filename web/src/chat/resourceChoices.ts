@@ -98,6 +98,7 @@ export function resourceChoices(
         path,
         handler: t.handler,
         rank: tabs.get(t.resource),
+        panel: tabs.has(t.resource) ? t : undefined,
       })
     }
   }

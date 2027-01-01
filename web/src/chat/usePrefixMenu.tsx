@@ -12,6 +12,7 @@ import type { ChatClient, Overview, Presentation } from './client'
 import type { Attachment } from './attachments'
 import { useQueryClient } from '@tanstack/react-query'
 import { OpenResources, resourceChoices, resourceQuery } from './resourceChoices'
+import { captureTest } from './shared'
 
 function resourceIcon(handler?: string) {
   if (!handler) return AppWindow
@@ -97,7 +98,9 @@ export function usePrefixMenu(
       setTrigger(-1)
       caret.current = trigger
       replace(text.slice(0, trigger) + text.slice(cursor))
-      attach?.(choices[i].card)
+      const { card, panel } = choices[i]
+      const live = panel && captureTest(panel)
+      attach?.(live ? { ...card, live } : card)
       return
     }
     if (slash) {

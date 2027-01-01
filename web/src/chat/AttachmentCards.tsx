@@ -11,7 +11,14 @@ import {
 } from 'react'
 import { Modal } from './Modal'
 import { X, Quote, Reply } from 'lucide-react'
-import { pastedPart, pasteStats, pasteSize, pasteLimit, type Attachment } from './attachments'
+import {
+  uploadedFile,
+  pastedPart,
+  pasteStats,
+  pasteSize,
+  pasteLimit,
+  type Attachment,
+} from './attachments'
 import { Code } from './Code'
 import { isSendKey } from './sendKey'
 import { clearSelection, readSelection } from './shared'
@@ -436,6 +443,66 @@ export function QuoteLayer({
   )
 }
 
+type Upload = NonNullable<ReturnType<typeof uploadedFile>>
+
+function UploadPreview({ file }: { file: Upload }) {
+  const [status, setStatus] = useState('正在读取…')
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetch(`/api/chat/download/attachment?path=${encodeURIComponent(file.path)}`, {
+      method: 'HEAD',
+      mode: 'same-origin',
+      redirect: 'error',
+      signal: controller.signal,
+    })
+      .then((r) => {
+        if (r.ok) setStatus(r.headers.get('content-type')?.startsWith('image/') ? 'image' : 'file')
+        else setStatus(r.status === 404 && file.temporary ? '临时附件已过期' : '附件不可用')
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStatus('无法读取附件')
+      })
+    return () => controller.abort()
+  }, [file.path, file.temporary])
+  return (
+    <>
+      <strong>{file.name}</strong>
+      {status === 'image' && (
+        <img src={file.url} alt={file.name} onError={() => setStatus('图片无法预览')} />
+      )}
+      <pre>{file.path}</pre>
+      {status === 'image' || status === 'file' ? (
+        <a download={file.name} href={file.url}>
+          下载原件
+        </a>
+      ) : (
+        <p>{status}</p>
+      )}
+    </>
+  )
+}
+
+function UploadCard({ file, show }: { file: Upload; show: () => void }) {
+  const [failed, setFailed] = useState(false)
+  if (file.image && !failed)
+    return (
+      <button className="upload-thumbnail" title={file.name} onClick={show}>
+        <img
+          loading="lazy"
+          src={file.url + '&image=1'}
+          alt={file.name}
+          onError={() => setFailed(true)}
+        />
+      </button>
+    )
+  return (
+    <button className="card-preview" onClick={show}>
+      <strong>{file.temporary ? '临时附件' : '附件'}</strong>
+      <span>{file.name}</span>
+    </button>
+  )
+}
+
 function PasteInfo({ part }: { part: Attachment }) {
   const { chars, lines } = useMemo(() => pasteStats(part.text), [part.text])
   return (
@@ -473,50 +540,63 @@ export function Cards({
   }, [!!preview])
   if (!leading && !parts.length && !images.length) return null
   const a = preview?.part
+  const upload = a && uploadedFile(a)
   const tooBig = a?.pasted && pasteSize(a.text) > pasteLimit
   const jsonPreview = a?.pasted && a.kind === 'json' && !preview?.editing
   return (
     <>
       <div className="attachment-strip" ref={wheelSideways}>
         {leading}
-        {parts.map((part, i) => (
-          <div className="attachment" key={i}>
-            <button className="card-preview" onClick={() => open({ index: i, part })}>
-              {part.source?.startsWith('Resource: ') ? (
-                <>
-                  <strong>资源</strong>
-                  <span>{part.source.slice('Resource: '.length)}</span>
-                </>
+        {parts.map((part, i) => {
+          const file = uploadedFile(part)
+          const show = () => open({ index: i, part })
+          return (
+            <div className="attachment" key={i}>
+              {file ? (
+                <UploadCard key={file.url} file={file} show={show} />
               ) : (
-                <>
-                  <strong>{part.source || (part.reply ? '回复' : '引用')}</strong>
-                  <span>
-                    {part.kind === 'file'
-                      ? part.text.split(/[\\/]/).at(-1)
-                      : part.text.slice(0, 120)}
-                  </span>
-                </>
+                <button className="card-preview" onClick={show}>
+                  {part.source?.startsWith('Resource: ') ? (
+                    <>
+                      <strong>资源</strong>
+                      <span>{part.source.slice('Resource: '.length)}</span>
+                    </>
+                  ) : (
+                    <>
+                      <strong>
+                        {part.live
+                          ? '资源 · 共享此页面'
+                          : part.source || (part.reply ? '回复' : '引用')}
+                      </strong>
+                      <span>
+                        {part.kind === 'file'
+                          ? part.text.split(/[\\/]/).at(-1)
+                          : part.text.slice(0, 120)}
+                      </span>
+                    </>
+                  )}
+                  {part.reply && <b>→ {part.reply.slice(0, 80)}</b>}
+                  {part.pasted && <PasteInfo part={part} />}
+                  {part.app && (
+                    <small>
+                      {part.kind === 'json' ? 'JSON' : '文本'} ·{' '}
+                      {new TextEncoder().encode(part.text).length} B
+                    </small>
+                  )}
+                </button>
               )}
-              {part.reply && <b>→ {part.reply.slice(0, 80)}</b>}
-              {part.pasted && <PasteInfo part={part} />}
-              {part.app && (
-                <small>
-                  {part.kind === 'json' ? 'JSON' : '文本'} ·{' '}
-                  {new TextEncoder().encode(part.text).length} B
-                </small>
+              {change && (
+                <button
+                  className="remove-part"
+                  title="移除附件"
+                  onClick={() => change(parts.filter((_, j) => i !== j))}
+                >
+                  <X size={13} />
+                </button>
               )}
-            </button>
-            {change && (
-              <button
-                className="remove-part"
-                title="移除附件"
-                onClick={() => change(parts.filter((_, j) => i !== j))}
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-        ))}
+            </div>
+          )
+        })}
         {images.map((src, i) => (
           <div className="attachment photo" key={i}>
             <button title="查看图片" onClick={() => open({ index: i, image: src })}>
@@ -544,12 +624,35 @@ export function Cards({
           <button title="关闭预览" onClick={() => dialog.current?.close()}>
             <X size={18} />
           </button>
-          {preview.image ? (
+          {upload ? (
+            <UploadPreview key={upload.url} file={upload} />
+          ) : preview.image ? (
             <img src={preview.image} alt="附件预览" onClick={() => dialog.current?.close()} />
           ) : (
             a && (
               <>
                 <strong>{a.source || '引用'}</strong>
+                {a.live && change && (
+                  <>
+                    <p>
+                      发送时允许此对话读取和操作所选页面，包括执行 JavaScript。跨工作区邀请最长 30
+                      分钟，可随时撤销。
+                    </p>
+                    <button
+                      className="paste-action"
+                      onClick={() => {
+                        change(
+                          parts.map((part, i) =>
+                            i === preview.index ? { ...part, live: undefined } : part,
+                          ),
+                        )
+                        dialog.current?.close()
+                      }}
+                    >
+                      不邀请此页面，仅引用资源
+                    </button>
+                  </>
+                )}
                 {jsonPreview && (
                   <pre className="paste-json">
                     <Code text={a.text} language="json" />
@@ -563,7 +666,7 @@ export function Cards({
                     编辑
                   </button>
                 )}
-                {change && a.kind !== 'file' && !jsonPreview ? (
+                {change && !a.reference && a.kind !== 'file' && !jsonPreview ? (
                   <>
                     <div className="quote-fields">
                       <textarea

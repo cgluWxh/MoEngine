@@ -25,7 +25,9 @@ export function TestCards({
       {active.map(([token, g]) => (
         <div className="attachment app-state granted" key={token}>
           <div className="card-preview">
-            <strong>正在测试 · {g.frame.title}</strong>
+            <strong>
+              {g.reference ? '已邀请' : '正在测试'} · {g.frame.title}
+            </strong>
             <span>
               可操作至{' '}
               {new Date(g.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

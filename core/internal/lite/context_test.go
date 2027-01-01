@@ -12,6 +12,28 @@ import (
 	"time"
 )
 
+func TestContextConversations(t *testing.T) {
+	h, _, home := testApp(t)
+	join(t, h.store.db, testID, thirdID)
+	c := pausedChat(t, h)
+	defer c.index.close()
+	h.conversations = c.contextConversations
+	if lines, err := c.contextConversations(testID, home); err != nil || lines != "" {
+		t.Fatal(lines, err)
+	}
+	commit(t, h.store.db, func(tx *sql.Tx) error { return addMember(tx, testID, secondID, "discussion", home, "Plan\nreview") })
+	c.index.links[secondID] = link{Agent: "pi", Native: thirdID}
+	w := post(t, h.contextCommand, "", "", map[string]string{"session": testID}, 200)
+	var result struct{ Text string }
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	want := "Conversation: Plan review | session=" + secondID + " | agent=pi | native=" + thirdID
+	if !strings.HasSuffix(result.Text, want) || strings.Count(result.Text, "Conversation:") != 1 {
+		t.Fatal(result.Text)
+	}
+}
+
 func TestDocumentContext(t *testing.T) {
 	home, root := canonicalTempDir(t), canonicalTempDir(t)
 	db, err := openDB(filepath.Join(home, "lite.db"))

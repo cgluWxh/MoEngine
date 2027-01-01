@@ -301,11 +301,31 @@ interface Props {
   live: Block[]
   before: number
   older: (beforeInsert: () => void) => Promise<void>
+  onReadBack: () => void
+  collapsed: boolean
+  onBottom: () => void
   status: string
   started?: number
   ready: boolean
 }
-export function Messages({ id, sent, items, live, before, older, status, started, ready }: Props) {
+export function Messages({
+  id,
+  sent,
+  items,
+  live,
+  before,
+  older,
+  status,
+  started,
+  ready,
+  onReadBack,
+  collapsed,
+  onBottom,
+}: Props) {
+  const previousTop = useRef(0)
+  // Only arm on user input. Streaming, keyboard resize and restoring an
+  // older conversation can all move the scroll box without a reading gesture.
+  const gesture = useRef<{ top: number; until: number } | null>(null)
   const box = useRef<HTMLDivElement>(null),
     content = useRef<HTMLDivElement>(null)
   const follow = useRef(true),
@@ -321,9 +341,11 @@ export function Messages({ id, sent, items, live, before, older, status, started
       const saved = positions.get(id)
       follow.current = saved === undefined
       el.scrollTop = saved ?? el.scrollHeight
+      previousTop.current = el.scrollTop
     }
     if (follow.current) {
       el.scrollTop = el.scrollHeight
+      previousTop.current = el.scrollTop
       return
     }
     const a = anchor.current
@@ -333,7 +355,10 @@ export function Messages({ id, sent, items, live, before, older, status, started
     if (!row) return
     a.row = row
     const delta = row.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top
-    if (Math.abs(delta) > 0.5) el.scrollTop += delta
+    if (Math.abs(delta) > 0.5) {
+      el.scrollTop += delta
+      previousTop.current = el.scrollTop
+    }
   }, [id, ready])
   useLayoutEffect(() => {
     if (sent) {
@@ -341,7 +366,8 @@ export function Messages({ id, sent, items, live, before, older, status, started
       anchor.current = null
     }
   }, [sent])
-  useLayoutEffect(syncScroll, [syncScroll, items, live, status, sent])
+  // Reapply the bottom or reading anchor before paint when the input changes height.
+  useLayoutEffect(syncScroll, [syncScroll, items, live, status, sent, collapsed])
   useEffect(() => {
     const el = box.current!,
       body = content.current!
@@ -402,13 +428,48 @@ export function Messages({ id, sent, items, live, before, older, status, started
     <div
       className="messages"
       ref={box}
+      onTouchStart={(e) => {
+        gesture.current = { top: e.currentTarget.scrollTop, until: Infinity }
+      }}
+      onTouchEnd={() => {
+        if (gesture.current) gesture.current.until = performance.now() + 450
+      }}
+      onTouchCancel={() => {
+        gesture.current = null
+      }}
+      onWheel={(e) => {
+        const now = performance.now()
+        if (e.deltaY >= 0 || e.ctrlKey) gesture.current = null
+        else
+          gesture.current = {
+            top:
+              gesture.current && gesture.current.until > now
+                ? gesture.current.top
+                : e.currentTarget.scrollTop,
+            until: now + 300,
+          }
+      }}
       onScroll={(e) => {
         const el = e.currentTarget
         if (!el.clientHeight) return
         const distance = el.scrollHeight - el.clientHeight - el.scrollTop
-        follow.current = distance < 48
+        const down = el.scrollTop > previousTop.current
+        previousTop.current = el.scrollTop
+        follow.current = collapsed ? distance <= 1 : distance < 48
         if (follow.current) anchor.current = null
         else remember()
+        if (collapsed && down && distance <= 1) {
+          gesture.current = null
+          onBottom()
+        }
+        const start = gesture.current
+        if (start && start.until > performance.now()) {
+          start.top = Math.max(start.top, el.scrollTop)
+          if (distance >= 100 && start.top - el.scrollTop >= 100) {
+            gesture.current = null
+            onReadBack()
+          }
+        }
         setAway(distance > 250)
         if (restore.current) {
           if (follow.current) positions.delete(id)
@@ -475,6 +536,7 @@ export function Messages({ id, sent, items, live, before, older, status, started
             anchor.current = null
             follow.current = true
             box.current!.scrollTop = box.current!.scrollHeight
+            onBottom()
           }}
         >
           <ArrowDown size={17} />
