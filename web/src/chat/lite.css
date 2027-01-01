@@ -44,38 +44,10 @@
   border-color: var(--brand);
   box-shadow: 0 0 0 2px var(--brand-soft);
 }
-@media (forced-colors: none) {
-  .zergit ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  @media (min-width: 761px) {
-    .zergit .messages::-webkit-scrollbar {
-      width: 12px;
-    }
-  }
-  .zergit ::-webkit-scrollbar-button {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-  .zergit ::-webkit-scrollbar-corner,
-  .zergit ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .zergit ::-webkit-scrollbar-thumb {
-    border: 2px solid transparent;
-    border-radius: 99px;
-    background: var(--line-strong) padding-box;
-  }
-  .zergit ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--muted);
-  }
-  @supports not selector(::-webkit-scrollbar) {
-    .zergit * {
-      scrollbar-width: thin;
-      scrollbar-color: var(--line-strong) transparent;
-    }
+/* The transcript's bar is easier to grab; the rest comes from theme.css. */
+@media (forced-colors: none) and (hover: hover) and (pointer: fine) and (min-width: 761px) {
+  .zergit .messages::-webkit-scrollbar {
+    width: 12px;
   }
 }
 .zergit .session-items > .current {
@@ -721,8 +693,7 @@
   display: flex;
   position: sticky;
   bottom: 10px;
-  margin: -36px auto 0;
-  border-radius: 50%;
+  margin: -40px auto 0;
   border: 1px solid var(--line);
   background: var(--surface);
   box-shadow: var(--shadow-card);
@@ -862,7 +833,6 @@
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
 }
 .z-md .tw > table {
   width: 100%;
@@ -923,24 +893,60 @@
   pointer-events: auto;
   box-shadow: 0 2px 10px #0002;
 }
-/* Animate only the incoming surface; scroll anchoring sees the final height immediately. */
+/* Layout changes at once so scroll anchoring sees the final height; only the
+   painted surface moves. The composer grows from the corner holding its button.
+   Scale inward only: .compose-area scrolls, and a surface pushed past its edge
+   flashes a scrollbar that takes width on Android. */
 @media (prefers-reduced-motion: no-preference) {
-  .conversation .compose-area > .z-composer,
-  .composer-dock {
+  .conversation .compose-area > .z-composer {
+    transform-origin: 90% 100%;
     transition:
-      opacity 120ms ease-out,
-      translate 150ms ease-out;
+      opacity 180ms ease-out,
+      scale 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      display 220ms allow-discrete;
+  }
+  /* Fade out over the messages, already outside the layout. */
+  .conversation[data-collapsed] .compose-area > .z-composer {
+    position: absolute;
+    inset-inline: 0;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    width: min(100% - 44px, 800px);
+    margin-inline: auto;
+    pointer-events: none;
+    opacity: 0;
+    scale: 0.94;
+    transition-duration: 120ms, 140ms, 140ms;
+    transition-timing-function: ease-in;
+  }
+  .composer-dock {
+    transform-origin: calc(100% - 32px) 50%;
+    transition:
+      opacity 180ms ease-out 60ms,
+      scale 220ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms;
   }
   @starting-style {
     .conversation .compose-area > .z-composer {
-      opacity: 0.55;
-      translate: 0 6px;
+      opacity: 0;
+      scale: 0.95;
     }
     .composer-dock {
-      opacity: 0.5;
-      translate: 0 -3px;
+      opacity: 0;
+      scale: 0.96;
     }
   }
+}
+/* The two round buttons over the transcript share a size and, while collapsed,
+   a baseline. */
+.zergit .to-bottom,
+.zergit .composer-dock button {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+}
+.zergit .conversation[data-collapsed] .to-bottom {
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 11px);
 }
 .composer-dock [data-draft]::after {
   content: '';
@@ -1375,6 +1381,13 @@
   }
   .composer-dock {
     bottom: 4px;
+  }
+  .zergit .conversation[data-collapsed] .to-bottom {
+    bottom: 15px;
+  }
+  .conversation[data-collapsed] .compose-area > .z-composer {
+    bottom: 4px;
+    width: calc(100% - 26px);
   }
   .compose-area {
     padding-bottom: 4px;

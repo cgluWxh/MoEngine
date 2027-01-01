@@ -44,3 +44,38 @@
 .cm-editor .cm-selectionBackground {
   background: var(--selection-overlay) !important;
 }
+
+/* One scrollbar for pointer devices. Touch devices keep the native overlay:
+   styling it there makes it take layout width. Setting scrollbar-width or
+   scrollbar-color on an element replaces these rules in Chromium. */
+@media (forced-colors: none) and (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+  ::-webkit-scrollbar-corner,
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  /* Keep the ends of the track clear of rounded corners. */
+  :where(dialog, [role='dialog'], [role='menu'])::-webkit-scrollbar-track {
+    margin-block: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 99px;
+    background: var(--line-strong) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--line-strong) transparent;
+    }
+  }
+}

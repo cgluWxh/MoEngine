@@ -169,7 +169,6 @@ body {
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
 }
 .milkdown .ProseMirror .table-wrapper > table.children {
   width: 100%;
